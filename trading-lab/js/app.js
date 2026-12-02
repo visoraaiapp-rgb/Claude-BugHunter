@@ -131,7 +131,8 @@ function syncSourceUI() {
   $('#bt-csv-wrap').hidden = src !== 'csv';
   const sym = $('#bt-symbol');
   if (src === 'binance' && !/USDT|USDC|BUSD|EUR/i.test(sym.value)) sym.value = `${sym.value.toUpperCase()}USDT`;
-  if (src === 'hyperliquid') sym.value = sym.value.toUpperCase().replace(/(USDT|USDC|BUSD)$/, '');
+  // pas de mise en majuscules : les noms Hyperliquid sont sensibles à la casse (kPEPE, xyz:CL)
+  if (src === 'hyperliquid') sym.value = sym.value.replace(/(USDT|USDC|BUSD)$/i, '');
 }
 
 async function loadData() {
@@ -141,7 +142,11 @@ async function loadData() {
   const days = Math.max(7, +$('#bt-days').value || 365);
   setStatus('#bt-data-status', 'Chargement…');
   try {
-    if (src === 'hyperliquid') { bt.candles = await fetchHyperliquid(sym, iv, days); bt.label = `${sym.toUpperCase()}-PERP · ${iv}`; }
+    if (src === 'hyperliquid') {
+      bt.candles = await fetchHyperliquid(sym, iv, days);
+      bt.label = `${bt.candles.coin}-PERP · ${iv}`;
+      $('#bt-symbol').value = bt.candles.coin;
+    }
     else if (src === 'binance') { bt.candles = await fetchBinance(sym, iv, days); bt.label = `${sym.toUpperCase()} · ${iv}`; }
     else if (src === 'demo') { bt.candles = demoCandles(); bt.label = 'Démo · 1d'; }
     else {

@@ -17,12 +17,61 @@ export async function hlPost(body) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`Hyperliquid ${r.status} : ${await r.text()}`);
+  if (!r.ok) {
+    const txt = (await r.text()).trim();
+    throw new Error(`Hyperliquid a refusé la requête (${r.status}${txt && txt !== 'null' ? ` : ${txt.slice(0, 200)}` : ''}).`);
+  }
   return r.json();
 }
 
-/** Bougies perp Hyperliquid (ex. coin = "BTC", "ETH", "SOL"). */
-export async function fetchHyperliquid(coin, interval, days) {
+/**
+ * Retrouve le nom exact d'un actif Hyperliquid, insensible à la casse.
+ * Les noms sont sensibles à la casse côté API : `kPEPE`, et les perps HIP-3
+ * déployés par des tiers ont un préfixe en minuscules (`xyz:CL`). Un nom
+ * inexact renvoie une erreur 500 sans explication.
+ */
+export function matchHlCoin(input, names) {
+  const q = input.trim().toLowerCase().replace(/[-/](usdc?|usdt|perp)$/, '');
+  const exact = names.find((n) => n.toLowerCase() === q);
+  if (exact) return { name: exact };
+  // "CL" saisi seul alors que l'actif s'appelle "xyz:CL"
+  const bare = names.filter((n) => n.includes(':') && n.split(':')[1].toLowerCase() === q);
+  if (bare.length === 1) return { name: bare[0] };
+  const close = names.filter((n) => n.toLowerCase().includes(q.split(':').pop())).slice(0, 8);
+  return { name: null, suggestions: bare.length ? bare : close };
+}
+
+const hlUniverse = new Map(); // dex ('' = principal) -> noms des actifs
+
+async function hlNames(dex) {
+  if (!hlUniverse.has(dex)) {
+    const meta = await hlPost(dex ? { type: 'meta', dex } : { type: 'meta' });
+    hlUniverse.set(dex, (meta.universe || []).map((u) => u.name));
+  }
+  return hlUniverse.get(dex);
+}
+
+export async function resolveHlCoin(input) {
+  const raw = input.trim();
+  if (!raw) throw new Error('Indique un symbole, par ex. BTC, ETH, SOL, kPEPE ou xyz:CL.');
+  const dex = raw.includes(':') ? raw.split(':')[0].toLowerCase() : '';
+  let names;
+  try {
+    names = await hlNames(dex);
+  } catch {
+    throw new Error(`Plateforme « ${dex} » inconnue sur Hyperliquid.`);
+  }
+  if (dex) names = names.map((n) => (n.includes(':') ? n : `${dex}:${n}`));
+  const m = matchHlCoin(raw, names);
+  if (m.name) return m.name;
+  const hint = m.suggestions.length ? ` Actifs proches : ${m.suggestions.join(', ')}.` : '';
+  const hip3 = dex ? '' : ' Pour un marché HIP-3, préfixe la plateforme (ex. xyz:CL).';
+  throw new Error(`Actif « ${raw} » introuvable sur Hyperliquid.${hint || hip3}`);
+}
+
+/** Bougies perp Hyperliquid (ex. coin = "BTC", "kPEPE", "xyz:CL"). */
+export async function fetchHyperliquid(input, interval, days) {
+  const coin = await resolveHlCoin(input);
   const step = INTERVAL_MS[interval];
   const end = Date.now();
   let start = end - days * 24 * 3600e3;
@@ -31,7 +80,7 @@ export async function fetchHyperliquid(coin, interval, days) {
   for (let guard = 0; guard < 20 && start < end; guard++) {
     const rows = await hlPost({
       type: 'candleSnapshot',
-      req: { coin: coin.toUpperCase(), interval, startTime: start, endTime: end },
+      req: { coin, interval, startTime: start, endTime: end },
     });
     if (!Array.isArray(rows) || rows.length === 0) break;
     for (const k of rows) {
@@ -41,7 +90,9 @@ export async function fetchHyperliquid(coin, interval, days) {
     if (last <= start) break;
     start = last + step;
   }
-  return finish(all, `Hyperliquid ${coin}`);
+  const out = finish(all, `Hyperliquid ${coin}`);
+  out.coin = coin; // nom exact résolu, pour l'affichage
+  return out;
 }
 
 /** Bougies spot Binance (ex. symbol = "BTCUSDT"). */

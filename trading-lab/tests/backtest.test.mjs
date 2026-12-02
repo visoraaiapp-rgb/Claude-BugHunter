@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sma, ema, rsi, highestPrev } from '../js/indicators.js';
 import { simulate, computeSignals, optimize, STRATEGIES, defaultParams } from '../js/backtest.js';
-import { demoCandles, parseCSV } from '../js/data.js';
+import { demoCandles, parseCSV, matchHlCoin } from '../js/data.js';
 import { filterSmartMoney, normalizeLeaderboard, fillStats, diffNew, normalizeHlFill } from '../js/smartmoney.js';
 
 const bar = (t, o, h, l, c) => ({ t: t * 864e5, o, h, l, c, v: 1 });
@@ -111,4 +111,16 @@ test('smart money : stats et détection des nouveautés', () => {
   assert.equal(st.net, 13);
   assert.equal(st.coins[0].coin, 'BTC');
   assert.deepEqual(diffNew(fills, new Set([fills[0].id])).map((f) => f.time), [2, 3]);
+});
+
+test('Hyperliquid : résolution du nom exact, insensible à la casse', () => {
+  const main = ['BTC', 'ETH', 'kPEPE', 'HYPE'];
+  assert.equal(matchHlCoin('btc', main).name, 'BTC');
+  assert.equal(matchHlCoin('KPEPE', main).name, 'kPEPE');
+  assert.equal(matchHlCoin('BTC-USDC', main).name, 'BTC');
+  assert.equal(matchHlCoin('PEPE', main).name, null);
+  assert.deepEqual(matchHlCoin('PEPE', main).suggestions, ['kPEPE']);
+  const xyz = ['xyz:CL', 'xyz:XYZ100', 'xyz:GOLD'];
+  assert.equal(matchHlCoin('XYZ:CL', xyz).name, 'xyz:CL');
+  assert.equal(matchHlCoin('xyz:gold', xyz).name, 'xyz:GOLD');
 });
