@@ -99,13 +99,14 @@ export function filterSmartMoney(rows, f) {
     .slice(0, limit);
 }
 
-export async function hlState(address) {
-  const s = await hlPost({ type: 'clearinghouseState', user: address });
+/** État d'un compte. `dex` : plateforme HIP-3 (ex. 'xyz'), vide = perps principaux. */
+export async function hlState(address, dex = '') {
+  const s = await hlPost(dex ? { type: 'clearinghouseState', user: address, dex } : { type: 'clearinghouseState', user: address });
   return {
     accountValue: +(s.marginSummary?.accountValue ?? 0),
     totalNotional: +(s.marginSummary?.totalNtlPos ?? 0),
     positions: (s.assetPositions || []).map(({ position: p }) => ({
-      coin: p.coin,
+      coin: dex && !p.coin.includes(':') ? `${dex}:${p.coin}` : p.coin,
       size: +p.szi,
       side: +p.szi > 0 ? 'LONG' : 'SHORT',
       entry: +p.entryPx,

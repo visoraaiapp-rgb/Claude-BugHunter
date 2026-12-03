@@ -366,3 +366,28 @@ export function optimize(candles, key, baseParams, options, allowShort, cfg) {
   rows.sort((x, y) => y.ins.sharpe - x.ins.sharpe);
   return { rows, split, splitTime: candles[split]?.t };
 }
+
+// ---------------------------------------------------------------- scanner
+
+/**
+ * Évalue une stratégie sur un actif pour le scanner automatique.
+ * Avec `tune`, les deux premiers paramètres numériques sont optimisés en grille
+ * sur la partie in-sample uniquement ; le score retenu est celui HORS échantillon.
+ */
+export function scanStrategy(candles, key, options, allowShort, { tune = true, steps = 5, trainPct = 70 } = {}) {
+  const split = Math.floor((candles.length * trainPct) / 100);
+  const numeric = Object.entries(STRATEGIES[key].params).filter(([, d]) => !d.options).map(([k]) => k);
+  let params = defaultParams(key);
+  let ins;
+  let oos;
+  if (tune && numeric.length) {
+    const res = optimize(candles, key, params, options, allowShort, { p1: numeric[0], p2: numeric[1] || null, steps, trainPct });
+    if (res.rows.length) ({ params, ins, oos } = res.rows[0]);
+  }
+  if (!ins) {
+    const sig = computeSignals(candles, key, params, allowShort);
+    ins = simulate(candles, sig, options, 0, split).metrics;
+    oos = simulate(candles, sig, options, split, candles.length).metrics;
+  }
+  return { key, params, ins, oos };
+}

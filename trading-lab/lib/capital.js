@@ -105,6 +105,18 @@ export class CapitalClient {
     };
   }
 
+  /** Détails de plusieurs marchés (50 epics maximum par appel). */
+  async marketsByEpics(epics) {
+    const j = await this.request('GET', `/markets?epics=${epics.map(encodeURIComponent).join(',')}`);
+    return normalizeMarketList(j);
+  }
+
+  /** Recherche libre (nom ou epic), ex. « gold », « tesla ». */
+  async search(term) {
+    const j = await this.request('GET', `/markets?searchTerm=${encodeURIComponent(term)}`);
+    return normalizeMarketList(j).slice(0, 50);
+  }
+
   async confirm(dealReference, tries = 4) {
     for (let k = 0; k < tries; k++) {
       try {
@@ -135,6 +147,21 @@ export class CapitalClient {
     }
     return true;
   }
+}
+
+/** Réponse de /markets : `marketDetails` (avec epics) ou `markets` (recherche). */
+export function normalizeMarketList(j) {
+  const list = j.marketDetails || j.markets || [];
+  return list.map((m) => {
+    const ins = m.instrument || m;
+    const snap = m.snapshot || m;
+    return {
+      epic: ins.epic,
+      name: ins.name || ins.instrumentName || ins.epic,
+      type: ins.type || ins.instrumentType || '',
+      status: snap.marketStatus || '',
+    };
+  }).filter((m) => m.epic);
 }
 
 async function errorText(r) {

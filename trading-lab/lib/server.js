@@ -3,6 +3,7 @@
 
 import { hlState, hlFills, pmTrades, formatAlert, isAddress } from '../js/smartmoney.js';
 import { CapitalClient, capitalEnv, capitalConfigured, roundSize } from './capital.js';
+import { isEpic } from './markets.js';
 
 // ------------------------------------------------------------ sécurité
 
@@ -54,9 +55,7 @@ export function loadConfig(env = process.env) {
     }
   }
   const alerts = raw.alerts || {};
-  const copy = { ...DEFAULT_COPY, ...(raw.copy || {}) };
-  copy.amountUsd = Math.max(0, +copy.amountUsd || 0);
-  copy.maxPositions = Math.max(0, Math.floor(+copy.maxPositions || 0));
+  const copy = normalizeCopy(raw.copy || {});
   return {
     alerts: {
       minNotional: +alerts.minNotional || 0,
@@ -64,6 +63,47 @@ export function loadConfig(env = process.env) {
     },
     copy,
   };
+}
+
+/** Normalise des réglages de copy-trading (valeurs bornées, marchés valides). */
+export function normalizeCopy(raw = {}) {
+  const copy = { ...DEFAULT_COPY, ...raw };
+  copy.enabled = Boolean(copy.enabled);
+  copy.dryRun = copy.dryRun !== false;
+  copy.joinExisting = Boolean(copy.joinExisting);
+  copy.leader = String(copy.leader || '').trim();
+  copy.amountUsd = Math.max(0, +copy.amountUsd || 0);
+  copy.maxPositions = Math.min(50, Math.max(0, Math.floor(+copy.maxPositions || 0)));
+  copy.freshMinutes = Math.max(1, +copy.freshMinutes || DEFAULT_COPY.freshMinutes);
+  copy.minLeaderNotional = Math.max(0, +copy.minLeaderNotional || 0);
+  const markets = {};
+  for (const [coin, epic] of Object.entries(copy.markets || {}).slice(0, 300)) {
+    if (/^[A-Za-z0-9:_.-]{1,40}$/.test(coin) && isEpic(epic)) markets[coin] = epic.toUpperCase();
+  }
+  copy.markets = markets;
+  return copy;
+}
+
+/** Plafond par trade (garde-fou serveur), réglable avec COPY_MAX_USD. */
+export function maxAmount(env = process.env) {
+  const v = +env.COPY_MAX_USD;
+  return v > 0 ? v : 1000;
+}
+
+/**
+ * Réglages envoyés par l'application (bouton « Lancer le copy-trading »).
+ * Validés côté serveur : leader, marchés, plafond de montant.
+ */
+export function manualCopy(body, env = process.env) {
+  const copy = normalizeCopy({ ...(body?.copy || {}), enabled: true });
+  if (!isAddress(copy.leader)) throw new Error('Adresse du leader invalide.');
+  if (!Object.keys(copy.markets).length) throw new Error('Aucun marché associé : ajoute au moins une ligne ACTIF=EPIC.');
+  if (!(copy.amountUsd > 0)) throw new Error('Montant par trade invalide.');
+  const cap = maxAmount(env);
+  if (copy.amountUsd > cap) {
+    throw new Error(`Montant par trade de ${copy.amountUsd} $ au-dessus du plafond serveur de ${cap} $. Ajoute COPY_MAX_USD sur Vercel pour le relever.`);
+  }
+  return copy;
 }
 
 // ------------------------------------------------------------ Telegram
@@ -162,12 +202,19 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   const copy = cfg.copy;
   if (!copy.enabled) return { status: 'désactivé', actions: [] };
   if (!isAddress(copy.leader)) return { status: 'erreur', error: 'Adresse du leader invalide dans TL_CONFIG.', actions: [] };
+  if (copy.amountUsd > maxAmount(env)) {
+    return { status: 'erreur', error: `Montant par trade au-dessus du plafond serveur (${maxAmount(env)} $, variable COPY_MAX_USD).`, actions: [] };
+  }
   const mode = tradingMode(copy, env, forceDry);
 
-  const [state, fills] = await Promise.all([
-    (deps.hlState || hlState)(copy.leader),
+  // les marchés HIP-3 (ex. xyz:GOLD) ont leur propre état de compte par plateforme
+  const dexes = [...new Set(Object.keys(copy.markets).filter((c) => c.includes(':')).map((c) => c.split(':')[0]))];
+  const getState = deps.hlState || hlState;
+  const [states, fills] = await Promise.all([
+    Promise.all(['', ...dexes].map((d) => (d ? getState(copy.leader, d).catch(() => ({ positions: [] })) : getState(copy.leader)))),
     (deps.hlFills || hlFills)(copy.leader, now - Math.max(copy.freshMinutes, 5) * 60e3),
   ]);
+  const state = { positions: states.flatMap((st) => st.positions || []) };
 
   let client = null;
   let mine = [];

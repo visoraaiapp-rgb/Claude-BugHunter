@@ -1,8 +1,12 @@
-// GET /api/capital — état du compte Capital.com (lecture seule), protégé par CRON_SECRET.
-// Sert à vérifier depuis l'application que les identifiants sont bons.
+// /api/capital — protégé par CRON_SECRET, lecture seule.
+//   (sans action)            état du compte Capital.com et réglages du serveur
+//   ?action=markets&coins=…  quels actifs Hyperliquid ont un epic Capital.com
+//   ?action=search&q=…       recherche libre de marchés Capital.com
+//   ?action=perps            liste des perps Hyperliquid (principal + HIP-3)
 
-import { checkAuth, loadConfig, tradingMode } from '../lib/server.js';
+import { checkAuth, loadConfig, tradingMode, maxAmount } from '../lib/server.js';
 import { CapitalClient, capitalConfigured, capitalEnv } from '../lib/capital.js';
+import { hlAllPerps, matchMarkets } from '../lib/markets.js';
 
 export default async function handler(req, res) {
   const auth = checkAuth(req);
@@ -11,10 +15,36 @@ export default async function handler(req, res) {
     return;
   }
   res.setHeader('Cache-Control', 'no-store');
+  const action = req.query?.action || '';
+  try {
+    if (action === 'perps') {
+      res.status(200).json({ perps: await hlAllPerps() });
+      return;
+    }
+    if (action === 'markets' || action === 'search') {
+      if (!capitalConfigured()) throw new Error('Capital.com non configuré : définis CAPITAL_API_KEY, CAPITAL_IDENTIFIER et CAPITAL_PASSWORD sur Vercel.');
+      const c = new CapitalClient();
+      if (action === 'search') {
+        const q = String(req.query.q || '').trim().slice(0, 60);
+        if (q.length < 2) throw new Error('Tape au moins 2 caractères.');
+        res.status(200).json({ results: await c.search(q) });
+        return;
+      }
+      const coins = String(req.query.coins || '').split(',').map((s) => s.trim())
+        .filter((s) => /^[A-Za-z0-9:_.-]{1,40}$/.test(s)).slice(0, 60);
+      res.status(200).json(await matchMarkets(c, coins, { deadline: Date.now() + 40e3 }));
+      return;
+    }
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+    return;
+  }
+
   const out = {
     env: capitalEnv(),
     configured: capitalConfigured(),
     telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
+    maxUsd: maxAmount(),
   };
   try {
     const cfg = loadConfig();
