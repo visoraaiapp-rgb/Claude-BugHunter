@@ -2,23 +2,47 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Trading Lab</title>
-  <meta name="description" content="Backtesting de stratégies et suivi des portefeuilles smart money (Hyperliquid, Polymarket) avec alertes.">
+  <meta name="description" content="Backtesting de stratégies, suivi des portefeuilles smart money (Hyperliquid, Polymarket), alertes et copy-trading.">
+  <meta name="theme-color" content="#05070d" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f3f6fb" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Trading Lab">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap">
+  <script>
+    // thème appliqué avant l'affichage pour éviter un flash
+    try { const t = localStorage.getItem('tl.theme'); if (t === '"light"' || t === '"dark"') document.documentElement.dataset.theme = JSON.parse(t); } catch (e) {}
+  </script>
   <link rel="stylesheet" href="css/style.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23146c5c'/><path d='M6 22l6-7 5 4 9-10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
 </head>
 <body>
+<div class="bg" aria-hidden="true"><div class="bg-grid"></div><div class="bg-glow g1"></div><div class="bg-glow g2"></div></div>
 <header class="top">
   <div class="brand">
-    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"/><path d="M6 22l6-7 5 4 9-10"/></svg>
-    <span>Trading Lab</span>
+    <img src="icons/icon.svg" alt="" width="30" height="30">
+    <span>Trading<b>Lab</b></span>
   </div>
   <nav class="tabs" role="tablist">
+    <span class="tab-ink" aria-hidden="true"></span>
     <button role="tab" data-tab="backtest" aria-selected="true">Backtest</button>
     <button role="tab" data-tab="smart" aria-selected="false">Smart money</button>
     <button role="tab" data-tab="watch" aria-selected="false">Surveillance <span id="watch-badge" class="badge" hidden></span></button>
+    <button role="tab" data-tab="copy" aria-selected="false">Copy-trading</button>
   </nav>
+  <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Changer de thème" title="Thème">
+    <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+    <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
+    <svg class="i-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" class="fill"/></svg>
+  </button>
 </header>
 
 <main>
@@ -64,6 +88,14 @@
           <label>Slippage (bps) <input id="bt-slip" type="number" value="2" step="0.5" min="0"></label>
           <label>Stop-loss (%) <input id="bt-sl" type="number" value="0" step="0.5" min="0"></label>
           <label>Take-profit (%) <input id="bt-tp" type="number" value="0" step="0.5" min="0"></label>
+          <label id="bt-funding-wrap">Funding des perps
+            <select id="bt-funding">
+              <option value="real" selected>Réel (Hyperliquid)</option>
+              <option value="fixed">Taux fixe</option>
+              <option value="none">Ignoré</option>
+            </select>
+          </label>
+          <label id="bt-apr-wrap">APR fixe (%) <input id="bt-apr" type="number" value="10" step="1"></label>
         </div>
         <p class="hint">0 = désactivé. Signal à la clôture, exécution à l'ouverture suivante.</p>
       </div>
@@ -201,6 +233,92 @@
       <div class="card">
         <div class="card-head"><h2>Flux des mouvements</h2><button id="w-clear" class="ghost">Vider</button></div>
         <ul id="w-feed" class="feed"><li class="muted">Aucun mouvement pour l'instant.</li></ul>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ================================================================ COPY-TRADING -->
+<section id="tab-copy" class="tab" role="tabpanel" hidden>
+  <div class="card warn-card">
+    <h2>⚠️ Avant d'activer le copy-trading</h2>
+    <p>Le serveur recopie la <b>direction</b> des positions d'un portefeuille Hyperliquid (le « leader ») sur ton compte Capital.com,
+      avec un montant fixe par trade. Tu arrives toujours après le leader, à un prix moins bon, et une position copiée peut
+      perdre alors que la sienne gagne. Les CFD sont des produits à effet de levier : la majorité des comptes particuliers perdent de l'argent.</p>
+    <ol class="steps-inline">
+      <li><b>Simulation</b> (par défaut) : rien n'est envoyé, tu lis ce qui aurait été fait.</li>
+      <li><b>Démo</b> : vrais ordres sur le compte démo Capital.com (argent virtuel).</li>
+      <li><b>Réel</b> : uniquement si tu ajoutes <code>CAPITAL_ENV=live</code> sur Vercel <i>et</i> décoches la simulation.</li>
+    </ol>
+  </div>
+
+  <div class="layout">
+    <aside class="side">
+      <div class="card">
+        <h2>Réglages du copy-trading</h2>
+        <label class="check"><input type="checkbox" id="cp-enabled"> Activer le copy-trading</label>
+        <label class="check"><input type="checkbox" id="cp-dry" checked> Mode simulation (aucun ordre envoyé)</label>
+        <label>Portefeuille leader (Hyperliquid)
+          <input id="cp-leader" placeholder="0x…" spellcheck="false" autocomplete="off" autocapitalize="off">
+        </label>
+        <div id="cp-leader-picks" class="chips"></div>
+        <label>Marchés copiés <span class="muted">— actif Hyperliquid = epic Capital.com, un par ligne</span>
+          <textarea id="cp-markets" rows="4" spellcheck="false" autocapitalize="off">BTC=BTCUSD
+ETH=ETHUSD
+SOL=SOLUSD</textarea>
+        </label>
+        <div class="row2">
+          <label>Montant par trade ($) <input id="cp-amount" type="number" value="100" min="1"></label>
+          <label>Positions max. <input id="cp-max" type="number" value="3" min="1" max="10"></label>
+          <label>Fraîcheur (min) <input id="cp-fresh" type="number" value="15" min="1"></label>
+          <label>Position leader min. ($) <input id="cp-minlead" type="number" value="1000" min="0"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="cp-join"> Rejoindre aussi les positions déjà ouvertes du leader</label>
+        <p class="hint">La fraîcheur évite d'entrer sur une position que le leader a ouverte il y a longtemps.</p>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <div class="card">
+        <div class="card-head"><h2>1. Variables Vercel</h2></div>
+        <p class="hint">Dans Vercel : projet <b>trading-lab</b> → <b>Settings → Environment Variables</b>, puis <b>Redeploy</b>.
+          Les identifiants restent sur le serveur Vercel : ils ne passent jamais par ce navigateur.</p>
+        <div class="table-wrap"><table class="env-table"><thead><tr><th>Variable</th><th>Valeur</th></tr></thead><tbody>
+          <tr><td><code>CRON_SECRET</code></td><td>clé d'accès au serveur (32 caractères) — <button class="mini" id="cp-gen">Générer</button></td></tr>
+          <tr><td><code>TL_CONFIG</code></td><td>le JSON ci-dessous (réglages + portefeuilles suivis)</td></tr>
+          <tr><td><code>TELEGRAM_BOT_TOKEN</code></td><td>jeton du bot (alertes 24h/24)</td></tr>
+          <tr><td><code>TELEGRAM_CHAT_ID</code></td><td>ton chat ID</td></tr>
+          <tr><td><code>CAPITAL_API_KEY</code></td><td>Capital.com → Paramètres → API → générer une clé</td></tr>
+          <tr><td><code>CAPITAL_IDENTIFIER</code></td><td>e-mail du compte Capital.com</td></tr>
+          <tr><td><code>CAPITAL_PASSWORD</code></td><td>mot de passe personnalisé choisi pour la clé API</td></tr>
+          <tr><td><code>CAPITAL_ENV</code></td><td><code>demo</code> (par défaut) ou <code>live</code> pour le compte réel</td></tr>
+        </tbody></table></div>
+        <h3>Valeur de <code>TL_CONFIG</code></h3>
+        <textarea id="cp-config" rows="7" readonly spellcheck="false" class="code"></textarea>
+        <div class="actions"><button id="cp-copy" class="secondary">Copier TL_CONFIG</button>
+          <span class="hint">Inclut les portefeuilles de l'onglet Surveillance et le seuil d'alerte.</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>2. Planificateur (toutes les minutes)</h2></div>
+        <p class="hint">Crée un compte gratuit sur <b>cron-job.org</b> → <b>Create cronjob</b> :</p>
+        <ul class="kv">
+          <li><span>URL</span><code id="cp-url"></code></li>
+          <li><span>Fréquence</span><code>Every 1 minute</code></li>
+          <li><span>Advanced → Headers</span><code>Authorization: Bearer &lt;CRON_SECRET&gt;</code></li>
+        </ul>
+        <p class="hint">À chaque passage : alertes Telegram des mouvements de la minute écoulée, puis alignement du copy-trading.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>3. Vérifier</h2></div>
+        <label>CRON_SECRET (mémorisé dans ce navigateur)
+          <input id="cp-secret" type="password" autocomplete="off" placeholder="colle la même clé que sur Vercel">
+        </label>
+        <div class="actions">
+          <button id="cp-status" class="secondary">État du compte Capital.com</button>
+          <button id="cp-test" class="primary">Lancer une passe en simulation</button>
+        </div>
+        <div id="cp-out" class="server-out"></div>
       </div>
     </div>
   </div>

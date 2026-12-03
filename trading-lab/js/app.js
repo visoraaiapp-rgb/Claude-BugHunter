@@ -50,11 +50,34 @@ async function busy(btn, fn) {
 // ================================================================= onglets
 
 function showTab(name) {
+  if (!document.getElementById(`tab-${name}`)) name = 'backtest';
   for (const b of $$('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
-  for (const s of $$('.tab')) s.hidden = s.id !== `tab-${name}`;
+  for (const s of $$('.tab')) {
+    const on = s.id === `tab-${name}`;
+    s.hidden = !on;
+    if (on) { s.classList.remove('enter'); void s.offsetWidth; s.classList.add('enter'); }
+  }
   store.set('tab', name);
+  moveInk();
   if (name === 'backtest') charts.resize();
+  if (name === 'copy') renderCopyConfig();
 }
+
+/** Indicateur lumineux qui glisse sous l'onglet actif. */
+function moveInk() {
+  const nav = $('.tabs');
+  const b = nav.querySelector('[aria-selected="true"]');
+  const ink = nav.querySelector('.tab-ink');
+  if (!b || !ink) return;
+  ink.style.width = `${b.offsetWidth}px`;
+  ink.style.transform = `translateX(${b.offsetLeft}px)`;
+  // garder l'onglet actif visible dans la barre, sans faire défiler la page
+  const left = b.offsetLeft - 8;
+  const right = b.offsetLeft + b.offsetWidth + 8 - nav.clientWidth;
+  if (nav.scrollLeft > left) nav.scrollLeft = left;
+  else if (nav.scrollLeft < right) nav.scrollLeft = right;
+}
+window.addEventListener('resize', moveInk);
 for (const b of $$('.tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
 
 // ================================================================= graphiques
@@ -72,6 +95,9 @@ const charts = {
       rightPriceScale: { borderColor: css('--border') },
       timeScale: { borderColor: css('--border'), timeVisible: true },
       crosshair: { mode: 0 },
+      // sur mobile, un glissement vertical doit faire défiler la page, pas le graphique
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
     });
     this.list.push(c);
     return c;
@@ -122,6 +148,8 @@ function readOptions() {
     slippageBps: +$('#bt-slip').value || 0,
     stopLossPct: +$('#bt-sl').value || 0,
     takeProfitPct: +$('#bt-tp').value || 0,
+    fundingMode: $('#bt-funding').value,
+    fundingApr: +$('#bt-apr').value || 0,
   };
 }
 
@@ -199,9 +227,18 @@ function renderKpis(m, b) {
     ['Transactions', String(m.trades), `Gain moyen : ${num(m.avgTradePct)} %`, ''],
     ['Taux de réussite', pct(m.winRate, 0), `Profit factor : ${m.profitFactor === Infinity ? '∞' : num(m.profitFactor)}`, ''],
     ['Exposition', pct(m.exposure, 0), `Capital final : ${usd(m.finalEquity)}`, ''],
+    ['Funding', m.fundingPaid ? usd(-m.fundingPaid) : '—', fundingNote(), m.fundingPaid ? sgn(-m.fundingPaid) : ''],
   ];
   $('#bt-kpis').innerHTML = tiles.map(([k, v, s, c]) =>
     `<div class="kpi"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${s}</div></div>`).join('');
+  countUp($('#bt-kpis'));
+}
+
+function fundingNote() {
+  const mode = $('#bt-funding').value;
+  if (mode === 'none') return 'ignoré';
+  if (mode === 'fixed') return `APR fixe ${$('#bt-apr').value} %`;
+  return bt.candles?.hasFunding ? 'taux réels Hyperliquid' : 'indisponible pour cette source';
 }
 
 function renderCharts(res, bench) {
@@ -331,7 +368,12 @@ function initBacktest() {
     $('#bt-capital').value = o.capital; $('#bt-size').value = o.positionPct; $('#bt-fee').value = o.feeBps;
     $('#bt-slip').value = o.slippageBps; $('#bt-sl').value = o.stopLossPct; $('#bt-tp').value = o.takeProfitPct;
     $('#bt-short').checked = !!o.allowShort;
+    if (o.fundingMode) $('#bt-funding').value = o.fundingMode;
+    if (o.fundingApr !== undefined) $('#bt-apr').value = o.fundingApr;
   }
+  const syncApr = () => { $('#bt-apr-wrap').hidden = $('#bt-funding').value !== 'fixed'; };
+  $('#bt-funding').addEventListener('change', syncApr);
+  syncApr();
   syncSourceUI();
   $('#bt-source').addEventListener('change', () => { syncSourceUI(); bt.candles = null; });
   for (const id of ['#bt-symbol', '#bt-interval', '#bt-days', '#bt-csv']) $(id).addEventListener('change', () => { bt.candles = null; });
@@ -543,7 +585,7 @@ const watch = {
   running: false,
 };
 
-function saveWallets() { store.set('wallets', watch.wallets); renderWatchlist(); }
+function saveWallets() { store.set('wallets', watch.wallets); renderWatchlist(); if (typeof renderCopyConfig === 'function') renderCopyConfig(); }
 
 function follow(w) {
   const address = w.address.trim();
@@ -706,10 +748,220 @@ function initWatch() {
   renderWatchlist();
 }
 
+// ================================================================= THÈME
+
+const THEMES = ['auto', 'light', 'dark'];
+const THEME_LABEL = { auto: 'Thème : automatique', light: 'Thème : clair', dark: 'Thème : sombre' };
+
+function applyTheme(mode, redraw = true) {
+  const root = document.documentElement;
+  if (mode === 'auto') delete root.dataset.theme; else root.dataset.theme = mode;
+  root.dataset.themeMode = mode;
+  const btn = $('#theme-toggle');
+  btn.setAttribute('aria-label', THEME_LABEL[mode]);
+  btn.title = THEME_LABEL[mode];
+  store.set('theme', mode);
+  // les graphiques lisent leurs couleurs au moment du rendu : on les redessine
+  if (redraw && bt.result) renderCharts(bt.result, bt.result.bench);
+}
+
+function initTheme() {
+  applyTheme(store.get('theme', 'auto'), false);
+  $('#theme-toggle').addEventListener('click', () => {
+    const cur = store.get('theme', 'auto');
+    const next = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
+    applyTheme(next);
+    toast(THEME_LABEL[next]);
+  });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (store.get('theme', 'auto') === 'auto' && bt.result) renderCharts(bt.result, bt.result.bench);
+  });
+}
+
+// ================================================================= COPY-TRADING
+
+const CP_FIELDS = ['cp-enabled', 'cp-dry', 'cp-leader', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead', 'cp-join'];
+
+function parseMarkets(text) {
+  const out = {};
+  for (const line of text.split(/[\n,;]+/)) {
+    const [coin, epic] = line.split('=').map((s) => s && s.trim());
+    if (coin && epic) out[coin] = epic.toUpperCase();
+  }
+  return out;
+}
+
+function copySettings() {
+  return {
+    enabled: $('#cp-enabled').checked,
+    dryRun: $('#cp-dry').checked,
+    leader: $('#cp-leader').value.trim(),
+    markets: parseMarkets($('#cp-markets').value),
+    amountUsd: +$('#cp-amount').value || 0,
+    maxPositions: +$('#cp-max').value || 1,
+    joinExisting: $('#cp-join').checked,
+    freshMinutes: +$('#cp-fresh').value || 15,
+    minLeaderNotional: +$('#cp-minlead').value || 0,
+  };
+}
+
+function renderCopyConfig() {
+  const cfg = {
+    alerts: {
+      minNotional: +$('#w-min').value || 0,
+      wallets: watch.wallets.map(({ address, platform, label }) => ({ address, platform, label })),
+    },
+    copy: copySettings(),
+  };
+  $('#cp-config').value = JSON.stringify(cfg);
+  $('#cp-url').textContent = `${location.origin}/api/cron`;
+  const picks = watch.wallets.filter((w) => w.platform !== 'polymarket');
+  $('#cp-leader-picks').innerHTML = picks.map((w) =>
+    `<button type="button" class="chip" data-addr="${esc(w.address)}">${esc(w.label || short(w.address))}</button>`).join('');
+  for (const c of $$('#cp-leader-picks .chip')) {
+    c.addEventListener('click', () => { $('#cp-leader').value = c.dataset.addr; saveCopy(); });
+  }
+  const s = copySettings();
+  const warn = s.leader && !isAddress(s.leader) ? 'Adresse du leader invalide.' : '';
+  $('#cp-leader').classList.toggle('invalid', Boolean(warn));
+}
+
+function saveCopy() {
+  store.set('copy', copySettings());
+  renderCopyConfig();
+}
+
+async function serverCall(path) {
+  const secret = $('#cp-secret').value.trim();
+  if (!secret) throw new Error('Colle d\'abord ton CRON_SECRET.');
+  store.set('cronSecret', secret);
+  const r = await fetch(path, { headers: { Authorization: `Bearer ${secret}` } });
+  let j;
+  try { j = await r.json(); } catch { throw new Error(r.status === 404 ? 'Fonction serveur introuvable : l\'application doit être déployée sur Vercel.' : `Réponse invalide (${r.status}).`); }
+  if (!r.ok && j.error && !j.copy) throw new Error(j.error);
+  return j;
+}
+
+function outCard(title, body, tone = '') {
+  return `<div class="out ${tone}"><h4>${title}</h4>${body}</div>`;
+}
+
+async function checkStatus() {
+  const out = $('#cp-out');
+  out.innerHTML = '<div class="skeleton"></div>';
+  try {
+    const s = await serverCall('api/capital');
+    const flag = (ok, yes, no) => `<span class="pill ${ok ? 'ok' : 'off'}">${ok ? yes : no}</span>`;
+    let html = `<div class="pills">${flag(s.configured, 'Capital.com configuré', 'Capital.com non configuré')}
+      <span class="pill ${s.env === 'live' ? 'live' : 'ok'}">${s.env === 'live' ? 'Compte RÉEL' : 'Compte démo'}</span>
+      ${flag(s.telegram, 'Telegram configuré', 'Telegram absent')}
+      <span class="pill">Copy-trading : ${esc(s.copy?.mode || '—')}</span>
+      <span class="pill">${s.alertWallets ?? 0} portefeuille(s) en alerte</span></div>`;
+    if (s.error) html += outCard('Erreur', `<p>${esc(s.error)}</p>`, 'bad');
+    if (s.accounts?.length) {
+      html += outCard('Comptes', s.accounts.map((a) => `<div class="row-kv"><span>${esc(a.name)} ${a.preferred ? '★' : ''}</span>
+        <b>${num(a.balance)} ${esc(a.currency)}</b><span class="muted">dispo ${num(a.available)} · PnL ${num(a.pnl)}</span></div>`).join(''));
+    }
+    if (s.positions) {
+      html += outCard(`Positions ouvertes (${s.positions.length})`, s.positions.map((p) =>
+        `<div class="row-kv"><span><span class="tag ${p.dir > 0 ? 'long' : 'short'}">${p.dir > 0 ? 'ACHAT' : 'VENTE'}</span> ${esc(p.epic)}</span>
+        <b>${num(p.size, 4)}</b><span class="muted">@ ${num(p.level, 4)}</span></div>`).join('') || '<p class="muted">Aucune.</p>');
+    }
+    out.innerHTML = html;
+  } catch (e) {
+    out.innerHTML = outCard('Impossible de joindre le serveur', `<p>${esc(e.message)}</p>`, 'bad');
+  }
+}
+
+async function testRun() {
+  const out = $('#cp-out');
+  out.innerHTML = '<div class="skeleton"></div>';
+  try {
+    const r = await serverCall('api/cron?dry=1');
+    let html = r.error ? outCard('Erreur', `<p>${esc(r.error)}</p>`, 'bad') : '';
+    html += outCard(`Alertes de la dernière minute (${r.alerts?.length || 0})`,
+      (r.alerts || []).map((a) => `<p>${esc(a)}</p>`).join('') || '<p class="muted">Aucun mouvement sur la minute écoulée.</p>');
+    const c = r.copy || {};
+    html += outCard(`Copy-trading · ${esc(c.status || '—')}`,
+      (c.messages || []).map((m) => `<p>${esc(m)}</p>`).join('') || '<p class="muted">Rien à faire : tes positions sont alignées sur le leader.</p>',
+      c.error ? 'bad' : '');
+    out.innerHTML = `<p class="hint">Passe simulée le ${dt(r.at || Date.now())} — aucun ordre envoyé, aucune alerte Telegram.</p>${html}`;
+  } catch (e) {
+    out.innerHTML = outCard('Impossible de joindre le serveur', `<p>${esc(e.message)}</p>`, 'bad');
+  }
+}
+
+function initCopy() {
+  const saved = store.get('copy', null);
+  if (saved) {
+    $('#cp-enabled').checked = !!saved.enabled;
+    $('#cp-dry').checked = saved.dryRun !== false;
+    $('#cp-leader').value = saved.leader || '';
+    if (saved.markets && Object.keys(saved.markets).length) {
+      $('#cp-markets').value = Object.entries(saved.markets).map(([k, v]) => `${k}=${v}`).join('\n');
+    }
+    for (const [id, k] of [['cp-amount', 'amountUsd'], ['cp-max', 'maxPositions'], ['cp-fresh', 'freshMinutes'], ['cp-minlead', 'minLeaderNotional']]) {
+      if (saved[k] !== undefined) $(`#${id}`).value = saved[k];
+    }
+    $('#cp-join').checked = !!saved.joinExisting;
+  }
+  $('#cp-secret').value = store.get('cronSecret', '');
+  for (const id of CP_FIELDS) $(`#${id}`).addEventListener('input', saveCopy);
+  $('#cp-dry').addEventListener('change', (e) => {
+    if (!e.target.checked && !confirm('Désactiver la simulation : le serveur enverra de vrais ordres sur Capital.com (compte démo, ou réel si CAPITAL_ENV=live). Continuer ?')) {
+      e.target.checked = true;
+    }
+    saveCopy();
+  });
+  $('#cp-copy').addEventListener('click', async () => {
+    renderCopyConfig();
+    try { await navigator.clipboard.writeText($('#cp-config').value); toast('TL_CONFIG copié'); } catch { $('#cp-config').select(); toast('Sélectionné : copie-le manuellement'); }
+  });
+  $('#cp-gen').addEventListener('click', async () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    const key = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+    $('#cp-secret').value = key;
+    store.set('cronSecret', key);
+    try { await navigator.clipboard.writeText(key); toast('Clé générée et copiée : colle-la dans CRON_SECRET'); } catch { toast('Clé générée dans le champ « Vérifier »'); }
+  });
+  $('#cp-status').addEventListener('click', (e) => busy(e.target, checkStatus));
+  $('#cp-test').addEventListener('click', (e) => busy(e.target, testRun));
+  renderCopyConfig();
+}
+
+// ================================================================= animations
+
+/** Les chiffres clés défilent jusqu'à leur valeur. */
+function countUp(root) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const el of root.querySelectorAll('.kpi .v')) {
+    const final = el.textContent;
+    const m = final.match(/-?[\d\s\u202f.,]+/);
+    if (!m) continue;
+    const target = parseFloat(m[0].replace(/[\s\u202f]/g, '').replace(',', '.'));
+    if (!Number.isFinite(target)) continue;
+    const decimals = (m[0].split(/[.,]/)[1] || '').length;
+    const t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / 700);
+      const v = target * (1 - (1 - k) ** 3);
+      el.textContent = final.replace(m[0], v.toLocaleString('fr-FR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }));
+      if (k < 1) requestAnimationFrame(step); else el.textContent = final;
+    };
+    requestAnimationFrame(step);
+  }
+}
+
 // ================================================================= démarrage
+
+initTheme();
 
 initBacktest();
 initSmart();
 initWatch();
+initCopy();
 showTab(store.get('tab', 'backtest'));
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 window.addEventListener('beforeunload', (e) => { if (watch.running) e.preventDefault(); });

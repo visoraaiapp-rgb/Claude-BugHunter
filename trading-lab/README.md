@@ -40,6 +40,10 @@ Le site étant statique, on peut aussi l'héberger tel quel sur Vercel, Netlify 
 Format CSV accepté : un en-tête contenant `date` (ou `time`, `timestamp`), `open`, `high`, `low`, `close` et,
 facultativement, `volume`. Séparateur `,` ou `;`. Le temps peut être une date ISO ou un timestamp en secondes ou en millisecondes.
 
+**Funding des perps** : avec la source Hyperliquid, le backtest applique les taux de funding horaires réels.
+Un long paie quand le taux est positif, un short encaisse. Le montant total apparaît dans l'indicateur « Funding ».
+Pour les autres sources, tu peux choisir un taux annuel fixe, ou ignorer le funding.
+
 ## 2. Smart money
 
 - **Hyperliquid** : classement public filtré pour ne garder que des comptes sérieux, selon la taille du compte, le ROI,
@@ -74,10 +78,52 @@ python3 watcher.py watchlist.json --once     # une seule passe (pour cron)
 Le script n'utilise que la bibliothèque standard de Python 3.9 ou plus. Au premier passage, il mémorise l'historique
 existant sans envoyer d'alerte. Son état est conservé dans `.watcher-state.json`.
 
+## 4. Serveur 24h/24 et copy-trading vers Capital.com
+
+La fonction `api/cron.js` s'exécute **sans navigateur ouvert**. Elle doit être appelée chaque minute par un planificateur,
+par exemple [cron-job.org](https://cron-job.org) (gratuit), avec l'en-tête `Authorization: Bearer <CRON_SECRET>`.
+À chaque appel, elle :
+
+1. envoie sur Telegram les mouvements de la minute écoulée des portefeuilles suivis ;
+2. aligne tes positions Capital.com sur la **direction** des positions d'un portefeuille Hyperliquid « leader »,
+   avec un montant fixe par trade, sur les marchés que tu associes (par ex. `BTC=BTCUSD`).
+
+L'onglet **Copy-trading** génère la configuration et liste les étapes. Les variables Vercel nécessaires :
+
+| Variable | Rôle |
+|---|---|
+| `CRON_SECRET` | clé d'accès (16 caractères minimum). Sans elle, toutes les routes serveur refusent. |
+| `TL_CONFIG` | JSON généré par l'application : réglages et portefeuilles suivis |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | alertes |
+| `CAPITAL_API_KEY`, `CAPITAL_IDENTIFIER`, `CAPITAL_PASSWORD` | accès API Capital.com, stockés uniquement sur Vercel |
+| `CAPITAL_ENV` | `demo` par défaut ; `live` pour le compte réel |
+
+**Garde-fous :**
+- La **simulation** est activée par défaut. Le compte **démo** est utilisé tant que `CAPITAL_ENV` ne vaut pas `live`.
+- Le copy-trading n'entre pas sur une position ouverte par le leader depuis plus de N minutes. Il respecte un nombre
+  maximal de positions et envoie au plus 10 actions par passage.
+- Il refuse un ordre dont la taille serait sous le minimum du marché, au lieu de l'augmenter.
+- Chaque ordre est confirmé via `/confirms`.
+- Toutes les positions ouvertes sur un epic associé sont gérées par le copy-trading : **utilise un compte dédié**.
+
+Sans base de données, les alertes portent sur la minute pleine précédente. Une minute sautée par le planificateur
+n'est pas rattrapée.
+
+## 5. Application mobile
+
+Le site s'installe comme une application :
+- **iOS** (Safari) : Partager → « Sur l'écran d'accueil » ;
+- **Android** (Chrome) : menu ⋮ → « Installer l'application ».
+
+Le manifeste et les icônes sont dans `manifest.webmanifest` et `icons/`. Le service worker `sw.js` charge toujours
+la dernière version en ligne et ne se sert du cache qu'hors connexion.
+
+Le bouton en haut à droite bascule entre les thèmes automatique, clair et sombre.
+
 ## Tests
 
 ```bash
-npm test     # node --test : indicateurs, moteur, frais, stops, optimisation, CSV, filtres smart money
+npm test     # node --test : moteur, funding, stops, optimisation, CSV, smart money, serveur, copy-trading, client Capital.com
 ```
 
 ## Structure

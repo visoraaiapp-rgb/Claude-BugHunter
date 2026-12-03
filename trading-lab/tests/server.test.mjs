@@ -1,0 +1,142 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { checkAuth, loadConfig, alertWindow, planCopy, runCopy, runAlerts, DEFAULT_COPY, tradingMode } from '../lib/server.js';
+import { CapitalClient, roundSize } from '../lib/capital.js';
+
+const SECRET = 'x'.repeat(32);
+const LEADER = '0x' + 'ab'.repeat(20);
+const copyCfg = (o = {}) => ({ ...DEFAULT_COPY, enabled: true, leader: LEADER, ...o });
+
+test('auth : refus sans secret, mauvais secret ; accepte le bon', () => {
+  assert.equal(checkAuth({ headers: {} }, {}).status, 500);
+  assert.equal(checkAuth({ headers: { authorization: 'Bearer nope' } }, { CRON_SECRET: SECRET }).status, 401);
+  assert.equal(checkAuth({ headers: { authorization: `Bearer ${SECRET}` } }, { CRON_SECRET: SECRET }).ok, true);
+});
+
+test('config : valeurs sûres par défaut', () => {
+  const c = loadConfig({});
+  assert.equal(c.copy.enabled, false);
+  assert.equal(c.copy.dryRun, true);
+  assert.throws(() => loadConfig({ TL_CONFIG: '{oops' }));
+  assert.equal(tradingMode({ dryRun: false }, { CAPITAL_ENV: 'live' }), 'réel');
+  assert.equal(tradingMode({ dryRun: false }, {}), 'démo');
+  assert.equal(tradingMode({ dryRun: false }, { CAPITAL_ENV: 'live' }, true), 'simulation');
+});
+
+test('fenêtre d\'alerte : minute précédente complète', () => {
+  assert.deepEqual(alertWindow(Date.UTC(2026, 0, 1, 12, 1, 7)), { from: Date.UTC(2026, 0, 1, 12, 0), to: Date.UTC(2026, 0, 1, 12, 1) });
+});
+
+const now = Date.UTC(2026, 0, 1, 12, 0);
+const fresh = [{ coin: 'BTC', time: now - 60e3, dir: 'Open Long' }];
+
+test('copy : ouvre quand le leader vient d\'ouvrir', () => {
+  const a = planCopy({ copy: copyCfg(), leaderPositions: [{ coin: 'BTC', size: 2, value: 2e5 }], leaderFills: fresh, mine: [], now });
+  assert.deepEqual(a.map((x) => [x.type, x.epic, x.dir]), [['open', 'BTCUSD', 1]]);
+});
+
+test('copy : n\'entre pas sur une vieille position (sauf joinExisting)', () => {
+  const args = { leaderPositions: [{ coin: 'BTC', size: 2, value: 2e5 }], leaderFills: [], mine: [], now };
+  assert.equal(planCopy({ copy: copyCfg(), ...args })[0].type, 'skip');
+  assert.equal(planCopy({ copy: copyCfg({ joinExisting: true }), ...args })[0].type, 'open');
+});
+
+test('copy : retournement et fermeture', () => {
+  const mine = [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01 }];
+  const flip = planCopy({ copy: copyCfg(), leaderPositions: [{ coin: 'BTC', size: -2, value: 2e5 }], leaderFills: [{ coin: 'BTC', time: now - 1e3, dir: 'Long > Short' }], mine, now });
+  assert.deepEqual(flip.map((x) => [x.type, x.dir]), [['close', 1], ['open', -1]]);
+  const flat = planCopy({ copy: copyCfg(), leaderPositions: [], leaderFills: [], mine, now });
+  assert.deepEqual(flat.map((x) => x.type), ['close']);
+  const same = planCopy({ copy: copyCfg(), leaderPositions: [{ coin: 'BTC', size: 1, value: 1e5 }], leaderFills: [], mine, now });
+  assert.equal(same.length, 0);
+});
+
+test('copy : limite de positions et petites positions du leader ignorées', () => {
+  const mine = [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01 }];
+  const lp = [{ coin: 'BTC', size: 1, value: 1e5 }, { coin: 'ETH', size: 5, value: 2e4 }];
+  const a = planCopy({ copy: copyCfg({ maxPositions: 1 }), leaderPositions: lp, leaderFills: [{ coin: 'ETH', time: now, dir: 'Open Long' }], mine, now });
+  assert.deepEqual(a.map((x) => [x.type, x.epic]), [['skip', 'ETHUSD']]);
+  const tiny = planCopy({ copy: copyCfg(), leaderPositions: [{ coin: 'BTC', size: 0.001, value: 100 }], leaderFills: fresh, mine: [], now });
+  assert.equal(tiny.length, 0);
+});
+
+test('arrondi de taille au pas du marché', () => {
+  assert.equal(roundSize(0.012345, 0.001), 0.012);
+  assert.equal(roundSize(3.9, 1), 3);
+});
+
+function fakeCapital(log) {
+  return {
+    positions: async () => [{ dealId: 'D9', epic: 'ETHUSD', dir: -1, size: 1 }],
+    market: async (epic) => ({ epic, status: 'TRADEABLE', bid: 49990, offer: 50000, minSize: 0.001, maxSize: 10 }),
+    open: async (o) => { log.push(['open', o]); return { dealId: 'NEW' }; },
+    close: async (id) => { log.push(['close', id]); return true; },
+  };
+}
+const deps = (log) => ({
+  hlState: async () => ({ positions: [{ coin: 'BTC', size: 1, value: 1e5 }] }),
+  hlFills: async () => fresh,
+  capital: fakeCapital(log),
+});
+const ENV = { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' };
+
+test('runCopy : simulation n\'envoie aucun ordre', async () => {
+  const log = [];
+  const r = await runCopy({ copy: copyCfg() }, { env: ENV, now, deps: deps(log) });
+  assert.equal(r.mode, 'simulation');
+  assert.deepEqual(r.actions.map((a) => [a.type, a.epic]), [['open', 'BTCUSD'], ['close', 'ETHUSD']]);
+  assert.equal(r.actions[0].size, 0.002); // 100 $ / 50 000 $
+  assert.equal(log.length, 0);
+});
+
+test('runCopy : mode démo envoie les ordres', async () => {
+  const log = [];
+  const r = await runCopy({ copy: copyCfg({ dryRun: false }) }, { env: ENV, now, deps: deps(log) });
+  assert.equal(r.mode, 'démo');
+  assert.deepEqual(log, [['open', { epic: 'BTCUSD', dir: 1, size: 0.002 }], ['close', 'D9']]);
+  const forced = [];
+  await runCopy({ copy: copyCfg({ dryRun: false }) }, { env: ENV, now, forceDry: true, deps: deps(forced) });
+  assert.equal(forced.length, 0);
+});
+
+test('runCopy : montant sous le minimum → erreur, pas d\'ordre', async () => {
+  const log = [];
+  const r = await runCopy({ copy: copyCfg({ dryRun: false, amountUsd: 10 }) }, { env: ENV, now, deps: deps(log) });
+  assert.match(r.actions[0].error, /minimum/);
+  assert.equal(log.filter((l) => l[0] === 'open').length, 0);
+});
+
+test('runCopy : réel impossible sans identifiants', async () => {
+  const r = await runCopy({ copy: copyCfg({ dryRun: false }) }, { env: {}, now, deps: deps([]) });
+  assert.equal(r.status, 'erreur');
+});
+
+test('runAlerts : seuls les ordres de la minute écoulée et au-dessus du seuil', async () => {
+  const cfg = { alerts: { minNotional: 1000, wallets: [{ address: LEADER, platform: 'hyperliquid', label: 'W' }] } };
+  const t = Date.UTC(2026, 0, 1, 12, 1, 5);
+  const ev = (time, notional) => ({ id: String(time), time, notional, coin: 'BTC', dir: 'Open Long', sz: 1, px: 1, closedPnl: 0 });
+  const r = await runAlerts(cfg, { now: t, deps: { hlFills: async () => [ev(Date.UTC(2026, 0, 1, 11, 59, 59), 5e3), ev(Date.UTC(2026, 0, 1, 12, 0, 30), 5e3), ev(Date.UTC(2026, 0, 1, 12, 0, 40), 10), ev(Date.UTC(2026, 0, 1, 12, 1, 1), 5e3)] } });
+  assert.equal(r.length, 1);
+  assert.match(r[0].text, /W — Open Long BTC/);
+});
+
+test('CapitalClient : session, en-têtes et confirmation d\'ordre', async () => {
+  const calls = [];
+  const fake = async (url, init) => {
+    calls.push([init.method, url.replace(/^https:\/\/[^/]+/, ''), init.headers]);
+    const H = (h) => ({ get: (k) => h[k] ?? null });
+    const json = (b, h = {}) => ({ ok: true, status: 200, headers: H(h), text: async () => JSON.stringify(b) });
+    if (url.endsWith('/session')) return json({}, { CST: 'cst', 'X-SECURITY-TOKEN': 'sec' });
+    if (url.endsWith('/positions') && init.method === 'POST') return json({ dealReference: 'o_1' });
+    if (url.includes('/confirms/o_1')) return json({ dealStatus: 'ACCEPTED', affectedDeals: [{ dealId: 'DEAL' }], level: 50000, size: 0.002 });
+    return { ok: false, status: 404, headers: H({}), text: async () => '{"errorCode":"error.not-found"}' };
+  };
+  const c = new CapitalClient(ENV, fake);
+  assert.match(c.base, /demo-api-capital/);
+  const r = await c.open({ epic: 'BTCUSD', dir: 1, size: 0.002 });
+  assert.equal(r.dealId, 'DEAL');
+  assert.equal(calls[0][2]['X-CAP-API-KEY'], 'k');
+  assert.equal(calls[1][2].CST, 'cst');
+  await assert.rejects(c.request('GET', '/nope'), /error.not-found/);
+  assert.match(new CapitalClient({ ...ENV, CAPITAL_ENV: 'live' }, fake).base, /\/\/api-capital/);
+});

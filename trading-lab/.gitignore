@@ -2,3 +2,6 @@
 watchlist.json
 node_modules/
 __pycache__/
+
+# icônes de l'application (le .gitignore racine exclut les *.png)
+!icons/*.png
