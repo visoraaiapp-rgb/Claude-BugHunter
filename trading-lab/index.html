@@ -305,7 +305,11 @@ SOL=SOLUSD</textarea>
           <li><span>URL</span><code id="cp-url"></code></li>
           <li><span>Fréquence</span><code>Every 1 minute</code></li>
           <li><span>Advanced → Headers</span><code>Authorization: Bearer &lt;CRON_SECRET&gt;</code></li>
+          <li><span>+ 2e en-tête</span><code>x-vercel-protection-bypass: &lt;clé de contournement Vercel&gt;</code></li>
         </ul>
+        <p class="hint">Erreur <b>302 Found</b> sur cron-job.org = la protection Vercel redirige vers la page de connexion.
+          Dans Vercel → <b>Settings → Deployment Protection → Protection Bypass for Automation</b>, crée une clé
+          et ajoute-la dans le 2e en-tête ci-dessus.</p>
         <p class="hint">À chaque passage : alertes Telegram des mouvements de la minute écoulée, puis alignement du copy-trading.</p>
       </div>
 
