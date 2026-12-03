@@ -1,0 +1,81 @@
+// Pilotage de la tâche cron-job.org qui appelle /api/cron chaque minute,
+// pour que les alertes et le copy-trading tournent sans navigateur ouvert.
+//
+// API REST cron-job.org : https://api.cron-job.org, en-tête
+// `Authorization: Bearer <clé API>` (console cron-job.org → Settings → API).
+// La configuration (portefeuilles, réglages du copy-trading) est stockée dans le
+// corps de la requête de la tâche : rien à recopier dans les variables Vercel.
+
+export const CRONJOB_API = 'https://api.cron-job.org';
+export const JOB_TITLE = 'Trading Lab — alertes et copy-trading';
+
+const EVERY_MINUTE = { timezone: 'UTC', expiresAt: 0, hours: [-1], mdays: [-1], minutes: [-1], months: [-1], wdays: [-1] };
+
+export class CronJobClient {
+  constructor(key, fetchImpl = globalThis.fetch) {
+    if (!key) throw new Error('Clé API cron-job.org manquante (cron-job.org → Settings → API).');
+    this.key = key;
+    this.fetch = fetchImpl;
+  }
+
+  async request(method, path, body) {
+    const r = await this.fetch(`${CRONJOB_API}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${this.key}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const txt = await r.text();
+    if (!r.ok) {
+      const why = r.status === 401 ? 'clé API refusée'
+        : r.status === 403 ? 'accès refusé (vérifie la liste d\'IP autorisées de la clé API, laisse-la vide)'
+          : r.status === 429 ? 'trop de requêtes, réessaie dans quelques minutes (100 par jour maximum)'
+            : txt.slice(0, 200) || 'sans détail';
+      throw new Error(`cron-job.org ${r.status} : ${why}`);
+    }
+    return txt ? JSON.parse(txt) : {};
+  }
+
+  /** Tâche Trading Lab existante pour cette URL (ou null). */
+  async find(url) {
+    const { jobs = [] } = await this.request('GET', '/jobs');
+    return jobs.find((j) => j.url === url) || jobs.find((j) => j.title === JOB_TITLE) || null;
+  }
+
+  async history(jobId) {
+    const j = await this.request('GET', `/jobs/${jobId}/history`);
+    return (j.history || []).slice(0, 15).map((h) => ({
+      at: (h.date || 0) * 1000,
+      httpStatus: h.httpStatus,
+      ok: h.status === 1 && h.httpStatus >= 200 && h.httpStatus < 300,
+      duration: h.duration,
+      text: h.statusText || '',
+    }));
+  }
+
+  /** Crée ou met à jour la tâche. Renvoie { jobId, created }. */
+  async upsert(job, existingId) {
+    if (existingId) {
+      await this.request('PATCH', `/jobs/${existingId}`, { job });
+      return { jobId: existingId, created: false };
+    }
+    const j = await this.request('PUT', '/jobs', { job });
+    return { jobId: j.jobId, created: true };
+  }
+}
+
+/** Définition de la tâche : POST /api/cron chaque minute, configuration dans le corps. */
+export function buildJob({ url, secret, bypass, config, enabled = true }) {
+  const headers = { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' };
+  if (bypass) headers['x-vercel-protection-bypass'] = bypass;
+  return {
+    url,
+    title: JOB_TITLE,
+    enabled,
+    saveResponses: true,
+    requestTimeout: 30,
+    requestMethod: 1, // POST
+    schedule: EVERY_MINUTE,
+    notification: { onFailure: true, onSuccess: false, onDisable: true },
+    extendedData: { headers, body: JSON.stringify({ scheduled: true, config }) },
+  };
+}

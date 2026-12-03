@@ -90,6 +90,22 @@ existant sans envoyer d'alerte. Son état est conservé dans `.watcher-state.jso
 
 ## 4. Serveur 24h/24 et copy-trading vers Capital.com
 
+### Activer le fonctionnement 24h/24 (téléphone éteint)
+
+Dans l'onglet Copy-trading, carte **Arrière-plan 24h/24** :
+1. crée un compte gratuit sur [cron-job.org](https://cron-job.org), puis **Settings → API → Create API key** ;
+2. colle la clé dans l'application et clique sur **« Activer le fonctionnement 24h/24 »**.
+
+L'application crée (ou met à jour) une tâche cron-job.org qui appelle le serveur **chaque minute**, avec tes réglages
+(portefeuilles surveillés et copy-trading) dans le corps de la requête : rien à recopier dans Vercel.
+« Vérifier les exécutions » affiche les derniers appels. « Mettre en pause » désactive la tâche.
+Après une modification des réglages, clique à nouveau sur « Activer » pour les envoyer.
+
+Pour le **compte réel** : `CAPITAL_ENV=live` sur Vercel (puis Redeploy) et « Mode simulation » décoché.
+Une erreur persistante n'est signalée sur Telegram qu'à :00 et :30, pour ne pas t'inonder de messages.
+
+### Fonctionnement
+
 La fonction `api/cron.js` s'exécute **sans navigateur ouvert**. Elle doit être appelée chaque minute par un planificateur,
 par exemple [cron-job.org](https://cron-job.org) (gratuit), avec l'en-tête `Authorization: Bearer <CRON_SECRET>`.
 À chaque appel, elle :
@@ -114,6 +130,7 @@ L'onglet **Copy-trading** génère la configuration et liste les étapes.
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | alertes |
 | `CAPITAL_API_KEY`, `CAPITAL_IDENTIFIER`, `CAPITAL_PASSWORD` | accès API Capital.com, stockés uniquement sur Vercel |
 | `CAPITAL_ENV` | `demo` par défaut ; `live` pour le compte réel |
+| `CRONJOB_API_KEY` | facultatif : clé API cron-job.org, si tu préfères ne pas la saisir dans l'application |
 | `COPY_MAX_USD` | facultatif : montant maximal par trade accepté par le serveur (1000 $ par défaut) |
 
 **Garde-fous :**
@@ -157,6 +174,7 @@ js/app.js             logique de l'interface
 api/hl-leaderboard.js fonction Vercel : classement Hyperliquid filtré côté serveur (fichier énorme, sans CORS)
 api/polymarket.js     fonction Vercel : relais en lecture seule vers l'API Polymarket (CORS)
 api/cron.js           fonction Vercel : passe automatique (GET) et lancement manuel du copy-trading (POST)
+api/scheduler.js      fonction Vercel : création et suivi de la tâche cron-job.org (arrière-plan 24h/24)
 api/capital.js        fonction Vercel : état du compte, détection et recherche de marchés Capital.com
 lib/                  code serveur : client Capital.com, copy-trading, correspondance des marchés
 watcher.py            surveillance sans navigateur

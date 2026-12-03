@@ -488,3 +488,11 @@ footer {
 #scan-strats input { width: auto; }
 #scan-out table td .mini { white-space: nowrap; }
 .rank { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* arrière-plan 24h/24 */
+details.manual { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+details.manual summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+details.manual[open] summary { margin-bottom: 8px; }
+.hist { display: flex; flex-direction: column; gap: 4px; }
+.hist .row-kv { font-size: 13px; }
+.pill.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }

@@ -783,7 +783,7 @@ const watch = {
   running: false,
 };
 
-function saveWallets() { store.set('wallets', watch.wallets); renderWatchlist(); if (typeof renderCopyConfig === 'function') renderCopyConfig(); }
+function saveWallets() { store.set('wallets', watch.wallets); renderWatchlist(); if (typeof renderCopyConfig === 'function') renderCopyConfig(); if (typeof markBgDirty === 'function') markBgDirty(); }
 
 function follow(w) {
   const address = w.address.trim();
@@ -1027,6 +1027,7 @@ function renderCopyConfig() {
 function saveCopy() {
   store.set('copy', copySettings());
   renderCopyConfig();
+  if (typeof markBgDirty === 'function') markBgDirty();
 }
 
 async function serverCall(path, body) {
@@ -1132,11 +1133,11 @@ async function launchCopy() {
     const pc = preview.copy || {};
     if (pc.error) throw new Error(pc.error);
     const todo = (pc.actions || []).filter((a) => a.type !== 'skip' && !a.error);
-    const diff = configDiff(settings, status.copy);
+    const diff = store.get('bgActive', false) ? [] : configDiff(settings, status.copy);
     const diffHtml = diff.length ? outCard('⚠️ Suivi automatique non synchronisé',
       `<p>La passe de chaque minute utilise <code>TL_CONFIG</code> sur Vercel : ${esc(diff.join(', '))}.</p>
-       <p>Pour que les positions ouvertes ici soient ensuite suivies et fermées automatiquement, copie le nouveau
-       <code>TL_CONFIG</code> (bouton plus bas) dans Vercel, puis <b>Redeploy</b>.</p>`, 'warn') : '';
+       <p>Pour que les positions ouvertes ici soient ensuite suivies et fermées automatiquement, active
+       l'<b>arrière-plan 24h/24</b> ci-dessous (ou copie le nouveau <code>TL_CONFIG</code> dans Vercel, puis <b>Redeploy</b>).</p>`, 'warn') : '';
 
     if (!todo.length) {
       out.innerHTML = `${diffHtml}${outCard(`Aperçu · ${MODE_LABEL[mode]}`, actionsHtml(pc))}`;
@@ -1162,6 +1163,14 @@ async function launchCopy() {
     const failed = (rc.actions || []).filter((a) => a.error).length;
     out.innerHTML = `${diffHtml}${outCard(`${MODE_LABEL[rc.mode] || ''} · exécuté le ${dt(run.at || Date.now())}${failed ? ` · ${failed} échec(s)` : ''}`,
       actionsHtml(rc), failed || rc.error ? 'bad' : 'good')}`;
+    if (store.get('bgActive', false) && $('#bg-key').value.trim()) {
+      try {
+        await setupBg({ silent: true });
+        out.insertAdjacentHTML('beforeend', outCard('Arrière-plan 24h/24 synchronisé', '<p>La tâche de chaque minute utilise maintenant ces réglages.</p>', 'good'));
+      } catch (e) {
+        out.insertAdjacentHTML('beforeend', outCard('Arrière-plan non synchronisé', `<p>${esc(e.message)}</p>`, 'bad'));
+      }
+    }
     if (rc.mode !== 'simulation' && !$('#cp-enabled').checked) {
       // le TL_CONFIG généré doit garder le suivi automatique actif
       $('#cp-enabled').checked = true;
@@ -1171,6 +1180,145 @@ async function launchCopy() {
   } catch (e) {
     out.innerHTML = outCard('Lancement impossible', `<p>${esc(e.message)}</p>`, 'bad');
   }
+}
+
+// ---------------------------------------------------- arrière-plan 24h/24
+
+const bg = { dirty: false };
+
+/** Configuration complète envoyée au serveur : stockée dans la tâche cron-job.org. */
+function bgConfig() {
+  return {
+    alerts: {
+      minNotional: +$('#w-min').value || 0,
+      wallets: $('#bg-alerts').checked ? watch.wallets.map(({ address, platform, label }) => ({ address, platform, label })) : [],
+    },
+    copy: { ...copySettings(), enabled: $('#bg-copy').checked },
+  };
+}
+
+async function bgCall(action, extra = {}) {
+  const secret = $('#cp-secret').value.trim();
+  const key = $('#bg-key').value.trim();
+  if (!secret) throw new Error('Colle d\'abord ton CRON_SECRET dans « Lancer le copy-trading ».');
+  if (!key) throw new Error('Colle ta clé API cron-job.org (cron-job.org → Settings → API).');
+  store.set('cronSecret', secret);
+  store.set('bgKey', key);
+  const r = await fetch('api/scheduler', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${secret}`, 'x-cronjob-key': key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, ...extra }),
+  });
+  let j;
+  try { j = await r.json(); } catch { throw new Error(r.status === 404 ? 'Fonction serveur introuvable : l\'application doit être déployée sur Vercel.' : `Réponse invalide (${r.status}).`); }
+  if (!r.ok) throw new Error(j.error || `Serveur ${r.status}`);
+  return j;
+}
+
+function setBgState(text, tone = '') {
+  const p = $('#bg-state');
+  p.textContent = text;
+  p.className = `pill ${tone}`;
+}
+
+function bgWarnings(r) {
+  const w = [];
+  if (r.mode === 'simulation') w.push('Le copy-trading est en <b>simulation</b> : aucun ordre ne sera passé. Décoche « Mode simulation » dans les réglages, puis clique à nouveau sur « Activer ».');
+  if ((r.mode === 'démo' || r.mode === 'réel') && r.env !== 'live') w.push('Les ordres partiront sur le compte <b>DÉMO</b>. Pour le compte réel : Vercel → Settings → Environment Variables → <code>CAPITAL_ENV</code> = <code>live</code>, puis <b>Redeploy</b>.');
+  if (!r.telegram) w.push('Telegram n\'est pas configuré : tu ne recevras ni les alertes ni la notification des trades copiés.');
+  if (r.mode === 'désactivé' && !r.wallets) w.push('Ni copy-trading ni portefeuille surveillé : la tâche ne fera rien.');
+  return w;
+}
+
+async function setupBg({ silent = false } = {}) {
+  const out = $('#bg-out');
+  const cfg = bgConfig();
+  if (cfg.copy.enabled) {
+    if (!isAddress(cfg.copy.leader)) throw new Error('Indique l\'adresse du portefeuille leader dans les réglages.');
+    if (!Object.keys(cfg.copy.markets).length) throw new Error('Ajoute au moins un marché copié.');
+  }
+  if (!silent && cfg.copy.enabled && !cfg.copy.dryRun && !confirm(
+    `Le serveur va copier AUTOMATIQUEMENT, chaque minute, les trades du leader sur ton compte Capital.com `
+    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.amountUsd} $ par trade, ${cfg.copy.maxPositions} position(s) max., `
+    + `${Object.keys(cfg.copy.markets).length} marché(s), même téléphone éteint.\n\nActiver ?`)) return null;
+  if (!silent) out.innerHTML = '<div class="skeleton"></div>';
+  const r = await bgCall('setup', { config: cfg, bypass: $('#bg-bypass').value.trim() });
+  bg.dirty = false;
+  store.set('bgActive', true);
+  const modeTxt = { simulation: 'simulation', 'démo': 'compte démo', 'réel': r.env === 'live' ? 'compte RÉEL' : 'compte démo', 'désactivé': 'désactivé' }[r.mode] || r.mode;
+  setBgState(`Actif · ${modeTxt}`, r.mode === 'réel' && r.env === 'live' ? 'live' : 'ok');
+  const warns = bgWarnings(r);
+  const html = outCard(`✅ ${r.created ? 'Tâche créée' : 'Tâche mise à jour'} : exécution chaque minute`,
+    `<div class="pills"><span class="pill ${r.mode === 'réel' && r.env === 'live' ? 'live' : 'ok'}">Copy-trading : ${esc(modeTxt)}</span>
+      <span class="pill">${r.markets} marché(s)</span><span class="pill">${r.wallets} portefeuille(s) surveillé(s)</span>
+      <span class="pill ${r.telegram ? 'ok' : 'off'}">${r.telegram ? 'Telegram configuré' : 'Telegram absent'}</span></div>
+     <p class="muted">Appelle <code>${esc(r.url)}</code>. Clique sur « Vérifier les exécutions » dans 1 à 2 minutes.</p>`, 'good')
+    + (warns.length ? outCard('À vérifier', warns.map((x) => `<p>${x}</p>`).join(''), 'warn') : '');
+  out.innerHTML = html;
+  if (!silent) setTimeout(() => { if (!document.hidden) checkBg().catch(() => {}); }, 90e3);
+  return r;
+}
+
+function histHint(h) {
+  if (h.ok) return '';
+  if (h.httpStatus === 302 || h.httpStatus === 307) return 'protection Vercel : renseigne la clé de contournement puis réactive';
+  if (h.httpStatus === 401) return 'CRON_SECRET différent entre Vercel et la tâche : réactive après Redeploy';
+  if (h.httpStatus === 500) return 'erreur serveur (voir Telegram ou les logs Vercel)';
+  return h.text || 'échec';
+}
+
+async function checkBg() {
+  const out = $('#bg-out');
+  out.innerHTML = '<div class="skeleton"></div>';
+  const r = await bgCall('status');
+  if (!r.job) {
+    setBgState('inactif', 'off');
+    out.innerHTML = outCard('Aucune tâche', '<p>Le fonctionnement 24h/24 n\'est pas activé. Clique sur « Activer le fonctionnement 24h/24 ».</p>');
+    return;
+  }
+  const hist = r.history || [];
+  const okCount = hist.filter((h) => h.ok).length;
+  const lastOk = hist[0]?.ok;
+  setBgState(r.job.enabled ? (lastOk === false ? 'Actif · en erreur' : 'Actif') : 'En pause', r.job.enabled ? (lastOk === false ? 'warn' : 'ok') : 'off');
+  out.innerHTML = outCard(`Tâche ${r.job.enabled ? 'active' : 'en pause'} · ${okCount}/${hist.length} exécutions réussies`,
+    `<div class="hist">${hist.map((h) => `<div class="row-kv"><span>${dt(h.at)}</span>
+      <b class="${h.ok ? 'pos' : 'neg'}">${h.ok ? 'OK' : 'ÉCHEC'} · HTTP ${h.httpStatus ?? '—'}</b>
+      <span class="muted">${esc(histHint(h) || `${h.duration ?? '—'} ms`)}</span></div>`).join('') || '<p class="muted">Pas encore d\'exécution : patiente une minute.</p>'}</div>
+     <p class="muted">Serveur : ${r.env === 'live' ? 'compte RÉEL' : 'compte démo'}${r.capital ? '' : ' · identifiants Capital.com absents'}${r.telegram ? '' : ' · Telegram absent'}.</p>`,
+    lastOk === false ? 'bad' : 'good');
+}
+
+async function pauseBg() {
+  if (!confirm('Mettre en pause le fonctionnement 24h/24 ? Plus aucune alerte ni copie de trade tant qu\'il n\'est pas réactivé. Les positions déjà ouvertes restent ouvertes.')) return;
+  await bgCall('pause');
+  store.set('bgActive', false);
+  setBgState('En pause', 'off');
+  $('#bg-out').innerHTML = outCard('En pause', '<p>La tâche est désactivée. Clique sur « Activer » pour la relancer.</p>');
+}
+
+/** Un réglage a changé : il faut le renvoyer à la tâche. */
+function markBgDirty() {
+  if (!store.get('bgActive', false) || bg.dirty) return;
+  bg.dirty = true;
+  setBgState('Réglages à envoyer', 'warn');
+}
+
+const guard = (fn) => async () => {
+  try { await fn(); } catch (e) { $('#bg-out').innerHTML = outCard('Erreur', `<p>${esc(e.message)}</p>`, 'bad'); }
+};
+
+function initBg() {
+  $('#bg-key').value = store.get('bgKey', '');
+  $('#bg-bypass').value = store.get('bgBypass', '');
+  $('#bg-bypass').addEventListener('change', (e) => store.set('bgBypass', e.target.value.trim()));
+  for (const id of ['#bg-alerts', '#bg-copy']) {
+    $(id).checked = store.get(id, true);
+    $(id).addEventListener('change', (e) => { store.set(id, e.target.checked); markBgDirty(); });
+  }
+  $('#bg-setup').addEventListener('click', (e) => busy(e.target, guard(() => setupBg())));
+  $('#bg-check').addEventListener('click', (e) => busy(e.target, guard(checkBg)));
+  $('#bg-pause').addEventListener('click', (e) => busy(e.target, guard(pauseBg)));
+  if (store.get('bgActive', false)) setBgState('Actif (non vérifié)', 'ok');
 }
 
 // ---------------------------------------------------- marchés compatibles
@@ -1313,6 +1461,7 @@ function initCopy() {
   renderCopyConfig();
   renderMatches();
   renderMode();
+  initBg();
 }
 
 // ================================================================= animations

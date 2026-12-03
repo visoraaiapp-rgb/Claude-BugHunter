@@ -1,0 +1,82 @@
+// /api/scheduler — protégé par CRON_SECRET. Crée, met à jour, met en pause et
+// surveille la tâche cron-job.org qui fait tourner le serveur chaque minute,
+// même navigateur fermé et téléphone éteint.
+//
+// Clé API cron-job.org : en-tête `x-cronjob-key` envoyé par l'application
+// (mémorisée dans le navigateur), ou variable Vercel CRONJOB_API_KEY.
+// POST { action: 'status' }                     état et dernières exécutions
+// POST { action: 'setup', config, bypass? }     crée ou met à jour la tâche (active)
+// POST { action: 'pause' }                      désactive la tâche
+
+import { checkAuth, parseConfig, tradingMode } from '../lib/server.js';
+import { capitalConfigured, capitalEnv } from '../lib/capital.js';
+import { CronJobClient, buildJob } from '../lib/scheduler.js';
+import { isAddress } from '../js/smartmoney.js';
+
+function readBody(req) {
+  if (req.body && typeof req.body === 'object') return req.body;
+  try { return JSON.parse(req.body || '{}'); } catch { return {}; }
+}
+
+export default async function handler(req, res) {
+  const auth = checkAuth(req);
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'POST attendu.' });
+    return;
+  }
+  const body = readBody(req);
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const url = `https://${host}/api/cron`;
+  const server = {
+    url,
+    env: capitalEnv(),
+    capital: capitalConfigured(),
+    telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
+  };
+  try {
+    const cj = new CronJobClient(req.headers['x-cronjob-key'] || process.env.CRONJOB_API_KEY);
+    const job = await cj.find(url);
+
+    if (body.action === 'setup') {
+      const config = parseConfig(body.config || {});
+      if (config.copy.enabled && !isAddress(config.copy.leader)) throw new Error('Adresse du leader invalide.');
+      if (config.copy.enabled && !Object.keys(config.copy.markets).length) throw new Error('Aucun marché copié.');
+      if (config.copy.enabled && tradingMode(config.copy) !== 'simulation' && !server.capital) {
+        throw new Error('Identifiants Capital.com absents sur Vercel : impossible de trader en arrière-plan.');
+      }
+      const bypass = String(body.bypass || process.env.VERCEL_AUTOMATION_BYPASS_SECRET || '').trim();
+      const def = buildJob({ url, secret: process.env.CRON_SECRET, bypass, config, enabled: true });
+      if (def.extendedData.body.length > 60000) throw new Error('Configuration trop volumineuse : réduis le nombre de marchés ou de portefeuilles.');
+      const r = await cj.upsert(def, job?.jobId);
+      res.status(200).json({
+        ...server, ...r, enabled: true, bypass: Boolean(bypass),
+        mode: config.copy.enabled ? tradingMode(config.copy) : 'désactivé',
+        markets: Object.keys(config.copy.markets).length, wallets: config.alerts.wallets.length,
+      });
+      return;
+    }
+    if (body.action === 'pause') {
+      if (!job) throw new Error('Aucune tâche Trading Lab sur ce compte cron-job.org.');
+      await cj.upsert({ enabled: false }, job.jobId);
+      res.status(200).json({ ...server, jobId: job.jobId, enabled: false });
+      return;
+    }
+    // status
+    if (!job) {
+      res.status(200).json({ ...server, job: null });
+      return;
+    }
+    res.status(200).json({
+      ...server,
+      job: { jobId: job.jobId, enabled: job.enabled, lastStatus: job.lastStatus, lastExecution: (job.lastExecution || 0) * 1000, nextExecution: (job.nextExecution || 0) * 1000 },
+      history: await cj.history(job.jobId).catch(() => []),
+    });
+  } catch (e) {
+    res.status(400).json({ ...server, error: e.message });
+  }
+}

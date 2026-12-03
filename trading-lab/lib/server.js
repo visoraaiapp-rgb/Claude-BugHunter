@@ -54,14 +54,27 @@ export function loadConfig(env = process.env) {
       throw new Error('TL_CONFIG n\'est pas un JSON valide.');
     }
   }
+  return parseConfig(raw);
+}
+
+/**
+ * Configuration complète { alerts, copy } à partir d'un objet : TL_CONFIG, ou
+ * le corps envoyé par le planificateur (la configuration est alors stockée
+ * dans la tâche cron-job.org, sans variable Vercel à recopier).
+ */
+export function parseConfig(raw = {}) {
   const alerts = raw.alerts || {};
-  const copy = normalizeCopy(raw.copy || {});
+  const wallets = (Array.isArray(alerts.wallets) ? alerts.wallets : [])
+    .filter((w) => w && isAddress(w.address))
+    .slice(0, 30)
+    .map((w) => ({
+      address: w.address.trim(),
+      platform: w.platform === 'polymarket' ? 'polymarket' : 'hyperliquid',
+      label: String(w.label || '').slice(0, 40),
+    }));
   return {
-    alerts: {
-      minNotional: +alerts.minNotional || 0,
-      wallets: (alerts.wallets || []).filter((w) => isAddress(w.address)).slice(0, 30),
-    },
-    copy,
+    alerts: { minNotional: Math.max(0, +alerts.minNotional || 0), wallets },
+    copy: normalizeCopy(raw.copy || {}),
   };
 }
 

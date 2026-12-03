@@ -86,3 +86,49 @@ test('scanStrategy : score hors échantillon, avec et sans optimisation', () => 
   const plain = scanStrategy(c, 'rsiReversion', {}, true, { tune: false });
   assert.equal(plain.params.period, 14);
 });
+
+import { buildJob, CronJobClient } from '../lib/scheduler.js';
+import { parseConfig } from '../lib/server.js';
+
+test('parseConfig : config envoyée par le planificateur, nettoyée', () => {
+  const c = parseConfig({
+    alerts: { minNotional: '5000', wallets: [{ address: LEADER, platform: 'x', label: 'a'.repeat(99) }, { address: 'bad' }] },
+    copy: { enabled: true, dryRun: false, leader: LEADER, markets: { BTC: 'BTCUSD' } },
+  });
+  assert.equal(c.alerts.minNotional, 5000);
+  assert.equal(c.alerts.wallets.length, 1);
+  assert.equal(c.alerts.wallets[0].platform, 'hyperliquid');
+  assert.equal(c.alerts.wallets[0].label.length, 40);
+  assert.equal(c.copy.dryRun, false);
+});
+
+test('buildJob : POST chaque minute, secret et contournement en en-têtes, config dans le corps', () => {
+  const j = buildJob({ url: 'https://x.app/api/cron', secret: 'S'.repeat(32), bypass: 'B', config: { copy: { enabled: true } } });
+  assert.equal(j.requestMethod, 1);
+  assert.deepEqual(j.schedule.minutes, [-1]);
+  assert.equal(j.extendedData.headers.Authorization, `Bearer ${'S'.repeat(32)}`);
+  assert.equal(j.extendedData.headers['x-vercel-protection-bypass'], 'B');
+  assert.deepEqual(JSON.parse(j.extendedData.body), { scheduled: true, config: { copy: { enabled: true } } });
+  assert.equal(buildJob({ url: 'u', secret: 's', config: {} }).extendedData.headers['x-vercel-protection-bypass'], undefined);
+});
+
+test('CronJobClient : création puis mise à jour de la même tâche', async () => {
+  const calls = [];
+  const jobs = [];
+  const fake = async (url, init) => {
+    calls.push([init.method, url.replace('https://api.cron-job.org', ''), init.headers.Authorization]);
+    const body = init.body ? JSON.parse(init.body) : null;
+    let out = {};
+    if (init.method === 'GET') out = { jobs };
+    if (init.method === 'PUT') { jobs.push({ jobId: 7, url: body.job.url, title: body.job.title }); out = { jobId: 7 }; }
+    return { ok: true, status: 200, text: async () => JSON.stringify(out) };
+  };
+  const c = new CronJobClient('KEY', fake);
+  const job = buildJob({ url: 'https://x.app/api/cron', secret: 's', config: {} });
+  assert.deepEqual(await c.upsert(job, (await c.find(job.url))?.jobId), { jobId: 7, created: true });
+  assert.deepEqual(await c.upsert(job, (await c.find(job.url))?.jobId), { jobId: 7, created: false });
+  assert.deepEqual(calls.map((x) => `${x[0]} ${x[1]}`), ['GET /jobs', 'PUT /jobs', 'GET /jobs', 'PATCH /jobs/7']);
+  assert.equal(calls[0][2], 'Bearer KEY');
+  const bad = new CronJobClient('K', async () => ({ ok: false, status: 401, text: async () => '' }));
+  await assert.rejects(bad.find('u'), /clé API refusée/);
+});
