@@ -92,7 +92,43 @@ export async function fetchHyperliquid(input, interval, days) {
   }
   const out = finish(all, `Hyperliquid ${coin}`);
   out.coin = coin; // nom exact résolu, pour l'affichage
+  try {
+    attachFunding(out, await fetchHlFunding(coin, out[0].t, end));
+    out.hasFunding = true;
+  } catch {
+    out.hasFunding = false; // le backtest reste possible sans funding
+  }
   return out;
+}
+
+/** Historique des taux de funding horaires d'un perp Hyperliquid. */
+export async function fetchHlFunding(coin, startTime, endTime) {
+  const rows = [];
+  let start = startTime;
+  for (let guard = 0; guard < 200 && start < endTime; guard++) {
+    const page = await hlPost({ type: 'fundingHistory', coin, startTime: start, endTime });
+    if (!Array.isArray(page) || page.length === 0) break;
+    for (const f of page) rows.push({ t: f.time, rate: +f.fundingRate });
+    const last = page[page.length - 1].time;
+    if (last <= start) break;
+    start = last + 1;
+  }
+  return rows;
+}
+
+/** Ajoute à chaque bougie `f` = somme des taux de funding tombant dans la barre. */
+export function attachFunding(candles, rates) {
+  let j = 0;
+  const sorted = rates.slice().sort((a, b) => a.t - b.t);
+  for (let i = 0; i < candles.length; i++) {
+    const from = candles[i].t;
+    const to = i + 1 < candles.length ? candles[i + 1].t : Infinity;
+    let sum = 0;
+    while (j < sorted.length && sorted[j].t < from) j++;
+    while (j < sorted.length && sorted[j].t < to) sum += sorted[j++].rate;
+    candles[i].f = sum;
+  }
+  return candles;
 }
 
 /** Bougies spot Binance (ex. symbol = "BTCUSDT"). */

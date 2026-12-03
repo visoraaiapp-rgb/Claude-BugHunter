@@ -144,6 +144,10 @@ export const DEFAULT_OPTIONS = {
   positionPct: 100, // % du capital engagé par position
   stopLossPct: 0, // 0 = désactivé
   takeProfitPct: 0,
+  // Funding des perps : 'none', 'real' (taux historiques attachés aux bougies
+  // dans `candle.f`, somme des taux horaires de la barre) ou 'fixed' (APR constant).
+  fundingMode: 'none',
+  fundingApr: 10, // % annuel, utilisé en mode 'fixed'
 };
 
 /**
@@ -156,6 +160,8 @@ export function simulate(candles, signals, opts = {}, start = 0, end = candles.l
   const fee = o.feeBps / 1e4;
   const slip = o.slippageBps / 1e4;
   const frac = o.positionPct / 100;
+  const fixedRate = o.fundingMode === 'fixed' ? o.fundingApr / 100 / barsPerYear(candles) : 0;
+  let fundingPaid = 0; // > 0 : payé par la stratégie, < 0 : encaissé
 
   let cash = o.capital;
   let qty = 0; // quantité signée
@@ -225,6 +231,15 @@ export function simulate(candles, signals, opts = {}, start = 0, end = candles.l
       }
     }
 
+    // 3) funding : un long paie quand le taux est positif, un short encaisse.
+    // Approximation : la position détenue à la clôture paie le funding de la barre.
+    if (qty !== 0 && o.fundingMode !== 'none') {
+      const rate = o.fundingMode === 'real' ? bar.f || 0 : fixedRate;
+      const pay = qty * bar.c * rate;
+      cash -= pay;
+      fundingPaid += pay;
+    }
+
     if (qty !== 0) barsInMarket++;
     equity.push({ t: bar.t, v: cash + qty * bar.c });
   }
@@ -239,7 +254,10 @@ export function simulate(candles, signals, opts = {}, start = 0, end = candles.l
   return {
     equity,
     trades,
-    metrics: computeMetrics(equity, trades, candles, start, end, o.capital, barsInMarket),
+    metrics: {
+      ...computeMetrics(equity, trades, candles, start, end, o.capital, barsInMarket),
+      fundingPaid,
+    },
   };
 }
 

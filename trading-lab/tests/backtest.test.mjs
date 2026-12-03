@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sma, ema, rsi, highestPrev } from '../js/indicators.js';
 import { simulate, computeSignals, optimize, STRATEGIES, defaultParams } from '../js/backtest.js';
-import { demoCandles, parseCSV, matchHlCoin } from '../js/data.js';
+import { demoCandles, parseCSV, matchHlCoin, attachFunding } from '../js/data.js';
 import { filterSmartMoney, normalizeLeaderboard, fillStats, diffNew, normalizeHlFill } from '../js/smartmoney.js';
 
 const bar = (t, o, h, l, c) => ({ t: t * 864e5, o, h, l, c, v: 1 });
@@ -123,4 +123,21 @@ test('Hyperliquid : résolution du nom exact, insensible à la casse', () => {
   const xyz = ['xyz:CL', 'xyz:XYZ100', 'xyz:GOLD'];
   assert.equal(matchHlCoin('XYZ:CL', xyz).name, 'xyz:CL');
   assert.equal(matchHlCoin('xyz:gold', xyz).name, 'xyz:GOLD');
+});
+
+test('funding : le long paie un taux positif, le short l\'encaisse', () => {
+  const c = [bar(0, 100, 100, 100, 100), bar(1, 100, 100, 100, 100), bar(2, 100, 100, 100, 100)];
+  attachFunding(c, [{ t: 1 * 864e5 + 3600e3, rate: 0.001 }, { t: 2 * 864e5 + 3600e3, rate: 0.001 }, { t: -5, rate: 9 }]);
+  assert.deepEqual(c.map((k) => k.f), [0, 0.001, 0.001]);
+  const opts = { feeBps: 0, slippageBps: 0, capital: 1000, fundingMode: 'real' };
+  const long = simulate(c, [1, 1, 1], opts);
+  // position de 10 unités à 100 $ ouverte en barre 1 : 2 × 0,1 % de 1000 $ = 2 $
+  assert.ok(Math.abs(long.metrics.fundingPaid - 2) < 1e-9);
+  assert.ok(Math.abs(long.metrics.finalEquity - 998) < 1e-9);
+  const short = simulate(c, [-1, -1, -1], opts);
+  assert.ok(Math.abs(short.metrics.finalEquity - 1002) < 1e-9);
+  const none = simulate(c, [1, 1, 1], { ...opts, fundingMode: 'none' });
+  assert.equal(none.metrics.finalEquity, 1000);
+  const fixed = simulate(c, [1, 1, 1], { ...opts, fundingMode: 'fixed', fundingApr: 36.5 });
+  assert.ok(fixed.metrics.fundingPaid > 0);
 });
