@@ -9,6 +9,9 @@ import {
   pmTrades, isAddress, short, diffNew, formatAlert, fetchWalletEvents, sendTelegram,
 } from './smartmoney.js';
 
+/** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
+const APP_VERSION = '2026-12-04 · plafond 100 000 $ · copie des adresses';
+
 // ================================================================= utilitaires
 
 const $ = (s) => document.querySelector(s);
@@ -1577,7 +1580,22 @@ initSmart();
 initWatch();
 initCopy();
 showTab(store.get('tab', 'backtest'));
+// Mise à jour automatique : on vérifie le service worker à chaque retour sur l'application
+// (une PWA iOS reste souvent en mémoire des jours entiers) et on recharge une fois
+// quand une nouvelle version prend la main.
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded || watch.running) return;
+    reloaded = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    setInterval(check, 30 * 60e3);
+  }).catch(() => {});
 }
+$('#app-version').textContent = APP_VERSION;
 window.addEventListener('beforeunload', (e) => { if (watch.running) e.preventDefault(); });
