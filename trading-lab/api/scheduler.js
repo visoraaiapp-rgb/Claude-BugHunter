@@ -8,7 +8,7 @@
 // POST { action: 'setup', config, bypass? }     crée ou met à jour la tâche (active)
 // POST { action: 'pause' }                      désactive la tâche
 
-import { checkAuth, parseConfig, tradingMode } from '../lib/server.js';
+import { checkAuth, parseConfig, tradingMode, capError, effectiveCap } from '../lib/server.js';
 import { capitalConfigured, capitalEnv } from '../lib/capital.js';
 import { CronJobClient, buildJob } from '../lib/scheduler.js';
 import { isAddress } from '../js/smartmoney.js';
@@ -49,6 +49,10 @@ export default async function handler(req, res) {
       if (config.copy.enabled && tradingMode(config.copy) !== 'simulation' && !server.capital) {
         throw new Error('Identifiants Capital.com absents sur Vercel : impossible de trader en arrière-plan.');
       }
+      if (config.copy.enabled) {
+        const err = capError(config.copy);
+        if (err) throw new Error(err);
+      }
       const bypass = String(body.bypass || process.env.VERCEL_AUTOMATION_BYPASS_SECRET || '').trim();
       const def = buildJob({ url, secret: process.env.CRON_SECRET, bypass, config, enabled: true });
       if (def.extendedData.body.length > 60000) throw new Error('Configuration trop volumineuse : réduis le nombre de marchés ou de portefeuilles.');
@@ -56,7 +60,7 @@ export default async function handler(req, res) {
       res.status(200).json({
         ...server, ...r, enabled: true, bypass: Boolean(bypass),
         mode: config.copy.enabled ? tradingMode(config.copy) : 'désactivé',
-        markets: Object.keys(config.copy.markets).length, wallets: config.alerts.wallets.length,
+        markets: Object.keys(config.copy.markets).length, capUsd: effectiveCap(config.copy), wallets: config.alerts.wallets.length,
       });
       return;
     }

@@ -59,8 +59,16 @@ test('normalizeCopy / manualCopy : validation des réglages envoyés par la page
   assert.equal(c.dryRun, true);
   assert.throws(() => manualCopy({ copy: { leader: 'x', markets: { BTC: 'BTCUSD' } } }), /leader/);
   assert.throws(() => manualCopy({ copy: { leader: LEADER, markets: {} } }), /marché/);
-  assert.throws(() => manualCopy({ copy: { leader: LEADER, markets: { BTC: 'BTCUSD' }, amountUsd: 5000 } }, {}), /plafond/);
-  const ok = manualCopy({ copy: { leader: LEADER, markets: { BTC: 'BTCUSD' }, amountUsd: 5000, dryRun: false } }, { COPY_MAX_USD: '10000' });
+  const base = { leader: LEADER, markets: { BTC: 'BTCUSD' } };
+  // plafond absolu de 100 000 $, même si COPY_MAX_USD est plus haut ou capUsd trafiqué
+  assert.throws(() => manualCopy({ copy: { ...base, amountUsd: 100001 } }, {}), /plafond/);
+  assert.throws(() => manualCopy({ copy: { ...base, amountUsd: 150000, capUsd: 1e9 } }, { COPY_MAX_USD: '1e9' }), /100000 \$/);
+  assert.equal(manualCopy({ copy: { ...base, amountUsd: 100000 } }, {}).capUsd, 100000);
+  // plafond choisi dans l'application
+  assert.throws(() => manualCopy({ copy: { ...base, amountUsd: 5000, capUsd: 1000 } }, {}), /plafond choisi de 1000/);
+  // plafond serveur plus bas
+  assert.throws(() => manualCopy({ copy: { ...base, amountUsd: 5000 } }, { COPY_MAX_USD: '2000' }), /COPY_MAX_USD/);
+  const ok = manualCopy({ copy: { ...base, amountUsd: 5000, capUsd: 10000, dryRun: false } }, {});
   assert.equal(ok.enabled, true);
   assert.equal(ok.dryRun, false);
 });
@@ -131,4 +139,19 @@ test('CronJobClient : création puis mise à jour de la même tâche', async () 
   assert.equal(calls[0][2], 'Bearer KEY');
   const bad = new CronJobClient('K', async () => ({ ok: false, status: 401, text: async () => '' }));
   await assert.rejects(bad.find('u'), /clé API refusée/);
+});
+
+test('runCopy : la valeur de l\'ordre envoyé reste sous le plafond', async () => {
+  const log = [];
+  const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, dryRun: false, leader: LEADER, joinExisting: true, amountUsd: 100, capUsd: 100, markets: { BTC: 'BTCUSD' } } }, {
+    env: { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, now: Date.now(),
+    deps: {
+      hlState: async () => ({ positions: [{ coin: 'BTC', size: 1, value: 1e5 }] }),
+      hlFills: async () => [],
+      capital: { positions: async () => [], market: async () => ({ status: 'TRADEABLE', bid: 5e4, offer: 5e4, minSize: 0.001, maxSize: 10 }), open: async (o) => { log.push(o); return {}; } },
+    },
+  });
+  assert.equal(log.length, 1);
+  assert.ok(log[0].size * 5e4 <= 100);
+  assert.ok(!r.actions[0].error);
 });

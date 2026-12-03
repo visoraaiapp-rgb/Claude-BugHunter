@@ -496,3 +496,19 @@ details.manual[open] summary { margin-bottom: 8px; }
 .hist { display: flex; flex-direction: column; gap: 4px; }
 .hist .row-kv { font-size: 13px; }
 .pill.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+
+/* plafond par trade */
+.cap-wrap { margin: 4px 0 12px; }
+.field-label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
+.cap-chips .chip { cursor: pointer; font-variant-numeric: tabular-nums; }
+.cap-chips .chip.on { color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; }
+input.invalid { border-color: var(--down) !important; }
+#cp-cap-msg.err { color: var(--down); }
+
+/* copie des adresses */
+.addr-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.copy-addr { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; padding: 2px 7px; border-radius: 6px;
+  font: 11.5px var(--font-mono); color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); cursor: pointer; white-space: nowrap; }
+.copy-addr:hover { color: var(--accent); border-color: var(--accent); }
+.copy-addr.done { color: var(--up); border-color: var(--up); }
+.copy-addr svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }

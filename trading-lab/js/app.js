@@ -639,7 +639,7 @@ function renderHlTable(win) {
     <th class="num">PnL ${winLabel[win]}</th><th class="num">ROI ${winLabel[win]}</th><th class="num">ROI total</th><th class="num">Volume ${winLabel[win]}</th><th></th></tr></thead>
     <tbody>${sm.rows.map((r, i) => `<tr>
       <td class="muted">${i + 1}</td>
-      <td><span class="addr" title="${esc(r.address)}">${esc(r.name || short(r.address))}</span></td>
+      <td>${addrCell(r.address, r.name)}</td>
       <td class="num">${compact(r.accountValue)}</td>
       <td class="num ${sgn(r.perf[win].pnl)}">${compact(r.perf[win].pnl)}</td>
       <td class="num ${sgn(r.perf[win].roi)}">${pct(r.perf[win].roi)}</td>
@@ -648,6 +648,7 @@ function renderHlTable(win) {
       <td>${rowActions(r.address, r.name)}</td></tr>`).join('')
       || '<tr><td colspan="8" class="muted">Aucun portefeuille ne passe ces filtres. Assouplis-les.</td></tr>'}</tbody>`;
   bindRowActions('#sm-table', 'hyperliquid');
+  $('#sm-copy-all').hidden = !sm.rows.length;
 }
 
 function renderPmTable() {
@@ -655,12 +656,50 @@ function renderPmTable() {
   $('#sm-table').innerHTML = `<thead><tr><th>#</th><th>Portefeuille</th><th class="num">PnL</th><th class="num">Volume</th><th></th></tr></thead>
     <tbody>${sm.rows.map((r) => `<tr>
       <td class="muted">${r.rank}</td>
-      <td><span class="addr" title="${esc(r.address)}">${esc(r.name || short(r.address))}</span></td>
+      <td>${addrCell(r.address, r.name)}</td>
       <td class="num ${sgn(r.pnl)}">${compact(r.pnl)}</td>
       <td class="num">${compact(r.volume)}</td>
       <td>${rowActions(r.address, r.name)}</td></tr>`).join('')}</tbody>`;
   bindRowActions('#sm-table', 'polymarket');
+  $('#sm-copy-all').hidden = !sm.rows.length;
 }
+
+const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+
+/** Cellule « portefeuille » : nom + adresse courte cliquable qui copie l'adresse complète. */
+const addrCell = (addr, name) => `<div class="addr-cell">
+  ${name ? `<span class="addr" title="${esc(addr)}">${esc(name)}</span>` : ''}
+  <button type="button" class="copy-addr" data-copy="${esc(addr)}" title="Copier ${esc(addr)}" aria-label="Copier l'adresse ${esc(addr)}">${COPY_ICON}${esc(short(addr))}</button></div>`;
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // repli pour les navigateurs sans API presse-papiers (http, anciens iOS)
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+// un seul écouteur pour tous les boutons « copier », y compris ceux ajoutés plus tard
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-copy]');
+  if (!b) return;
+  e.preventDefault();
+  const ok = await copyText(b.dataset.copy);
+  toast(ok ? `Adresse copiée : ${short(b.dataset.copy)}` : 'Copie impossible : maintiens le doigt sur l\'adresse');
+  if (ok) { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200); }
+});
 
 const rowActions = (addr, name) =>
   `<button class="mini" data-act="analyze" data-addr="${esc(addr)}">Analyser</button>
@@ -694,7 +733,7 @@ function detailHead(address, platform) {
   const link = platform === 'hyperliquid'
     ? `https://app.hyperliquid.xyz/explorer/address/${address}`
     : `https://polymarket.com/profile/${address}`;
-  return `<div class="card-head"><h2>Analyse · <span class="addr" title="${esc(address)}">${short(address)}</span></h2>
+  return `<div class="card-head"><h2>Analyse · <button type="button" class="copy-addr" data-copy="${esc(address)}" title="Copier ${esc(address)}">${COPY_ICON}${esc(short(address))}</button></h2>
     <div class="actions" style="margin:0">
       <a class="mini" href="${link}" target="_blank" rel="noopener">Explorateur ↗</a>
       <button class="mini" id="sm-follow-cur">+ Suivre</button></div></div>`;
@@ -768,6 +807,10 @@ async function renderPmDetail(box, address) {
 function initSmart() {
   for (const b of $$('.seg button')) b.addEventListener('click', () => setPlatform(b.dataset.plat));
   $('#sm-load').addEventListener('click', (e) => busy(e.target, loadLeaderboard));
+  $('#sm-copy-all').addEventListener('click', async () => {
+    const list = sm.rows.map((r) => r.address).join('\n');
+    toast(await copyText(list) ? `${sm.rows.length} adresses copiées (une par ligne)` : 'Copie impossible');
+  });
   $('#sm-analyze').addEventListener('click', (e) => busy(e.target, () => analyze($('#sm-addr').value)));
   $('#sm-addr').addEventListener('keydown', (e) => { if (e.key === 'Enter') analyze(e.target.value); });
 }
@@ -1000,7 +1043,41 @@ function copySettings() {
     joinExisting: $('#cp-join').checked,
     freshMinutes: +$('#cp-fresh').value || 15,
     minLeaderNotional: +$('#cp-minlead').value || 0,
+    capUsd: cap.value,
   };
+}
+
+// ---------------------------------------------------- plafond par trade
+
+const CAPS = [100, 500, 1000, 5000, 10000, 25000, 50000, 100000];
+const cap = { value: 100000 };
+
+function renderCap() {
+  $('#cp-cap').innerHTML = CAPS.map((v) => `<button type="button" class="chip ${v === cap.value ? 'on' : ''}" role="radio"
+    aria-checked="${v === cap.value}" data-cap="${v}">${v.toLocaleString('fr-FR')} $</button>`).join('');
+  const amount = +$('#cp-amount').value || 0;
+  const over = amount > cap.value;
+  $('#cp-amount').max = cap.value;
+  $('#cp-amount').classList.toggle('invalid', over);
+  const msg = $('#cp-cap-msg');
+  msg.classList.toggle('err', over);
+  msg.textContent = over
+    ? `Montant de ${amount.toLocaleString('fr-FR')} $ au-dessus du plafond : le serveur refusera les ordres. Baisse le montant ou choisis un plafond plus haut.`
+    : `Aucun ordre au-dessus de ${cap.value.toLocaleString('fr-FR')} $. Maximum absolu du serveur : 100 000 $.`;
+}
+
+function initCap() {
+  const saved = +store.get('copy', {})?.capUsd;
+  cap.value = CAPS.includes(saved) ? saved : 100000;
+  $('#cp-cap').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cap]');
+    if (!b) return;
+    cap.value = +b.dataset.cap;
+    saveCopy();
+    renderCap();
+  });
+  $('#cp-amount').addEventListener('input', renderCap);
+  renderCap();
 }
 
 function renderCopyConfig() {
@@ -1102,6 +1179,7 @@ function configDiff(mine, server) {
   if ((server.leader || '').toLowerCase() !== mine.leader.toLowerCase()) out.push('leader différent');
   if (server.dryRun !== mine.dryRun) out.push(server.dryRun ? 'TL_CONFIG est en simulation' : 'TL_CONFIG n\'est pas en simulation');
   if (+server.amountUsd !== mine.amountUsd) out.push(`montant ${server.amountUsd} $ sur le serveur`);
+  if ((+server.capUsd || 100000) !== mine.capUsd) out.push(`plafond ${server.capUsd || 100000} $ sur le serveur`);
   if (+server.maxPositions !== mine.maxPositions) out.push(`positions max. ${server.maxPositions} sur le serveur`);
   const a = JSON.stringify(Object.entries(server.markets || {}).sort());
   const b = JSON.stringify(Object.entries(mine.markets).sort());
@@ -1117,6 +1195,7 @@ async function launchCopy() {
   const out = $('#cp-out');
   const settings = copySettings();
   if (!isAddress(settings.leader)) { out.innerHTML = outCard('Réglage manquant', '<p>Indique l\'adresse du portefeuille leader (Hyperliquid).</p>', 'bad'); return; }
+  if (settings.amountUsd > settings.capUsd) { out.innerHTML = outCard('Montant trop élevé', `<p>${settings.amountUsd} $ par trade dépasse le plafond choisi de ${settings.capUsd} $.</p>`, 'bad'); return; }
   if (!Object.keys(settings.markets).length) { out.innerHTML = outCard('Réglage manquant', '<p>Ajoute au moins un marché copié (ou utilise « Détecter tous les marchés compatibles »).</p>', 'bad'); return; }
   out.innerHTML = '<div class="skeleton"></div>';
   try {
@@ -1236,10 +1315,11 @@ async function setupBg({ silent = false } = {}) {
   if (cfg.copy.enabled) {
     if (!isAddress(cfg.copy.leader)) throw new Error('Indique l\'adresse du portefeuille leader dans les réglages.');
     if (!Object.keys(cfg.copy.markets).length) throw new Error('Ajoute au moins un marché copié.');
+    if (cfg.copy.amountUsd > cfg.copy.capUsd) throw new Error(`${cfg.copy.amountUsd} $ par trade dépasse le plafond choisi de ${cfg.copy.capUsd} $.`);
   }
   if (!silent && cfg.copy.enabled && !cfg.copy.dryRun && !confirm(
     `Le serveur va copier AUTOMATIQUEMENT, chaque minute, les trades du leader sur ton compte Capital.com `
-    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.amountUsd} $ par trade, ${cfg.copy.maxPositions} position(s) max., `
+    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.amountUsd} $ par trade (plafond ${cfg.copy.capUsd} $), ${cfg.copy.maxPositions} position(s) max., `
     + `${Object.keys(cfg.copy.markets).length} marché(s), même téléphone éteint.\n\nActiver ?`)) return null;
   if (!silent) out.innerHTML = '<div class="skeleton"></div>';
   const r = await bgCall('setup', { config: cfg, bypass: $('#bg-bypass').value.trim() });
@@ -1422,6 +1502,7 @@ function initCopy() {
     $('#cp-join').checked = !!saved.joinExisting;
   }
   $('#cp-secret').value = store.get('cronSecret', '');
+  initCap();
   for (const id of CP_FIELDS) $(`#${id}`).addEventListener('input', saveCopy);
   $('#cp-dry').addEventListener('change', (e) => {
     if (!e.target.checked && !confirm('Désactiver la simulation : le serveur enverra de vrais ordres sur Capital.com (compte démo, ou réel si CAPITAL_ENV=live). Continuer ?')) {

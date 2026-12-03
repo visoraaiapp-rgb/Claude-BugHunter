@@ -61,6 +61,8 @@ Pour les autres sources, tu peux choisir un taux annuel fixe, ou ignorer le fund
 - **Polymarket** : classement par PnL sur le jour, la semaine, le mois ou depuis le début.
 - **Analyse d'un portefeuille** : positions ouvertes (levier, prix de liquidation), PnL réalisé net de frais,
   taux de clôtures gagnantes, actifs favoris et dernières exécutions.
+- **Copier une adresse** : chaque adresse du classement et de l'analyse se copie d'un clic ; « Copier toutes les adresses »
+  copie la liste entière, une par ligne.
 - **Passerelle vers le backtest** : le bouton « Backtester » à côté d'un actif d'un portefeuille lance le backtest sur cet actif.
 
 ## 3. Surveillance et alertes
@@ -131,9 +133,12 @@ L'onglet **Copy-trading** génère la configuration et liste les étapes.
 | `CAPITAL_API_KEY`, `CAPITAL_IDENTIFIER`, `CAPITAL_PASSWORD` | accès API Capital.com, stockés uniquement sur Vercel |
 | `CAPITAL_ENV` | `demo` par défaut ; `live` pour le compte réel |
 | `CRONJOB_API_KEY` | facultatif : clé API cron-job.org, si tu préfères ne pas la saisir dans l'application |
-| `COPY_MAX_USD` | facultatif : montant maximal par trade accepté par le serveur (1000 $ par défaut) |
+| `COPY_MAX_USD` | facultatif : abaisse le plafond serveur par trade (100 000 $ maximum absolu) |
 
 **Garde-fous :**
+- **Plafond par trade** : le serveur refuse tout ordre au-dessus de **100 000 $**, quoi qu'il arrive. Dans l'application,
+  le sélecteur « Plafond par trade » permet de choisir un plafond plus bas (100 $ à 100 000 $). Le plus petit
+  des deux s'applique, et la valeur réelle de chaque ordre est revérifiée avant l'envoi.
 - La **simulation** est activée par défaut. Le compte **démo** est utilisé tant que `CAPITAL_ENV` ne vaut pas `live`.
 - Le copy-trading n'entre pas sur une position ouverte par le leader depuis plus de N minutes. Il respecte un nombre
   maximal de positions et envoie au plus 10 actions par passage.
