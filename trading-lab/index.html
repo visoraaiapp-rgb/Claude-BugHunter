@@ -221,7 +221,8 @@
 
   <div class="sm-grid">
     <div class="card">
-      <div class="card-head"><h2>Classement filtré <span id="sm-count" class="muted"></span></h2></div>
+      <div class="card-head"><h2>Classement filtré <span id="sm-count" class="muted"></span></h2>
+        <button id="sm-copy-all" class="mini" hidden>Copier toutes les adresses</button></div>
       <div class="table-wrap"><table id="sm-table"><tbody><tr><td class="muted">Aucun classement chargé.</td></tr></tbody></table></div>
     </div>
     <div class="card" id="sm-detail">
@@ -306,6 +307,11 @@ SOL=SOLUSD</textarea>
           <label>Positions max. <input id="cp-max" type="number" value="3" min="1" max="50"></label>
           <label>Fraîcheur (min) <input id="cp-fresh" type="number" value="15" min="1"></label>
           <label>Position leader min. ($) <input id="cp-minlead" type="number" value="1000" min="0"></label>
+        </div>
+        <div class="cap-wrap">
+          <span class="field-label">Plafond par trade <span class="muted">— le serveur refuse tout ordre au-dessus</span></span>
+          <div id="cp-cap" class="chips cap-chips" role="radiogroup" aria-label="Plafond par trade"></div>
+          <p id="cp-cap-msg" class="hint"></p>
         </div>
         <label class="check"><input type="checkbox" id="cp-join"> Rejoindre aussi les positions déjà ouvertes du leader</label>
         <p class="hint">La fraîcheur évite d'entrer sur une position que le leader a ouverte il y a longtemps.</p>

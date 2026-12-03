@@ -42,7 +42,12 @@ export const DEFAULT_COPY = {
   joinExisting: false, // ne pas entrer sur une position du leader ouverte depuis longtemps
   freshMinutes: 15,
   minLeaderNotional: 1000,
+  capUsd: 100000, // plafond par trade choisi dans l'application
 };
+
+/** Plafond absolu par trade : aucun réglage ne peut le dépasser. */
+export const HARD_MAX_USD = 100000;
+export const CAP_CHOICES = [100, 500, 1000, 5000, 10000, 25000, 50000, 100000];
 
 /** Configuration non secrète, stockée en JSON dans la variable TL_CONFIG. */
 export function loadConfig(env = process.env) {
@@ -89,6 +94,8 @@ export function normalizeCopy(raw = {}) {
   copy.maxPositions = Math.min(50, Math.max(0, Math.floor(+copy.maxPositions || 0)));
   copy.freshMinutes = Math.max(1, +copy.freshMinutes || DEFAULT_COPY.freshMinutes);
   copy.minLeaderNotional = Math.max(0, +copy.minLeaderNotional || 0);
+  const cap = +copy.capUsd;
+  copy.capUsd = cap > 0 ? Math.min(cap, HARD_MAX_USD) : HARD_MAX_USD;
   const markets = {};
   for (const [coin, epic] of Object.entries(copy.markets || {}).slice(0, 300)) {
     if (/^[A-Za-z0-9:_.-]{1,40}$/.test(coin) && isEpic(epic)) markets[coin] = epic.toUpperCase();
@@ -97,10 +104,22 @@ export function normalizeCopy(raw = {}) {
   return copy;
 }
 
-/** Plafond par trade (garde-fou serveur), réglable avec COPY_MAX_USD. */
+/** Plafond serveur par trade : 100 000 $, ou moins avec la variable COPY_MAX_USD. */
 export function maxAmount(env = process.env) {
   const v = +env.COPY_MAX_USD;
-  return v > 0 ? v : 1000;
+  return v > 0 ? Math.min(v, HARD_MAX_USD) : HARD_MAX_USD;
+}
+
+/** Plafond effectif : le plus petit entre celui choisi dans l'application et celui du serveur. */
+export function effectiveCap(copy, env = process.env) {
+  return Math.min(copy.capUsd > 0 ? copy.capUsd : HARD_MAX_USD, maxAmount(env));
+}
+
+export function capError(copy, env = process.env) {
+  const cap = effectiveCap(copy, env);
+  if (copy.amountUsd <= cap) return '';
+  const who = cap === maxAmount(env) && cap < (copy.capUsd || HARD_MAX_USD) ? 'du serveur (COPY_MAX_USD)' : 'choisi';
+  return `Montant par trade de ${copy.amountUsd} $ refusé : au-dessus du plafond ${who} de ${cap} $.`;
 }
 
 /**
@@ -112,10 +131,8 @@ export function manualCopy(body, env = process.env) {
   if (!isAddress(copy.leader)) throw new Error('Adresse du leader invalide.');
   if (!Object.keys(copy.markets).length) throw new Error('Aucun marché associé : ajoute au moins une ligne ACTIF=EPIC.');
   if (!(copy.amountUsd > 0)) throw new Error('Montant par trade invalide.');
-  const cap = maxAmount(env);
-  if (copy.amountUsd > cap) {
-    throw new Error(`Montant par trade de ${copy.amountUsd} $ au-dessus du plafond serveur de ${cap} $. Ajoute COPY_MAX_USD sur Vercel pour le relever.`);
-  }
+  const err = capError(copy, env);
+  if (err) throw new Error(err);
   return copy;
 }
 
@@ -215,9 +232,8 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   const copy = cfg.copy;
   if (!copy.enabled) return { status: 'désactivé', actions: [] };
   if (!isAddress(copy.leader)) return { status: 'erreur', error: 'Adresse du leader invalide dans TL_CONFIG.', actions: [] };
-  if (copy.amountUsd > maxAmount(env)) {
-    return { status: 'erreur', error: `Montant par trade au-dessus du plafond serveur (${maxAmount(env)} $, variable COPY_MAX_USD).`, actions: [] };
-  }
+  const capErr = capError(copy, env);
+  if (capErr) return { status: 'erreur', error: capErr, actions: [] };
   const mode = tradingMode(copy, env, forceDry);
 
   // les marchés HIP-3 (ex. xyz:GOLD) ont leur propre état de compte par plateforme
@@ -261,6 +277,8 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         }
         a.size = Math.min(size, m.maxSize);
         a.price = price;
+        // dernier garde-fou : la valeur réelle de l'ordre ne dépasse jamais le plafond
+        if (a.size * price > effectiveCap(copy, env) * 1.001) throw new Error(`ordre de ${Math.round(a.size * price)} $ au-dessus du plafond`);
         if (mode !== 'simulation') Object.assign(a, await client.open({ epic: a.epic, dir: a.dir, size: a.size }));
         a.done = true;
       }
