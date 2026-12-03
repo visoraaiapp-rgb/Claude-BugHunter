@@ -3,7 +3,7 @@ import {
 } from './backtest.js';
 import { fetchHyperliquid, fetchBinance, parseCSV, demoCandles } from './data.js';
 import {
-  hlLeaderboard, filterSmartMoney, hlState, hlFills, fillStats, pmLeaderboard, pmPositions,
+  hlSmartMoney, hlState, hlFills, fillStats, pmLeaderboard, pmPositions,
   pmTrades, isAddress, short, diffNew, formatAlert, fetchWalletEvents, sendTelegram,
 } from './smartmoney.js';
 
@@ -131,7 +131,8 @@ function syncSourceUI() {
   $('#bt-csv-wrap').hidden = src !== 'csv';
   const sym = $('#bt-symbol');
   if (src === 'binance' && !/USDT|USDC|BUSD|EUR/i.test(sym.value)) sym.value = `${sym.value.toUpperCase()}USDT`;
-  if (src === 'hyperliquid') sym.value = sym.value.toUpperCase().replace(/(USDT|USDC|BUSD)$/, '');
+  // pas de mise en majuscules : les noms Hyperliquid sont sensibles à la casse (kPEPE, xyz:CL)
+  if (src === 'hyperliquid') sym.value = sym.value.replace(/(USDT|USDC|BUSD)$/i, '');
 }
 
 async function loadData() {
@@ -141,7 +142,11 @@ async function loadData() {
   const days = Math.max(7, +$('#bt-days').value || 365);
   setStatus('#bt-data-status', 'Chargement…');
   try {
-    if (src === 'hyperliquid') { bt.candles = await fetchHyperliquid(sym, iv, days); bt.label = `${sym.toUpperCase()}-PERP · ${iv}`; }
+    if (src === 'hyperliquid') {
+      bt.candles = await fetchHyperliquid(sym, iv, days);
+      bt.label = `${bt.candles.coin}-PERP · ${iv}`;
+      $('#bt-symbol').value = bt.candles.coin;
+    }
     else if (src === 'binance') { bt.candles = await fetchBinance(sym, iv, days); bt.label = `${sym.toUpperCase()} · ${iv}`; }
     else if (src === 'demo') { bt.candles = demoCandles(); bt.label = 'Démo · 1d'; }
     else {
@@ -364,9 +369,8 @@ async function loadLeaderboard() {
   setStatus('#sm-status', 'Téléchargement du classement…');
   try {
     if (sm.plat === 'hyperliquid') {
-      const all = await hlLeaderboard();
       const win = $('#sm-window').value;
-      sm.rows = filterSmartMoney(all, {
+      const res = await hlSmartMoney({
         window: win,
         minAccount: +$('#sm-minacc').value || 0,
         minRoi: (+$('#sm-minroi').value || 0) / 100,
@@ -374,7 +378,8 @@ async function loadLeaderboard() {
         consistent: $('#sm-consistent').checked,
         sortBy: $('#sm-sort').value,
       });
-      setStatus('#sm-status', `${sm.rows.length} portefeuilles retenus sur ${all.length.toLocaleString('fr-FR')} classés.`);
+      sm.rows = res.rows;
+      setStatus('#sm-status', `${sm.rows.length} portefeuilles retenus sur ${res.total.toLocaleString('fr-FR')} classés.`);
       renderHlTable(win);
     } else {
       sm.rows = await pmLeaderboard($('#sm-pm-period').value, 50);
