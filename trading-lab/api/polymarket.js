@@ -4,7 +4,7 @@
 
 import { PM_DATA } from '../js/smartmoney.js';
 
-const ALLOWED = new Set(['/v1/leaderboard', '/positions', '/trades']);
+const ALLOWED = new Set(['/v2/leaderboard', '/v1/leaderboard', '/positions', '/trades']);
 
 export default async function handler(req, res) {
   const { path, ...params } = req.query || {};
@@ -16,7 +16,7 @@ export default async function handler(req, res) {
     const qs = new URLSearchParams(params).toString();
     const r = await fetch(`${PM_DATA}${path}?${qs}`, { headers: { 'User-Agent': 'trading-lab/1.0' } });
     const body = await r.text();
-    res.setHeader('Cache-Control', path === '/v1/leaderboard' ? 's-maxage=300' : 's-maxage=15');
+    res.setHeader('Cache-Control', path.endsWith('/leaderboard') ? 's-maxage=300' : 's-maxage=15');
     res.status(r.status).setHeader('Content-Type', 'application/json').send(body);
   } catch (e) {
     res.status(502).json({ error: e.message });

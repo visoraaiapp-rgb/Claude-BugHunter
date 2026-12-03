@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sma, ema, rsi, highestPrev } from '../js/indicators.js';
 import { simulate, computeSignals, optimize, STRATEGIES, defaultParams } from '../js/backtest.js';
 import { demoCandles, parseCSV, matchHlCoin, attachFunding } from '../js/data.js';
-import { filterSmartMoney, normalizeLeaderboard, fillStats, diffNew, normalizeHlFill } from '../js/smartmoney.js';
+import { filterSmartMoney, normalizeLeaderboard, fillStats, diffNew, normalizeHlFill, normalizePmLeaderboard } from '../js/smartmoney.js';
 
 const bar = (t, o, h, l, c) => ({ t: t * 864e5, o, h, l, c, v: 1 });
 
@@ -140,4 +140,12 @@ test('funding : le long paie un taux positif, le short l\'encaisse', () => {
   assert.equal(none.metrics.finalEquity, 1000);
   const fixed = simulate(c, [1, 1, 1], { ...opts, fundingMode: 'fixed', fundingApr: 36.5 });
   assert.ok(fixed.metrics.fundingPaid > 0);
+});
+
+test('Polymarket : classement v1 et v2 lus de façon tolérante', () => {
+  const v1 = normalizePmLeaderboard([{ rank: '1', proxyWallet: '0xaa', userName: 'A', pnl: 10, vol: 20 }]);
+  assert.deepEqual(v1[0], { address: '0xaa', name: 'A', pnl: 10, volume: 20, rank: 1 });
+  const v2 = normalizePmLeaderboard({ data: [{ user_id: '0xbb', username: 'B', pnl: '5.5', volume: '9' }] });
+  assert.deepEqual(v2[0], { address: '0xbb', name: 'B', pnl: 5.5, volume: 9, rank: 1 });
+  assert.deepEqual(normalizePmLeaderboard({ error: 'x' }), []);
 });

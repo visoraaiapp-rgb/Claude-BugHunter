@@ -184,15 +184,49 @@ async function pmGet(path, params) {
   return r.json();
 }
 
+/**
+ * Classement Polymarket. Polymarket a retiré /v1/leaderboard (HTTP 410) au profit
+ * de /v2/leaderboard (paramètres time_period / sort_by). On tente la v2, puis la
+ * v1 en secours, et on lit la réponse de façon tolérante (noms de champs variables).
+ */
 export async function pmLeaderboard(period = 'MONTH', limit = 50) {
-  const rows = await pmGet('/v1/leaderboard', { timePeriod: period, orderBy: 'PNL', limit });
-  return rows.map((r) => ({
-    address: r.proxyWallet,
-    name: r.userName || r.pseudonym || '',
-    pnl: +r.pnl,
-    volume: +r.vol,
-    rank: +r.rank,
-  }));
+  const v2period = { DAY: 'day', WEEK: 'week', MONTH: 'month', ALL: 'all' }[period] || 'month';
+  const attempts = [
+    ['/v2/leaderboard', { time_period: v2period, sort_by: 'PNL', category: 'overall', limit }],
+    ['/v1/leaderboard', { timePeriod: period, orderBy: 'PNL', limit }],
+  ];
+  let lastErr;
+  for (const [path, params] of attempts) {
+    try {
+      const rows = normalizePmLeaderboard(await pmGet(path, params));
+      if (rows.length) return rows;
+      lastErr = new Error('Classement Polymarket vide');
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw new Error(`Classement Polymarket indisponible (${lastErr?.message || 'erreur inconnue'}). L'analyse d'une adresse précise reste possible.`);
+}
+
+const pick = (o, keys) => {
+  for (const k of keys) if (o?.[k] !== undefined && o[k] !== null && o[k] !== '') return o[k];
+  return undefined;
+};
+
+export function normalizePmLeaderboard(json) {
+  const list = Array.isArray(json) ? json
+    : pick(json, ['data', 'leaderboard', 'results', 'rows', 'users', 'traders']) || [];
+  if (!Array.isArray(list)) return [];
+  return list.map((r, i) => {
+    const user = r.user && typeof r.user === 'object' ? r.user : {};
+    return {
+      address: String(pick(r, ['proxyWallet', 'proxy_wallet', 'user_id', 'userId', 'wallet', 'address']) ?? pick(user, ['proxyWallet', 'proxy_wallet', 'address', 'id']) ?? ''),
+      name: String(pick(r, ['userName', 'username', 'user_name', 'name', 'pseudonym', 'display_name']) ?? pick(user, ['username', 'name', 'pseudonym']) ?? ''),
+      pnl: +(pick(r, ['pnl', 'profit', 'amount', 'pnl_usd']) ?? 0),
+      volume: +(pick(r, ['vol', 'volume', 'volume_usd']) ?? 0),
+      rank: +(pick(r, ['rank', 'position']) ?? i + 1),
+    };
+  }).filter((r) => r.address);
 }
 
 export async function pmPositions(address) {
