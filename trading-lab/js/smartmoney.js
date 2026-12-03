@@ -13,14 +13,41 @@ export const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 
 let lbCache = null;
 
-/** Classement Hyperliquid normalisé. Le fichier est volumineux : mis en cache. */
+/** Classement complet, téléchargé directement (navigateur de bureau, ou repli). */
 export async function hlLeaderboard() {
   if (lbCache) return lbCache;
   const r = await fetch(HL_LEADERBOARD);
   if (!r.ok) throw new Error(`Classement Hyperliquid indisponible (${r.status})`);
-  const json = await r.json();
-  lbCache = normalizeLeaderboard(json);
+  lbCache = normalizeLeaderboard(await r.json());
   return lbCache;
+}
+
+/**
+ * Classement filtré. Passe d'abord par la fonction serveur /api/hl-leaderboard
+ * (indispensable sur mobile : fichier énorme et sans CORS), puis, si elle
+ * n'existe pas (serveur local), télécharge et filtre dans le navigateur.
+ */
+export async function hlSmartMoney(filters) {
+  const qs = new URLSearchParams({
+    window: filters.window,
+    minAccount: filters.minAccount,
+    minRoi: filters.minRoi,
+    minVolume: filters.minVolume,
+    consistent: filters.consistent ? '1' : '0',
+    sortBy: filters.sortBy,
+  });
+  try {
+    const r = await fetch(`api/hl-leaderboard?${qs}`);
+    if (r.ok && (r.headers.get('content-type') || '').includes('json')) return await r.json();
+    if (r.status !== 404) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.error || `Serveur ${r.status}`);
+    }
+  } catch (e) {
+    if (!(e instanceof TypeError) && !(e instanceof SyntaxError)) throw e;
+  }
+  const all = await hlLeaderboard();
+  return { total: all.length, rows: filterSmartMoney(all, filters) };
 }
 
 export function normalizeLeaderboard(json) {
@@ -144,6 +171,14 @@ export function fillStats(fills) {
 
 async function pmGet(path, params) {
   const qs = new URLSearchParams(params).toString();
+  // 1) relais Vercel (évite les blocages CORS), 2) appel direct en repli
+  try {
+    const r = await fetch(`api/polymarket?${new URLSearchParams({ path, ...params })}`);
+    if (r.ok && (r.headers.get('content-type') || '').includes('json')) return await r.json();
+    if (r.status !== 404) throw new Error(`Polymarket ${r.status}`);
+  } catch (e) {
+    if (!(e instanceof TypeError) && !(e instanceof SyntaxError)) throw e;
+  }
   const r = await fetch(`${PM_DATA}${path}?${qs}`);
   if (!r.ok) throw new Error(`Polymarket ${r.status}`);
   return r.json();

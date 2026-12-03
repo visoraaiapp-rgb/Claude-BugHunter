@@ -19,6 +19,10 @@ python3 -m http.server 8000     # ou : npm start
 # puis ouvre http://localhost:8000
 ```
 
+Sur Vercel, les fonctions du dossier `api/` sont déployées automatiquement. Elles sont nécessaires pour
+charger les classements sur mobile. En local, l'application télécharge le classement directement, ce qui ne
+fonctionne que si le navigateur l'autorise.
+
 Il n'y a aucune dépendance à installer : la seule bibliothèque utilisée,
 [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), est fournie dans `vendor/`.
 Le site étant statique, on peut aussi l'héberger tel quel sur Vercel, Netlify ou GitHub Pages.
@@ -86,6 +90,8 @@ js/backtest.js        stratégies, simulateur, métriques, optimisation IS/OOS (
 js/data.js            bougies Hyperliquid / Binance / CSV / démo
 js/smartmoney.js      classements, portefeuilles, détection des nouveaux ordres, Telegram
 js/app.js             logique de l'interface
+api/hl-leaderboard.js fonction Vercel : classement Hyperliquid filtré côté serveur (fichier énorme, sans CORS)
+api/polymarket.js     fonction Vercel : relais en lecture seule vers l'API Polymarket (CORS)
 watcher.py            surveillance sans navigateur
 vendor/               Lightweight Charts v4.1.3 (Apache 2.0)
 ```

@@ -3,7 +3,7 @@ import {
 } from './backtest.js';
 import { fetchHyperliquid, fetchBinance, parseCSV, demoCandles } from './data.js';
 import {
-  hlLeaderboard, filterSmartMoney, hlState, hlFills, fillStats, pmLeaderboard, pmPositions,
+  hlSmartMoney, hlState, hlFills, fillStats, pmLeaderboard, pmPositions,
   pmTrades, isAddress, short, diffNew, formatAlert, fetchWalletEvents, sendTelegram,
 } from './smartmoney.js';
 
@@ -369,9 +369,8 @@ async function loadLeaderboard() {
   setStatus('#sm-status', 'Téléchargement du classement…');
   try {
     if (sm.plat === 'hyperliquid') {
-      const all = await hlLeaderboard();
       const win = $('#sm-window').value;
-      sm.rows = filterSmartMoney(all, {
+      const res = await hlSmartMoney({
         window: win,
         minAccount: +$('#sm-minacc').value || 0,
         minRoi: (+$('#sm-minroi').value || 0) / 100,
@@ -379,7 +378,8 @@ async function loadLeaderboard() {
         consistent: $('#sm-consistent').checked,
         sortBy: $('#sm-sort').value,
       });
-      setStatus('#sm-status', `${sm.rows.length} portefeuilles retenus sur ${all.length.toLocaleString('fr-FR')} classés.`);
+      sm.rows = res.rows;
+      setStatus('#sm-status', `${sm.rows.length} portefeuilles retenus sur ${res.total.toLocaleString('fr-FR')} classés.`);
       renderHlTable(win);
     } else {
       sm.rows = await pmLeaderboard($('#sm-pm-period').value, 50);
