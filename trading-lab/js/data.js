@@ -11,12 +11,17 @@ const INTERVAL_MS = {
 };
 export const INTERVALS = Object.keys(INTERVAL_MS);
 
-export async function hlPost(body) {
-  const r = await fetch(HL_INFO, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+export async function hlPost(body, tries = 3) {
+  let r;
+  for (let k = 0; k < tries; k++) {
+    r = await fetch(HL_INFO, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (r.status !== 429 || k === tries - 1) break;
+    await new Promise((res) => setTimeout(res, 800 * (k + 1))); // limite de débit : on patiente
+  }
   if (!r.ok) {
     const txt = (await r.text()).trim();
     throw new Error(`Hyperliquid a refusé la requête (${r.status}${txt && txt !== 'null' ? ` : ${txt.slice(0, 200)}` : ''}).`);
@@ -69,8 +74,40 @@ export async function resolveHlCoin(input) {
   throw new Error(`Actif « ${raw} » introuvable sur Hyperliquid.${hint || hip3}`);
 }
 
+/** Tous les perps Hyperliquid tradables (principal + HIP-3), triés par volume 24 h. */
+export async function hlAllPerps(post = hlPost) {
+  let dexes = [''];
+  try {
+    const list = await post({ type: 'perpDexs' });
+    dexes = ['', ...(list || []).filter((d) => d && d.name).map((d) => d.name)];
+  } catch { /* principal seulement */ }
+  const out = [];
+  await Promise.all(dexes.map(async (dex) => {
+    try {
+      const [meta, ctxs] = await post(dex ? { type: 'metaAndAssetCtxs', dex } : { type: 'metaAndAssetCtxs' });
+      (meta.universe || []).forEach((u, i) => {
+        if (u.isDelisted) return;
+        const name = dex && !u.name.includes(':') ? `${dex}:${u.name}` : u.name;
+        out.push({ coin: name, dex, volume: +(ctxs?.[i]?.dayNtlVlm ?? 0) });
+      });
+    } catch { /* une plateforme HIP-3 indisponible ne bloque pas les autres */ }
+  }));
+  return out.sort((a, b) => b.volume - a.volume);
+}
+
+/** Paires Binance spot cotées en USDT, triées par volume 24 h (hors jetons à levier). */
+export async function binanceSymbols() {
+  const r = await fetch('https://api.binance.com/api/v3/ticker/24hr?type=MINI');
+  if (!r.ok) throw new Error(`Binance ${r.status}`);
+  const rows = await r.json();
+  return rows
+    .filter((t) => /USDT$/.test(t.symbol) && !/(UP|DOWN|BULL|BEAR)USDT$/.test(t.symbol) && +t.quoteVolume > 0)
+    .map((t) => ({ symbol: t.symbol, volume: +t.quoteVolume }))
+    .sort((a, b) => b.volume - a.volume);
+}
+
 /** Bougies perp Hyperliquid (ex. coin = "BTC", "kPEPE", "xyz:CL"). */
-export async function fetchHyperliquid(input, interval, days) {
+export async function fetchHyperliquid(input, interval, days, { funding = true } = {}) {
   const coin = await resolveHlCoin(input);
   const step = INTERVAL_MS[interval];
   const end = Date.now();
@@ -92,7 +129,8 @@ export async function fetchHyperliquid(input, interval, days) {
   }
   const out = finish(all, `Hyperliquid ${coin}`);
   out.coin = coin; // nom exact résolu, pour l'affichage
-  try {
+  out.hasFunding = false;
+  if (funding) try {
     attachFunding(out, await fetchHlFunding(coin, out[0].t, end));
     out.hasFunding = true;
   } catch {

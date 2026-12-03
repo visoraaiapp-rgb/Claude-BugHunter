@@ -61,13 +61,16 @@
           </select>
         </label>
         <div class="row2" id="bt-remote">
-          <label>Symbole <input id="bt-symbol" value="BTC" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+          <label>Symbole <input id="bt-symbol" value="BTC" list="bt-symbols" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+          <datalist id="bt-symbols"></datalist>
           <label>Intervalle
             <select id="bt-interval"><option>15m</option><option>1h</option><option selected>4h</option><option>1d</option></select>
           </label>
           <label>Historique (jours) <input id="bt-days" type="number" value="365" min="7" max="3650"></label>
         </div>
         <label id="bt-csv-wrap" hidden>Fichier CSV <input id="bt-csv" type="file" accept=".csv,text/csv"></label>
+        <p id="bt-sym-hint" class="hint"></p>
+        <label class="check"><input type="checkbox" id="bt-auto" checked> Automatique : recharge et recalcule dès qu'un réglage change</label>
         <button id="bt-load" class="secondary">Charger les données</button>
         <p id="bt-data-status" class="status"></p>
       </div>
@@ -103,6 +106,38 @@
     </aside>
 
     <div class="main-col">
+      <div class="card" id="scan-card">
+        <div class="card-head"><h2>Scanner automatique</h2><span id="scan-count" class="muted"></span></div>
+        <p class="hint">Teste toutes les stratégies sur de nombreux actifs, avec l'intervalle, l'historique et les frais choisis à gauche.
+          Les paramètres sont réglés sur le début de l'historique, puis le classement se fait <b>hors échantillon</b>, sur la fin jamais vue.</p>
+        <div class="row4">
+          <label>Actifs
+            <select id="scan-universe">
+              <option value="10">10 plus gros volumes</option>
+              <option value="20" selected>20 plus gros volumes</option>
+              <option value="40">40 plus gros volumes</option>
+              <option value="80">80 plus gros volumes</option>
+              <option value="custom">Liste personnalisée</option>
+            </select>
+          </label>
+          <label>Optimisation
+            <select id="scan-tune"><option value="1" selected>Oui (grille 5 × 5)</option><option value="0">Non (paramètres par défaut)</option></select>
+          </label>
+          <label>Part in-sample (%) <input id="scan-train" type="number" value="70" min="40" max="90"></label>
+          <label>Trades OOS min. <input id="scan-mintrades" type="number" value="3" min="0"></label>
+        </div>
+        <label id="scan-custom-wrap" hidden>Liste (séparée par des virgules)
+          <input id="scan-custom" placeholder="BTC, ETH, SOL, HYPE, xyz:GOLD" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+        <div id="scan-strats" class="chips"></div>
+        <div class="actions">
+          <button id="scan-run" class="primary">Lancer le scan</button>
+          <button id="scan-stop" class="ghost" hidden>Arrêter</button>
+        </div>
+        <div class="progress" hidden><div id="scan-bar"></div></div>
+        <p id="scan-status" class="status"></p>
+        <div id="scan-out"></div>
+      </div>
       <div id="bt-empty" class="card empty">
         <p>Charge des données puis lance un backtest.<br>Astuce : la source « Démo hors ligne » fonctionne sans réseau.</p>
       </div>
@@ -262,13 +297,13 @@
         </label>
         <div id="cp-leader-picks" class="chips"></div>
         <label>Marchés copiés <span class="muted">— actif Hyperliquid = epic Capital.com, un par ligne</span>
-          <textarea id="cp-markets" rows="4" spellcheck="false" autocapitalize="off">BTC=BTCUSD
+          <textarea id="cp-markets" rows="6" spellcheck="false" autocapitalize="off">BTC=BTCUSD
 ETH=ETHUSD
 SOL=SOLUSD</textarea>
         </label>
         <div class="row2">
           <label>Montant par trade ($) <input id="cp-amount" type="number" value="100" min="1"></label>
-          <label>Positions max. <input id="cp-max" type="number" value="3" min="1" max="10"></label>
+          <label>Positions max. <input id="cp-max" type="number" value="3" min="1" max="50"></label>
           <label>Fraîcheur (min) <input id="cp-fresh" type="number" value="15" min="1"></label>
           <label>Position leader min. ($) <input id="cp-minlead" type="number" value="1000" min="0"></label>
         </div>
@@ -278,8 +313,86 @@ SOL=SOLUSD</textarea>
     </aside>
 
     <div class="main-col">
+      <div class="card launch-card">
+        <div class="card-head"><h2>Lancer le copy-trading</h2><span id="cp-mode" class="pill"></span></div>
+        <label>CRON_SECRET (mémorisé dans ce navigateur)
+          <input id="cp-secret" type="password" autocomplete="off" placeholder="colle la même clé que sur Vercel">
+        </label>
+        <label class="check"><input type="checkbox" id="cp-launch-join" checked> Copier dès maintenant les positions déjà ouvertes du leader</label>
+        <div class="actions">
+          <button id="cp-launch" class="primary">Lancer le copy-trading</button>
+          <button id="cp-status" class="secondary">État du compte Capital.com</button>
+        </div>
+        <p class="hint">Le bouton prépare d'abord la liste des ordres sans rien envoyer, puis te demande de confirmer.
+          Il utilise les réglages de cette page. Pour que le suivi continue ensuite chaque minute, active l'arrière-plan 24h/24 ci-dessous.</p>
+        <div id="cp-out" class="server-out"></div>
+      </div>
+
+      <div class="card bg-card">
+        <div class="card-head"><h2>Arrière-plan 24h/24</h2><span id="bg-state" class="pill">non vérifié</span></div>
+        <p class="hint">Une fois activé, le serveur Vercel tourne <b>chaque minute</b> : il envoie les alertes de surveillance sur Telegram
+          et copie les trades du leader sur Capital.com, même navigateur fermé et téléphone éteint.
+          Le déclenchement est confié à <b>cron-job.org</b> (gratuit), piloté d'ici.</p>
+        <ol class="steps-inline">
+          <li>Crée un compte sur <b>cron-job.org</b>, puis <b>Settings → API → Create API key</b> (laisse la liste d'IP vide).</li>
+          <li>Colle la clé ci-dessous : elle reste dans ce navigateur et sert uniquement à créer ou modifier la tâche.</li>
+          <li>Clique sur « Activer ». Pour mettre à jour les réglages plus tard, clique à nouveau dessus.</li>
+        </ol>
+        <div class="row2">
+          <label>Clé API cron-job.org
+            <input id="bg-key" type="password" autocomplete="off" placeholder="clé API cron-job.org">
+          </label>
+          <label>Contournement Vercel (si erreur 302)
+            <input id="bg-bypass" type="password" autocomplete="off" placeholder="facultatif">
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" id="bg-alerts" checked> Surveillance : alertes Telegram des portefeuilles suivis</label>
+        <label class="check"><input type="checkbox" id="bg-copy" checked> Copy-trading automatique sur Capital.com</label>
+        <div class="actions">
+          <button id="bg-setup" class="primary">Activer le fonctionnement 24h/24</button>
+          <button id="bg-check" class="secondary">Vérifier les exécutions</button>
+          <button id="bg-pause" class="ghost">Mettre en pause</button>
+        </div>
+        <div id="bg-out" class="server-out"></div>
+        <details class="manual">
+          <summary>Configuration manuelle (sans clé API)</summary>
+          <p class="hint">Crée un compte gratuit sur <b>cron-job.org</b> → <b>Create cronjob</b> :</p>
+        <ul class="kv">
+          <li><span>URL</span><code id="cp-url"></code></li>
+          <li><span>Fréquence</span><code>Every 1 minute</code></li>
+          <li><span>Advanced → Headers</span><code>Authorization: Bearer &lt;CRON_SECRET&gt;</code></li>
+          <li><span>+ 2e en-tête</span><code>x-vercel-protection-bypass: &lt;clé de contournement Vercel&gt;</code></li>
+        </ul>
+        <p class="hint">Erreur <b>302 Found</b> sur cron-job.org = la protection Vercel redirige vers la page de connexion.
+          Dans Vercel → <b>Settings → Deployment Protection → Protection Bypass for Automation</b>, crée une clé
+          et ajoute-la dans le 2e en-tête ci-dessus.</p>
+        <p class="hint">À chaque passage : alertes Telegram des mouvements de la minute écoulée, puis alignement du copy-trading.</p>
+          <p class="hint">En manuel, les réglages sont lus dans la variable <code>TL_CONFIG</code> (carte « Variables Vercel »).</p>
+        </details>
+      </div>
+
       <div class="card">
-        <div class="card-head"><h2>1. Variables Vercel</h2></div>
+        <div class="card-head"><h2>Marchés copiables</h2><span id="cp-mk-count" class="muted"></span></div>
+        <p class="hint">Seuls les actifs présents à la fois sur Hyperliquid (où trade le leader) et sur Capital.com peuvent être copiés.
+          La détection passe en revue tous les perps Hyperliquid, y compris les actions et matières premières (HIP-3).</p>
+        <div class="actions">
+          <button id="cp-detect" class="secondary">Détecter tous les marchés compatibles</button>
+          <button id="cp-all" class="ghost" hidden>Tout cocher</button>
+          <button id="cp-none" class="ghost" hidden>Tout décocher</button>
+        </div>
+        <p id="cp-detect-status" class="status"></p>
+        <input id="cp-filter" placeholder="Filtrer (ex. GOLD, TSLA)" hidden autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div id="cp-mk-list" class="mk-list"></div>
+        <h3>Ajouter un marché à la main</h3>
+        <div class="search-row">
+          <input id="cp-search" placeholder="Rechercher sur Capital.com (ex. tesla, gold, nasdaq)" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button id="cp-search-go" class="secondary">Rechercher</button>
+        </div>
+        <div id="cp-search-out" class="mk-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Variables Vercel</h2></div>
         <p class="hint">Dans Vercel : projet <b>trading-lab</b> → <b>Settings → Environment Variables</b>, puis <b>Redeploy</b>.
           Les identifiants restent sur le serveur Vercel : ils ne passent jamais par ce navigateur.</p>
         <div class="table-wrap"><table class="env-table"><thead><tr><th>Variable</th><th>Valeur</th></tr></thead><tbody>
@@ -291,6 +404,7 @@ SOL=SOLUSD</textarea>
           <tr><td><code>CAPITAL_IDENTIFIER</code></td><td>e-mail du compte Capital.com</td></tr>
           <tr><td><code>CAPITAL_PASSWORD</code></td><td>mot de passe personnalisé choisi pour la clé API</td></tr>
           <tr><td><code>CAPITAL_ENV</code></td><td><code>demo</code> (par défaut) ou <code>live</code> pour le compte réel</td></tr>
+          <tr><td><code>COPY_MAX_USD</code></td><td>facultatif : plafond par trade, 1000 $ par défaut</td></tr>
         </tbody></table></div>
         <h3>Valeur de <code>TL_CONFIG</code></h3>
         <textarea id="cp-config" rows="7" readonly spellcheck="false" class="code"></textarea>
@@ -298,32 +412,6 @@ SOL=SOLUSD</textarea>
           <span class="hint">Inclut les portefeuilles de l'onglet Surveillance et le seuil d'alerte.</span></div>
       </div>
 
-      <div class="card">
-        <div class="card-head"><h2>2. Planificateur (toutes les minutes)</h2></div>
-        <p class="hint">Crée un compte gratuit sur <b>cron-job.org</b> → <b>Create cronjob</b> :</p>
-        <ul class="kv">
-          <li><span>URL</span><code id="cp-url"></code></li>
-          <li><span>Fréquence</span><code>Every 1 minute</code></li>
-          <li><span>Advanced → Headers</span><code>Authorization: Bearer &lt;CRON_SECRET&gt;</code></li>
-          <li><span>+ 2e en-tête</span><code>x-vercel-protection-bypass: &lt;clé de contournement Vercel&gt;</code></li>
-        </ul>
-        <p class="hint">Erreur <b>302 Found</b> sur cron-job.org = la protection Vercel redirige vers la page de connexion.
-          Dans Vercel → <b>Settings → Deployment Protection → Protection Bypass for Automation</b>, crée une clé
-          et ajoute-la dans le 2e en-tête ci-dessus.</p>
-        <p class="hint">À chaque passage : alertes Telegram des mouvements de la minute écoulée, puis alignement du copy-trading.</p>
-      </div>
-
-      <div class="card">
-        <div class="card-head"><h2>3. Vérifier</h2></div>
-        <label>CRON_SECRET (mémorisé dans ce navigateur)
-          <input id="cp-secret" type="password" autocomplete="off" placeholder="colle la même clé que sur Vercel">
-        </label>
-        <div class="actions">
-          <button id="cp-status" class="secondary">État du compte Capital.com</button>
-          <button id="cp-test" class="primary">Lancer une passe en simulation</button>
-        </div>
-        <div id="cp-out" class="server-out"></div>
-      </div>
     </div>
   </div>
 </section>

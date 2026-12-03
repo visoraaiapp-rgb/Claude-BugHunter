@@ -40,6 +40,16 @@ Le site étant statique, on peut aussi l'héberger tel quel sur Vercel, Netlify 
 Format CSV accepté : un en-tête contenant `date` (ou `time`, `timestamp`), `open`, `high`, `low`, `close` et,
 facultativement, `volume`. Séparateur `,` ou `;`. Le temps peut être une date ISO ou un timestamp en secondes ou en millisecondes.
 
+**Tous les symboles** : le champ Symbole propose la liste complète des actifs de la source (tous les perps Hyperliquid,
+y compris les marchés HIP-3 comme `xyz:GOLD`, ou toutes les paires Binance en USDT), triée par volume.
+
+**Mode automatique** (activé par défaut) : changer d'actif, d'intervalle, de stratégie ou d'un paramètre recharge les
+données si besoin et relance le backtest, sans clic. Les bougies téléchargées restent en cache 10 minutes.
+
+**Scanner automatique** : teste toutes les stratégies cochées sur les 10 à 80 actifs les plus échangés (ou ta liste).
+Les paramètres sont optimisés sur le début de l'historique, puis le classement se fait sur le Sharpe **hors échantillon**.
+Le bouton « Ouvrir » charge la combinaison dans le backtest.
+
 **Funding des perps** : avec la source Hyperliquid, le backtest applique les taux de funding horaires réels.
 Un long paie quand le taux est positif, un short encaisse. Le montant total apparaît dans l'indicateur « Funding ».
 Pour les autres sources, tu peux choisir un taux annuel fixe, ou ignorer le funding.
@@ -80,6 +90,22 @@ existant sans envoyer d'alerte. Son état est conservé dans `.watcher-state.jso
 
 ## 4. Serveur 24h/24 et copy-trading vers Capital.com
 
+### Activer le fonctionnement 24h/24 (téléphone éteint)
+
+Dans l'onglet Copy-trading, carte **Arrière-plan 24h/24** :
+1. crée un compte gratuit sur [cron-job.org](https://cron-job.org), puis **Settings → API → Create API key** ;
+2. colle la clé dans l'application et clique sur **« Activer le fonctionnement 24h/24 »**.
+
+L'application crée (ou met à jour) une tâche cron-job.org qui appelle le serveur **chaque minute**, avec tes réglages
+(portefeuilles surveillés et copy-trading) dans le corps de la requête : rien à recopier dans Vercel.
+« Vérifier les exécutions » affiche les derniers appels. « Mettre en pause » désactive la tâche.
+Après une modification des réglages, clique à nouveau sur « Activer » pour les envoyer.
+
+Pour le **compte réel** : `CAPITAL_ENV=live` sur Vercel (puis Redeploy) et « Mode simulation » décoché.
+Une erreur persistante n'est signalée sur Telegram qu'à :00 et :30, pour ne pas t'inonder de messages.
+
+### Fonctionnement
+
 La fonction `api/cron.js` s'exécute **sans navigateur ouvert**. Elle doit être appelée chaque minute par un planificateur,
 par exemple [cron-job.org](https://cron-job.org) (gratuit), avec l'en-tête `Authorization: Bearer <CRON_SECRET>`.
 À chaque appel, elle :
@@ -88,7 +114,14 @@ par exemple [cron-job.org](https://cron-job.org) (gratuit), avec l'en-tête `Aut
 2. aligne tes positions Capital.com sur la **direction** des positions d'un portefeuille Hyperliquid « leader »,
    avec un montant fixe par trade, sur les marchés que tu associes (par ex. `BTC=BTCUSD`).
 
-L'onglet **Copy-trading** génère la configuration et liste les étapes. Les variables Vercel nécessaires :
+L'onglet **Copy-trading** génère la configuration et liste les étapes.
+
+- **Marchés copiables** : « Détecter tous les marchés compatibles » passe en revue tous les perps Hyperliquid et garde
+  ceux qui ont un epic Capital.com (cryptos, actions, or, pétrole, indices…). Tu coches ceux à copier. Une recherche
+  Capital.com permet d'ajouter un marché à la main.
+- **Lancer le copy-trading** : le bouton calcule les ordres sans rien envoyer, les affiche, puis demande une confirmation
+  qui précise le mode (simulation, démo ou **réel**). Par défaut, il copie aussi les positions déjà ouvertes du leader.
+  La passe de chaque minute prend ensuite le relais avec `TL_CONFIG` : copie la nouvelle valeur sur Vercel après un lancement. Les variables Vercel nécessaires :
 
 | Variable | Rôle |
 |---|---|
@@ -97,6 +130,8 @@ L'onglet **Copy-trading** génère la configuration et liste les étapes. Les va
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | alertes |
 | `CAPITAL_API_KEY`, `CAPITAL_IDENTIFIER`, `CAPITAL_PASSWORD` | accès API Capital.com, stockés uniquement sur Vercel |
 | `CAPITAL_ENV` | `demo` par défaut ; `live` pour le compte réel |
+| `CRONJOB_API_KEY` | facultatif : clé API cron-job.org, si tu préfères ne pas la saisir dans l'application |
+| `COPY_MAX_USD` | facultatif : montant maximal par trade accepté par le serveur (1000 $ par défaut) |
 
 **Garde-fous :**
 - La **simulation** est activée par défaut. Le compte **démo** est utilisé tant que `CAPITAL_ENV` ne vaut pas `live`.
@@ -129,7 +164,7 @@ npm test     # node --test : moteur, funding, stops, optimisation, CSV, smart mo
 ## Structure
 
 ```
-index.html            interface (3 onglets)
+index.html            interface (4 onglets)
 css/style.css         thème clair/sombre automatique, responsive
 js/indicators.js      SMA, EMA, RSI, Bollinger, Donchian, MACD
 js/backtest.js        stratégies, simulateur, métriques, optimisation IS/OOS (fonctions pures)
@@ -138,13 +173,19 @@ js/smartmoney.js      classements, portefeuilles, détection des nouveaux ordres
 js/app.js             logique de l'interface
 api/hl-leaderboard.js fonction Vercel : classement Hyperliquid filtré côté serveur (fichier énorme, sans CORS)
 api/polymarket.js     fonction Vercel : relais en lecture seule vers l'API Polymarket (CORS)
+api/cron.js           fonction Vercel : passe automatique (GET) et lancement manuel du copy-trading (POST)
+api/scheduler.js      fonction Vercel : création et suivi de la tâche cron-job.org (arrière-plan 24h/24)
+api/capital.js        fonction Vercel : état du compte, détection et recherche de marchés Capital.com
+lib/                  code serveur : client Capital.com, copy-trading, correspondance des marchés
 watcher.py            surveillance sans navigateur
 vendor/               Lightweight Charts v4.1.3 (Apache 2.0)
 ```
 
 ## Limites à connaître
 
-- Le backtest ne modélise ni le **funding** des perps, ni les liquidations, ni la profondeur du carnet d'ordres.
+- Le backtest ne modélise ni les liquidations, ni la profondeur du carnet d'ordres.
+- L'intégration Capital.com suit leur API REST publique mais n'a pas pu être testée sur un vrai compte depuis
+  l'environnement de développement : commence par le compte démo.
 - Copier un portefeuille se fait toujours **en retard** et à un moins bon prix. Une baleine peut aussi couvrir
   ailleurs une position visible ici.
 - Les points d'accès publics (classement Hyperliquid, `data-api` Polymarket) ne sont pas versionnés et peuvent changer.

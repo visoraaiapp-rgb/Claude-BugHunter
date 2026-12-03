@@ -1,7 +1,9 @@
 import {
-  STRATEGIES, defaultParams, computeSignals, simulate, drawdownSeries, optimize,
+  STRATEGIES, defaultParams, computeSignals, simulate, drawdownSeries, optimize, scanStrategy,
 } from './backtest.js';
-import { fetchHyperliquid, fetchBinance, parseCSV, demoCandles } from './data.js';
+import {
+  fetchHyperliquid, fetchBinance, parseCSV, demoCandles, hlAllPerps, binanceSymbols,
+} from './data.js';
 import {
   hlSmartMoney, hlState, hlFills, fillStats, pmLeaderboard, pmPositions,
   pmTrades, isAddress, short, diffNew, formatAlert, fetchWalletEvents, sendTelegram,
@@ -163,6 +165,21 @@ function syncSourceUI() {
   if (src === 'hyperliquid') sym.value = sym.value.replace(/(USDT|USDC|BUSD)$/i, '');
 }
 
+// bougies déjà téléchargées (10 min) : changer de stratégie ou revenir à un actif est instantané
+const candleCache = new Map();
+
+async function getCandles(src, sym, iv, days, funding = true) {
+  const key = `${src}|${sym}|${iv}|${days}|${funding ? 1 : 0}`;
+  const hit = candleCache.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60e3) return hit.candles;
+  const candles = src === 'hyperliquid'
+    ? await fetchHyperliquid(sym, iv, days, { funding })
+    : await fetchBinance(sym, iv, days);
+  candleCache.set(key, { at: Date.now(), candles });
+  if (candleCache.size > 120) candleCache.delete(candleCache.keys().next().value);
+  return candles;
+}
+
 async function loadData() {
   const src = $('#bt-source').value;
   const sym = $('#bt-symbol').value.trim();
@@ -171,11 +188,11 @@ async function loadData() {
   setStatus('#bt-data-status', 'Chargement…');
   try {
     if (src === 'hyperliquid') {
-      bt.candles = await fetchHyperliquid(sym, iv, days);
+      bt.candles = await getCandles(src, sym, iv, days, true);
       bt.label = `${bt.candles.coin}-PERP · ${iv}`;
       $('#bt-symbol').value = bt.candles.coin;
     }
-    else if (src === 'binance') { bt.candles = await fetchBinance(sym, iv, days); bt.label = `${sym.toUpperCase()} · ${iv}`; }
+    else if (src === 'binance') { bt.candles = await getCandles(src, sym.toUpperCase(), iv, days); bt.label = `${sym.toUpperCase()} · ${iv}`; }
     else if (src === 'demo') { bt.candles = demoCandles(); bt.label = 'Démo · 1d'; }
     else {
       const f = $('#bt-csv').files[0];
@@ -382,6 +399,187 @@ function initBacktest() {
   $('#bt-run').addEventListener('click', (e) => busy(e.target, runBacktest));
   $('#bt-export').addEventListener('click', exportTrades);
   $('#opt-run').addEventListener('click', (e) => busy(e.target, runOptimize));
+  initAuto();
+  initScanner();
+  loadSymbols();
+}
+
+// ---------------------------------------------------- liste des symboles
+
+const symbols = { hyperliquid: null, binance: null };
+
+async function symbolList(src) {
+  if (symbols[src]) return symbols[src];
+  if (src === 'hyperliquid') symbols[src] = (await hlAllPerps()).map((p) => ({ sym: p.coin, volume: p.volume }));
+  else if (src === 'binance') symbols[src] = (await binanceSymbols()).map((p) => ({ sym: p.symbol, volume: p.volume }));
+  else return [];
+  return symbols[src];
+}
+
+async function loadSymbols() {
+  const src = $('#bt-source').value;
+  const dl = $('#bt-symbols');
+  dl.innerHTML = '';
+  $('#bt-sym-hint').textContent = '';
+  if (src !== 'hyperliquid' && src !== 'binance') return;
+  try {
+    const list = await symbolList(src);
+    if ($('#bt-source').value !== src) return;
+    dl.innerHTML = list.map((x) => `<option value="${esc(x.sym)}">${esc(compact(x.volume))} $ / 24 h</option>`).join('');
+    $('#bt-sym-hint').textContent = `${list.length} actifs disponibles : tape quelques lettres ou touche le champ pour choisir.`;
+  } catch {
+    $('#bt-sym-hint').textContent = 'Liste des actifs indisponible : saisis le symbole à la main.';
+  }
+}
+
+// ---------------------------------------------------- recalcul automatique
+
+const auto = { timer: null, running: false, again: false };
+
+function scheduleRun(delay = 450) {
+  if (!$('#bt-auto').checked) return;
+  clearTimeout(auto.timer);
+  auto.timer = setTimeout(async () => {
+    if (auto.running) { auto.again = true; return; }
+    auto.running = true;
+    try { await busy($('#bt-run'), runBacktest); } finally {
+      auto.running = false;
+      if (auto.again) { auto.again = false; scheduleRun(0); }
+    }
+  }, delay);
+}
+
+function initAuto() {
+  $('#bt-auto').checked = store.get('auto', true);
+  $('#bt-auto').addEventListener('change', (e) => { store.set('auto', e.target.checked); if (e.target.checked) scheduleRun(0); });
+  $('#bt-source').addEventListener('change', () => { loadSymbols(); scheduleRun(); });
+  for (const id of ['#bt-symbol', '#bt-interval', '#bt-days', '#bt-csv']) $(id).addEventListener('change', () => scheduleRun());
+  $('#bt-strategy').addEventListener('change', () => scheduleRun());
+  $('#bt-params').addEventListener('input', () => scheduleRun(600));
+  $('#bt-params').addEventListener('change', () => scheduleRun());
+  for (const id of ['#bt-short', '#bt-capital', '#bt-size', '#bt-fee', '#bt-slip', '#bt-sl', '#bt-tp', '#bt-funding', '#bt-apr']) {
+    $(id).addEventListener('input', () => scheduleRun(600));
+  }
+  // premier affichage : résultat immédiat sans clic
+  if ($('#bt-auto').checked && $('#bt-source').value !== 'csv') scheduleRun(0);
+}
+
+// ---------------------------------------------------- scanner automatique
+
+const scan = { stop: false, rows: [] };
+
+function initScanner() {
+  const keys = Object.keys(STRATEGIES).filter((k) => k !== 'buyhold');
+  const saved = store.get('scanStrats', keys);
+  $('#scan-strats').innerHTML = keys.map((k) => `<label class="chip"><input type="checkbox" value="${k}" ${saved.includes(k) ? 'checked' : ''}>${esc(STRATEGIES[k].label)}</label>`).join('');
+  $('#scan-strats').addEventListener('change', () => store.set('scanStrats', $$('#scan-strats input:checked').map((i) => i.value)));
+  const syncU = () => { $('#scan-custom-wrap').hidden = $('#scan-universe').value !== 'custom'; };
+  $('#scan-universe').addEventListener('change', syncU);
+  syncU();
+  $('#scan-run').addEventListener('click', (e) => busy(e.target, runScan));
+  $('#scan-stop').addEventListener('click', () => { scan.stop = true; });
+}
+
+const pause = () => new Promise((r) => setTimeout(r, 0));
+
+async function runScan() {
+  const src = $('#bt-source').value;
+  const st = '#scan-status';
+  if (src !== 'hyperliquid' && src !== 'binance') { setStatus(st, 'Le scanner fonctionne avec les sources Hyperliquid et Binance.', true); return; }
+  const strats = $$('#scan-strats input:checked').map((i) => i.value);
+  if (!strats.length) { setStatus(st, 'Coche au moins une stratégie.', true); return; }
+  let universe;
+  try {
+    if ($('#scan-universe').value === 'custom') {
+      universe = $('#scan-custom').value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+      if (src === 'binance') universe = universe.map((x) => (/USDT$/i.test(x) ? x.toUpperCase() : `${x.toUpperCase()}USDT`));
+    } else {
+      setStatus(st, 'Récupération des actifs les plus échangés…');
+      universe = (await symbolList(src)).slice(0, +$('#scan-universe').value).map((x) => x.sym);
+    }
+  } catch (e) { setStatus(st, `Liste des actifs indisponible : ${e.message}`, true); return; }
+  if (!universe.length) { setStatus(st, 'Liste d\'actifs vide.', true); return; }
+
+  const iv = $('#bt-interval').value;
+  const days = Math.max(7, +$('#bt-days').value || 365);
+  const options = readOptions();
+  const allowShort = $('#bt-short').checked;
+  const tune = $('#scan-tune').value === '1';
+  const trainPct = Math.min(90, Math.max(40, +$('#scan-train').value || 70));
+  const minTrades = Math.max(0, +$('#scan-mintrades').value || 0);
+  const withFunding = src === 'hyperliquid' && options.fundingMode === 'real';
+
+  scan.stop = false;
+  scan.rows = [];
+  $('#scan-stop').hidden = false;
+  $('.progress').hidden = false;
+  $('#scan-out').innerHTML = '';
+  let failed = 0;
+  const total = universe.length * strats.length;
+  let done = 0;
+  const t0 = performance.now();
+  for (const sym of universe) {
+    if (scan.stop) break;
+    setStatus(st, `${sym} : téléchargement… (${done} / ${total} tests)`);
+    let candles;
+    try {
+      candles = await getCandles(src, sym, iv, days, withFunding);
+      if (candles.length < 150) throw new Error('historique trop court');
+    } catch { failed++; done += strats.length; continue; }
+    for (const key of strats) {
+      if (scan.stop) break;
+      setStatus(st, `${sym} · ${STRATEGIES[key].label} (${done + 1} / ${total})`);
+      await pause();
+      try {
+        const r = scanStrategy(candles, key, options, allowShort, { tune, steps: 5, trainPct });
+        scan.rows.push({ sym: candles.coin || sym, ...r });
+      } catch { /* combinaison impossible */ }
+      done++;
+      $('#scan-bar').style.width = `${(done / total) * 100}%`;
+    }
+    renderScan(minTrades);
+  }
+  $('#scan-stop').hidden = true;
+  const secs = Math.round((performance.now() - t0) / 1000);
+  setStatus(st, `${scan.stop ? 'Scan arrêté' : 'Scan terminé'} : ${scan.rows.length} tests en ${secs} s${failed ? ` · ${failed} actif(s) sans données` : ''}.`);
+  renderScan(minTrades);
+}
+
+function paramText(p) {
+  return Object.entries(p).map(([k, v]) => `${k} ${v}`).join(' · ') || '—';
+}
+
+function renderScan(minTrades) {
+  const ok = scan.rows.filter((r) => r.oos.trades >= minTrades).sort((a, b) => b.oos.sharpe - a.oos.sharpe);
+  $('#scan-count').textContent = `${ok.length} résultat(s)`;
+  const top = ok.slice(0, 40);
+  if (!top.length) { $('#scan-out').innerHTML = '<p class="muted">Aucun résultat pour l\'instant.</p>'; return; }
+  const robust = top.filter((r) => r.oos.sharpe > 0 && r.ins.sharpe > 0 && r.oos.sharpe >= 0.5 * r.ins.sharpe).length;
+  $('#scan-out').innerHTML = `<p class="hint">Classé par Sharpe hors échantillon. ${robust} combinaison(s) restent rentables et robustes hors échantillon.
+    Un bon score sur un seul actif peut être de la chance : préfère une stratégie qui marche sur plusieurs actifs.</p>
+    <div class="table-wrap"><table><thead><tr><th>#</th><th>Actif</th><th>Stratégie</th><th>Paramètres</th>
+    <th class="num">Sharpe OOS</th><th class="num">Rendement OOS</th><th class="num">Achat-cons. OOS</th><th class="num">DD max. OOS</th>
+    <th class="num">Trades OOS</th><th class="num">Sharpe IS</th><th></th></tr></thead><tbody>
+    ${top.map((r, i) => `<tr><td class="rank">${i + 1}</td><td><b>${esc(r.sym)}</b></td><td>${esc(STRATEGIES[r.key].label)}</td>
+      <td class="muted">${esc(paramText(r.params))}</td>
+      <td class="num ${sgn(r.oos.sharpe)}"><b>${num(r.oos.sharpe)}</b></td>
+      <td class="num ${sgn(r.oos.totalReturn)}">${pct(r.oos.totalReturn)}</td>
+      <td class="num ${sgn(r.oos.buyHoldReturn)}">${pct(r.oos.buyHoldReturn)}</td>
+      <td class="num neg">${pct(r.oos.maxDrawdown)}</td><td class="num">${r.oos.trades}</td>
+      <td class="num">${num(r.ins.sharpe)}</td>
+      <td><button class="mini" data-open="${i}">Ouvrir</button></td></tr>`).join('')}</tbody></table></div>`;
+  for (const b of $$('#scan-out [data-open]')) {
+    b.addEventListener('click', () => {
+      const r = top[+b.dataset.open];
+      $('#bt-symbol').value = r.sym;
+      bt.candles = null;
+      $('#bt-strategy').value = r.key;
+      renderParams({ ...defaultParams(r.key), ...r.params });
+      busy($('#bt-run'), runBacktest);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      toast(`${r.sym} · ${STRATEGIES[r.key].label} appliqué`);
+    });
+  }
 }
 
 /** Appelé depuis l'onglet Smart money : backtester l'actif d'un portefeuille. */
@@ -585,7 +783,7 @@ const watch = {
   running: false,
 };
 
-function saveWallets() { store.set('wallets', watch.wallets); renderWatchlist(); if (typeof renderCopyConfig === 'function') renderCopyConfig(); }
+function saveWallets() { store.set('wallets', watch.wallets); renderWatchlist(); if (typeof renderCopyConfig === 'function') renderCopyConfig(); if (typeof markBgDirty === 'function') markBgDirty(); }
 
 function follow(w) {
   const address = w.address.trim();
@@ -829,13 +1027,20 @@ function renderCopyConfig() {
 function saveCopy() {
   store.set('copy', copySettings());
   renderCopyConfig();
+  if (typeof markBgDirty === 'function') markBgDirty();
 }
 
-async function serverCall(path) {
+async function serverCall(path, body) {
   const secret = $('#cp-secret').value.trim();
-  if (!secret) throw new Error('Colle d\'abord ton CRON_SECRET.');
+  if (!secret) throw new Error('Colle d\'abord ton CRON_SECRET dans « Lancer le copy-trading ».');
   store.set('cronSecret', secret);
-  const r = await fetch(path, { headers: { Authorization: `Bearer ${secret}` } });
+  const init = { headers: { Authorization: `Bearer ${secret}` } };
+  if (body) {
+    init.method = 'POST';
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, init);
   let j;
   try { j = await r.json(); } catch { throw new Error(r.status === 404 ? 'Fonction serveur introuvable : l\'application doit être déployée sur Vercel.' : `Réponse invalide (${r.status}).`); }
   if (!r.ok && j.error && !j.copy) throw new Error(j.error);
@@ -851,6 +1056,7 @@ async function checkStatus() {
   out.innerHTML = '<div class="skeleton"></div>';
   try {
     const s = await serverCall('api/capital');
+    renderMode(s);
     const flag = (ok, yes, no) => `<span class="pill ${ok ? 'ok' : 'off'}">${ok ? yes : no}</span>`;
     let html = `<div class="pills">${flag(s.configured, 'Capital.com configuré', 'Capital.com non configuré')}
       <span class="pill ${s.env === 'live' ? 'live' : 'ok'}">${s.env === 'live' ? 'Compte RÉEL' : 'Compte démo'}</span>
@@ -873,21 +1079,331 @@ async function checkStatus() {
   }
 }
 
-async function testRun() {
+const MODE_LABEL = { simulation: '🧪 SIMULATION', 'démo': '🎓 DÉMO', 'réel': '💶 RÉEL' };
+
+/** Mode qu'aura l'exécution : dépend de la case simulation et de CAPITAL_ENV sur Vercel. */
+function launchMode(settings, status) {
+  if (settings.dryRun) return 'simulation';
+  return status?.env === 'live' ? 'réel' : 'démo';
+}
+
+function renderMode(status) {
+  const m = launchMode(copySettings(), status);
+  const pill = $('#cp-mode');
+  pill.textContent = status ? `Mode : ${MODE_LABEL[m]}` : (copySettings().dryRun ? `Mode : ${MODE_LABEL.simulation}` : 'Mode : démo ou réel');
+  pill.className = `pill ${m === 'réel' ? 'live' : m === 'démo' ? 'ok' : ''}`;
+}
+
+/** Écarts entre les réglages de la page et TL_CONFIG (utilisé par la passe automatique). */
+function configDiff(mine, server) {
+  if (!server) return ['TL_CONFIG introuvable sur le serveur'];
+  const out = [];
+  if (!server.enabled) out.push('le copy-trading est désactivé dans TL_CONFIG');
+  if ((server.leader || '').toLowerCase() !== mine.leader.toLowerCase()) out.push('leader différent');
+  if (server.dryRun !== mine.dryRun) out.push(server.dryRun ? 'TL_CONFIG est en simulation' : 'TL_CONFIG n\'est pas en simulation');
+  if (+server.amountUsd !== mine.amountUsd) out.push(`montant ${server.amountUsd} $ sur le serveur`);
+  if (+server.maxPositions !== mine.maxPositions) out.push(`positions max. ${server.maxPositions} sur le serveur`);
+  const a = JSON.stringify(Object.entries(server.markets || {}).sort());
+  const b = JSON.stringify(Object.entries(mine.markets).sort());
+  if (a !== b) out.push('liste de marchés différente');
+  return out;
+}
+
+function actionsHtml(c) {
+  return (c.messages || []).map((m) => `<p>${esc(m)}</p>`).join('') || '<p class="muted">Rien à faire : tes positions sont déjà alignées sur le leader.</p>';
+}
+
+async function launchCopy() {
   const out = $('#cp-out');
+  const settings = copySettings();
+  if (!isAddress(settings.leader)) { out.innerHTML = outCard('Réglage manquant', '<p>Indique l\'adresse du portefeuille leader (Hyperliquid).</p>', 'bad'); return; }
+  if (!Object.keys(settings.markets).length) { out.innerHTML = outCard('Réglage manquant', '<p>Ajoute au moins un marché copié (ou utilise « Détecter tous les marchés compatibles »).</p>', 'bad'); return; }
   out.innerHTML = '<div class="skeleton"></div>';
   try {
-    const r = await serverCall('api/cron?dry=1');
-    let html = r.error ? outCard('Erreur', `<p>${esc(r.error)}</p>`, 'bad') : '';
-    html += outCard(`Alertes de la dernière minute (${r.alerts?.length || 0})`,
-      (r.alerts || []).map((a) => `<p>${esc(a)}</p>`).join('') || '<p class="muted">Aucun mouvement sur la minute écoulée.</p>');
-    const c = r.copy || {};
-    html += outCard(`Copy-trading · ${esc(c.status || '—')}`,
-      (c.messages || []).map((m) => `<p>${esc(m)}</p>`).join('') || '<p class="muted">Rien à faire : tes positions sont alignées sur le leader.</p>',
-      c.error ? 'bad' : '');
-    out.innerHTML = `<p class="hint">Passe simulée le ${dt(r.at || Date.now())} — aucun ordre envoyé, aucune alerte Telegram.</p>${html}`;
+    const status = await serverCall('api/capital');
+    renderMode(status);
+    if (!status.configured) throw new Error('Identifiants Capital.com absents sur Vercel (CAPITAL_API_KEY, CAPITAL_IDENTIFIER, CAPITAL_PASSWORD).');
+    if (status.error) throw new Error(`Capital.com : ${status.error}`);
+    const mode = launchMode(settings, status);
+    const copy = { ...settings, enabled: true, joinExisting: $('#cp-launch-join').checked || settings.joinExisting };
+
+    // 1) aperçu : aucun ordre envoyé
+    const preview = await serverCall('api/cron', { copy, execute: false });
+    if (preview.error) throw new Error(preview.error);
+    const pc = preview.copy || {};
+    if (pc.error) throw new Error(pc.error);
+    const todo = (pc.actions || []).filter((a) => a.type !== 'skip' && !a.error);
+    const diff = store.get('bgActive', false) ? [] : configDiff(settings, status.copy);
+    const diffHtml = diff.length ? outCard('⚠️ Suivi automatique non synchronisé',
+      `<p>La passe de chaque minute utilise <code>TL_CONFIG</code> sur Vercel : ${esc(diff.join(', '))}.</p>
+       <p>Pour que les positions ouvertes ici soient ensuite suivies et fermées automatiquement, active
+       l'<b>arrière-plan 24h/24</b> ci-dessous (ou copie le nouveau <code>TL_CONFIG</code> dans Vercel, puis <b>Redeploy</b>).</p>`, 'warn') : '';
+
+    if (!todo.length) {
+      out.innerHTML = `${diffHtml}${outCard(`Aperçu · ${MODE_LABEL[mode]}`, actionsHtml(pc))}`;
+      return;
+    }
+    out.innerHTML = `${diffHtml}${outCard(`Aperçu · ${MODE_LABEL[mode]} · ${todo.length} ordre(s)`, actionsHtml(pc))}`;
+    await new Promise((r) => setTimeout(r, 50));
+
+    // 2) confirmation explicite
+    const lines = todo.map((a) => `• ${a.type === 'open' ? (a.dir > 0 ? 'ACHAT' : 'VENTE') : 'CLÔTURE'} ${a.epic}${a.size ? ` ${a.size}` : ''}`).join('\n');
+    const head = mode === 'réel'
+      ? `⚠️ COMPTE RÉEL Capital.com — argent réel.\n${todo.length} ordre(s) vont être envoyés :`
+      : mode === 'démo' ? `Compte DÉMO Capital.com (argent virtuel).\n${todo.length} ordre(s) :` : `Simulation : aucun ordre ne sera envoyé.\n${todo.length} action(s) :`;
+    if (!confirm(`${head}\n${lines}\n\nConfirmer ?`)) {
+      out.insertAdjacentHTML('afterbegin', '<p class="hint">Lancement annulé : aucun ordre envoyé.</p>');
+      return;
+    }
+
+    // 3) exécution
+    const run = await serverCall('api/cron', { copy, execute: true });
+    if (run.error) throw new Error(run.error);
+    const rc = run.copy || {};
+    const failed = (rc.actions || []).filter((a) => a.error).length;
+    out.innerHTML = `${diffHtml}${outCard(`${MODE_LABEL[rc.mode] || ''} · exécuté le ${dt(run.at || Date.now())}${failed ? ` · ${failed} échec(s)` : ''}`,
+      actionsHtml(rc), failed || rc.error ? 'bad' : 'good')}`;
+    if (store.get('bgActive', false) && $('#bg-key').value.trim()) {
+      try {
+        await setupBg({ silent: true });
+        out.insertAdjacentHTML('beforeend', outCard('Arrière-plan 24h/24 synchronisé', '<p>La tâche de chaque minute utilise maintenant ces réglages.</p>', 'good'));
+      } catch (e) {
+        out.insertAdjacentHTML('beforeend', outCard('Arrière-plan non synchronisé', `<p>${esc(e.message)}</p>`, 'bad'));
+      }
+    }
+    if (rc.mode !== 'simulation' && !$('#cp-enabled').checked) {
+      // le TL_CONFIG généré doit garder le suivi automatique actif
+      $('#cp-enabled').checked = true;
+      saveCopy();
+    }
+    toast(rc.mode === 'simulation' ? 'Simulation terminée' : 'Copy-trading lancé');
   } catch (e) {
-    out.innerHTML = outCard('Impossible de joindre le serveur', `<p>${esc(e.message)}</p>`, 'bad');
+    out.innerHTML = outCard('Lancement impossible', `<p>${esc(e.message)}</p>`, 'bad');
+  }
+}
+
+// ---------------------------------------------------- arrière-plan 24h/24
+
+const bg = { dirty: false };
+
+/** Configuration complète envoyée au serveur : stockée dans la tâche cron-job.org. */
+function bgConfig() {
+  return {
+    alerts: {
+      minNotional: +$('#w-min').value || 0,
+      wallets: $('#bg-alerts').checked ? watch.wallets.map(({ address, platform, label }) => ({ address, platform, label })) : [],
+    },
+    copy: { ...copySettings(), enabled: $('#bg-copy').checked },
+  };
+}
+
+async function bgCall(action, extra = {}) {
+  const secret = $('#cp-secret').value.trim();
+  const key = $('#bg-key').value.trim();
+  if (!secret) throw new Error('Colle d\'abord ton CRON_SECRET dans « Lancer le copy-trading ».');
+  if (!key) throw new Error('Colle ta clé API cron-job.org (cron-job.org → Settings → API).');
+  store.set('cronSecret', secret);
+  store.set('bgKey', key);
+  const r = await fetch('api/scheduler', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${secret}`, 'x-cronjob-key': key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, ...extra }),
+  });
+  let j;
+  try { j = await r.json(); } catch { throw new Error(r.status === 404 ? 'Fonction serveur introuvable : l\'application doit être déployée sur Vercel.' : `Réponse invalide (${r.status}).`); }
+  if (!r.ok) throw new Error(j.error || `Serveur ${r.status}`);
+  return j;
+}
+
+function setBgState(text, tone = '') {
+  const p = $('#bg-state');
+  p.textContent = text;
+  p.className = `pill ${tone}`;
+}
+
+function bgWarnings(r) {
+  const w = [];
+  if (r.mode === 'simulation') w.push('Le copy-trading est en <b>simulation</b> : aucun ordre ne sera passé. Décoche « Mode simulation » dans les réglages, puis clique à nouveau sur « Activer ».');
+  if ((r.mode === 'démo' || r.mode === 'réel') && r.env !== 'live') w.push('Les ordres partiront sur le compte <b>DÉMO</b>. Pour le compte réel : Vercel → Settings → Environment Variables → <code>CAPITAL_ENV</code> = <code>live</code>, puis <b>Redeploy</b>.');
+  if (!r.telegram) w.push('Telegram n\'est pas configuré : tu ne recevras ni les alertes ni la notification des trades copiés.');
+  if (r.mode === 'désactivé' && !r.wallets) w.push('Ni copy-trading ni portefeuille surveillé : la tâche ne fera rien.');
+  return w;
+}
+
+async function setupBg({ silent = false } = {}) {
+  const out = $('#bg-out');
+  const cfg = bgConfig();
+  if (cfg.copy.enabled) {
+    if (!isAddress(cfg.copy.leader)) throw new Error('Indique l\'adresse du portefeuille leader dans les réglages.');
+    if (!Object.keys(cfg.copy.markets).length) throw new Error('Ajoute au moins un marché copié.');
+  }
+  if (!silent && cfg.copy.enabled && !cfg.copy.dryRun && !confirm(
+    `Le serveur va copier AUTOMATIQUEMENT, chaque minute, les trades du leader sur ton compte Capital.com `
+    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.amountUsd} $ par trade, ${cfg.copy.maxPositions} position(s) max., `
+    + `${Object.keys(cfg.copy.markets).length} marché(s), même téléphone éteint.\n\nActiver ?`)) return null;
+  if (!silent) out.innerHTML = '<div class="skeleton"></div>';
+  const r = await bgCall('setup', { config: cfg, bypass: $('#bg-bypass').value.trim() });
+  bg.dirty = false;
+  store.set('bgActive', true);
+  const modeTxt = { simulation: 'simulation', 'démo': 'compte démo', 'réel': r.env === 'live' ? 'compte RÉEL' : 'compte démo', 'désactivé': 'désactivé' }[r.mode] || r.mode;
+  setBgState(`Actif · ${modeTxt}`, r.mode === 'réel' && r.env === 'live' ? 'live' : 'ok');
+  const warns = bgWarnings(r);
+  const html = outCard(`✅ ${r.created ? 'Tâche créée' : 'Tâche mise à jour'} : exécution chaque minute`,
+    `<div class="pills"><span class="pill ${r.mode === 'réel' && r.env === 'live' ? 'live' : 'ok'}">Copy-trading : ${esc(modeTxt)}</span>
+      <span class="pill">${r.markets} marché(s)</span><span class="pill">${r.wallets} portefeuille(s) surveillé(s)</span>
+      <span class="pill ${r.telegram ? 'ok' : 'off'}">${r.telegram ? 'Telegram configuré' : 'Telegram absent'}</span></div>
+     <p class="muted">Appelle <code>${esc(r.url)}</code>. Clique sur « Vérifier les exécutions » dans 1 à 2 minutes.</p>`, 'good')
+    + (warns.length ? outCard('À vérifier', warns.map((x) => `<p>${x}</p>`).join(''), 'warn') : '');
+  out.innerHTML = html;
+  if (!silent) setTimeout(() => { if (!document.hidden) checkBg().catch(() => {}); }, 90e3);
+  return r;
+}
+
+function histHint(h) {
+  if (h.ok) return '';
+  if (h.httpStatus === 302 || h.httpStatus === 307) return 'protection Vercel : renseigne la clé de contournement puis réactive';
+  if (h.httpStatus === 401) return 'CRON_SECRET différent entre Vercel et la tâche : réactive après Redeploy';
+  if (h.httpStatus === 500) return 'erreur serveur (voir Telegram ou les logs Vercel)';
+  return h.text || 'échec';
+}
+
+async function checkBg() {
+  const out = $('#bg-out');
+  out.innerHTML = '<div class="skeleton"></div>';
+  const r = await bgCall('status');
+  if (!r.job) {
+    setBgState('inactif', 'off');
+    out.innerHTML = outCard('Aucune tâche', '<p>Le fonctionnement 24h/24 n\'est pas activé. Clique sur « Activer le fonctionnement 24h/24 ».</p>');
+    return;
+  }
+  const hist = r.history || [];
+  const okCount = hist.filter((h) => h.ok).length;
+  const lastOk = hist[0]?.ok;
+  setBgState(r.job.enabled ? (lastOk === false ? 'Actif · en erreur' : 'Actif') : 'En pause', r.job.enabled ? (lastOk === false ? 'warn' : 'ok') : 'off');
+  out.innerHTML = outCard(`Tâche ${r.job.enabled ? 'active' : 'en pause'} · ${okCount}/${hist.length} exécutions réussies`,
+    `<div class="hist">${hist.map((h) => `<div class="row-kv"><span>${dt(h.at)}</span>
+      <b class="${h.ok ? 'pos' : 'neg'}">${h.ok ? 'OK' : 'ÉCHEC'} · HTTP ${h.httpStatus ?? '—'}</b>
+      <span class="muted">${esc(histHint(h) || `${h.duration ?? '—'} ms`)}</span></div>`).join('') || '<p class="muted">Pas encore d\'exécution : patiente une minute.</p>'}</div>
+     <p class="muted">Serveur : ${r.env === 'live' ? 'compte RÉEL' : 'compte démo'}${r.capital ? '' : ' · identifiants Capital.com absents'}${r.telegram ? '' : ' · Telegram absent'}.</p>`,
+    lastOk === false ? 'bad' : 'good');
+}
+
+async function pauseBg() {
+  if (!confirm('Mettre en pause le fonctionnement 24h/24 ? Plus aucune alerte ni copie de trade tant qu\'il n\'est pas réactivé. Les positions déjà ouvertes restent ouvertes.')) return;
+  await bgCall('pause');
+  store.set('bgActive', false);
+  setBgState('En pause', 'off');
+  $('#bg-out').innerHTML = outCard('En pause', '<p>La tâche est désactivée. Clique sur « Activer » pour la relancer.</p>');
+}
+
+/** Un réglage a changé : il faut le renvoyer à la tâche. */
+function markBgDirty() {
+  if (!store.get('bgActive', false) || bg.dirty) return;
+  bg.dirty = true;
+  setBgState('Réglages à envoyer', 'warn');
+}
+
+const guard = (fn) => async () => {
+  try { await fn(); } catch (e) { $('#bg-out').innerHTML = outCard('Erreur', `<p>${esc(e.message)}</p>`, 'bad'); }
+};
+
+function initBg() {
+  $('#bg-key').value = store.get('bgKey', '');
+  $('#bg-bypass').value = store.get('bgBypass', '');
+  $('#bg-bypass').addEventListener('change', (e) => store.set('bgBypass', e.target.value.trim()));
+  for (const id of ['#bg-alerts', '#bg-copy']) {
+    $(id).checked = store.get(id, true);
+    $(id).addEventListener('change', (e) => { store.set(id, e.target.checked); markBgDirty(); });
+  }
+  $('#bg-setup').addEventListener('click', (e) => busy(e.target, guard(() => setupBg())));
+  $('#bg-check').addEventListener('click', (e) => busy(e.target, guard(checkBg)));
+  $('#bg-pause').addEventListener('click', (e) => busy(e.target, guard(pauseBg)));
+  if (store.get('bgActive', false)) setBgState('Actif (non vérifié)', 'ok');
+}
+
+// ---------------------------------------------------- marchés compatibles
+
+const mk = { matches: store.get('cpMatches', []) };
+
+function setMarketsText(markets) {
+  $('#cp-markets').value = Object.entries(markets).map(([k, v]) => `${k}=${v}`).join('\n');
+  saveCopy();
+}
+
+function renderMatches() {
+  const list = $('#cp-mk-list');
+  const has = mk.matches.length > 0;
+  for (const id of ['#cp-all', '#cp-none', '#cp-filter']) $(id).hidden = !has;
+  if (!has) { list.innerHTML = ''; $('#cp-mk-count').textContent = ''; return; }
+  const cur = parseMarkets($('#cp-markets').value);
+  const q = $('#cp-filter').value.trim().toLowerCase();
+  const rows = mk.matches.filter((m) => !q || `${m.coin} ${m.epic} ${m.name}`.toLowerCase().includes(q));
+  list.innerHTML = rows.map((m) => `<label class="mk-row"><input type="checkbox" data-coin="${esc(m.coin)}" data-epic="${esc(m.epic)}" ${cur[m.coin] ? 'checked' : ''}>
+    <code>${esc(m.coin)}</code><span class="arrow">→</span><code>${esc(m.epic)}</code><span class="muted mk-name">${esc(m.name)}${m.type ? ` · ${esc(m.type)}` : ''}</span></label>`).join('');
+  $('#cp-mk-count').textContent = `${Object.keys(cur).length} sélectionné(s) / ${mk.matches.length} compatibles`;
+  for (const el of list.querySelectorAll('input')) {
+    el.addEventListener('change', () => {
+      const m = parseMarkets($('#cp-markets').value);
+      if (el.checked) m[el.dataset.coin] = el.dataset.epic; else delete m[el.dataset.coin];
+      setMarketsText(m);
+      renderMatches();
+    });
+  }
+}
+
+async function detectMarkets() {
+  const st = '#cp-detect-status';
+  setStatus(st, 'Liste des perps Hyperliquid…');
+  try {
+    const { perps } = await serverCall('api/capital?action=perps');
+    const coins = perps.map((p) => p.coin);
+    const vol = new Map(perps.map((p) => [p.coin, p.volume]));
+    const found = [];
+    let partial = false;
+    for (let i = 0; i < coins.length; i += 40) {
+      setStatus(st, `Vérification sur Capital.com… ${Math.min(i + 40, coins.length)} / ${coins.length} actifs · ${found.length} compatibles`);
+      const r = await serverCall(`api/capital?action=markets&coins=${encodeURIComponent(coins.slice(i, i + 40).join(','))}`);
+      if (r.error) throw new Error(r.error);
+      found.push(...r.matches);
+      partial ||= r.partial;
+    }
+    found.sort((a, b) => (vol.get(b.coin) || 0) - (vol.get(a.coin) || 0));
+    mk.matches = found;
+    store.set('cpMatches', found);
+    setStatus(st, `${found.length} marchés compatibles sur ${coins.length} perps Hyperliquid${partial ? ' (vérification partielle : relance pour compléter)' : ''}. Coche ceux à copier.`);
+    renderMatches();
+  } catch (e) {
+    setStatus(st, e.message, true);
+  }
+}
+
+async function searchMarkets() {
+  const q = $('#cp-search').value.trim();
+  const box = $('#cp-search-out');
+  if (q.length < 2) return;
+  box.innerHTML = '<div class="skeleton"></div>';
+  try {
+    const { results, error } = await serverCall(`api/capital?action=search&q=${encodeURIComponent(q)}`);
+    if (error) throw new Error(error);
+    box.innerHTML = results.length ? results.map((m, i) => `<div class="mk-row">
+      <input class="mk-coin" data-i="${i}" value="${esc(m.epic.replace(/USD$/, ''))}" aria-label="Actif Hyperliquid" autocapitalize="off" spellcheck="false">
+      <span class="arrow">→</span><code>${esc(m.epic)}</code><span class="muted mk-name">${esc(m.name)}${m.type ? ` · ${esc(m.type)}` : ''}</span>
+      <button class="mini" data-add="${i}">Ajouter</button></div>`).join('')
+      : '<p class="muted">Aucun marché trouvé.</p>';
+    for (const b of box.querySelectorAll('[data-add]')) {
+      b.addEventListener('click', () => {
+        const coin = box.querySelector(`.mk-coin[data-i="${b.dataset.add}"]`).value.trim();
+        if (!/^[A-Za-z0-9:_.-]{1,40}$/.test(coin)) { toast('Nom d\'actif Hyperliquid invalide'); return; }
+        const m = parseMarkets($('#cp-markets').value);
+        m[coin] = results[+b.dataset.add].epic;
+        setMarketsText(m);
+        renderMatches();
+        toast(`${coin} → ${results[+b.dataset.add].epic} ajouté`);
+      });
+    }
+    box.insertAdjacentHTML('afterbegin', '<p class="hint">À gauche, le nom exact de l\'actif sur Hyperliquid (ex. BTC, kPEPE, xyz:TSLA).</p>');
+  } catch (e) {
+    box.innerHTML = `<p class="status err">${esc(e.message)}</p>`;
   }
 }
 
@@ -925,8 +1441,27 @@ function initCopy() {
     try { await navigator.clipboard.writeText(key); toast('Clé générée et copiée : colle-la dans CRON_SECRET'); } catch { toast('Clé générée dans le champ « Vérifier »'); }
   });
   $('#cp-status').addEventListener('click', (e) => busy(e.target, checkStatus));
-  $('#cp-test').addEventListener('click', (e) => busy(e.target, testRun));
+  $('#cp-launch').addEventListener('click', (e) => busy(e.target, launchCopy));
+  $('#cp-detect').addEventListener('click', (e) => busy(e.target, detectMarkets));
+  $('#cp-all').addEventListener('click', () => {
+    const m = parseMarkets($('#cp-markets').value);
+    for (const x of mk.matches) m[x.coin] = x.epic;
+    setMarketsText(m); renderMatches();
+  });
+  $('#cp-none').addEventListener('click', () => {
+    const m = parseMarkets($('#cp-markets').value);
+    for (const x of mk.matches) delete m[x.coin];
+    setMarketsText(m); renderMatches();
+  });
+  $('#cp-filter').addEventListener('input', renderMatches);
+  $('#cp-markets').addEventListener('change', renderMatches);
+  $('#cp-search-go').addEventListener('click', (e) => busy(e.target, searchMarkets));
+  $('#cp-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') busy($('#cp-search-go'), searchMarkets); });
+  $('#cp-dry').addEventListener('change', () => renderMode());
   renderCopyConfig();
+  renderMatches();
+  renderMode();
+  initBg();
 }
 
 // ================================================================= animations

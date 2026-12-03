@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/capital.js": { "maxDuration": 60 },
+    "api/cron.js": { "maxDuration": 60 },
+    "api/scheduler.js": { "maxDuration": 30 }
+  }
+}
