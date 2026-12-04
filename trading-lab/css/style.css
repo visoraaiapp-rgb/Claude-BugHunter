@@ -514,3 +514,9 @@ input.invalid { border-color: var(--down) !important; }
 .copy-addr svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
 
 footer .version { margin-top: 6px; font: 11px var(--font-mono); opacity: .7; }
+
+/* diagnostic */
+.diag { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.diag li { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; }
+.diag li .ic { flex: none; width: 20px; text-align: center; }
+.diag li small { display: block; color: var(--muted); }

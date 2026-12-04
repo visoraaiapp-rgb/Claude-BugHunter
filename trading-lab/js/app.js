@@ -10,7 +10,7 @@ import {
 } from './smartmoney.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2026-12-04 · plafond 100 000 $ · copie des adresses';
+const APP_VERSION = '2026-12-04b · diagnostic du copy-trading';
 
 // ================================================================= utilitaires
 
@@ -1264,6 +1264,126 @@ async function launchCopy() {
   }
 }
 
+// ---------------------------------------------------- diagnostic
+
+const fmtAgo = (t) => {
+  const m = Math.round((Date.now() - t) / 60e3);
+  if (m < 60) return `il y a ${m} min`;
+  if (m < 48 * 60) return `il y a ${Math.round(m / 60)} h`;
+  return `il y a ${Math.round(m / 1440)} j`;
+};
+
+async function diagnose() {
+  const out = $('#cp-out');
+  out.innerHTML = '<div class="skeleton"></div>';
+  const items = []; // [niveau, texte, détail] ; niveau : ok | warn | bad
+  const add = (lvl, text, detail = '') => items.push([lvl, text, detail]);
+  const settings = copySettings();
+  const render = () => {
+    const ic = { ok: '✅', warn: '⚠️', bad: '❌' };
+    const blocking = items.filter((i) => i[0] === 'bad');
+    const head = blocking.length
+      ? `${blocking.length} problème(s) bloquant(s) : corrige d'abord les lignes ❌.`
+      : items.some((i) => i[0] === 'warn') ? 'Rien de bloquant, mais lis les lignes ⚠️.' : 'Tout est en ordre : les trades seront copiés dès que le leader ouvrira une position sur un marché associé.';
+    out.innerHTML = outCard(`Diagnostic · ${dt(Date.now())}`,
+      `<p><b>${esc(head)}</b></p><ul class="diag">${items.map(([l, t, d]) => `<li><span class="ic">${ic[l]}</span><span>${t}${d ? `<small>${d}</small>` : ''}</span></li>`).join('')}</ul>`,
+      blocking.length ? 'bad' : items.some((i) => i[0] === 'warn') ? 'warn' : 'good');
+  };
+
+  // 1. réglages de la page
+  if (!isAddress(settings.leader)) { add('bad', 'Aucun portefeuille leader valide.', 'Renseigne son adresse Hyperliquid (0x…) dans les réglages.'); render(); return; }
+  const nMk = Object.keys(settings.markets).length;
+  add(nMk ? 'ok' : 'bad', `${nMk} marché(s) associé(s).`, nMk ? '' : 'Utilise « Détecter tous les marchés compatibles » puis coche des marchés.');
+  if (settings.dryRun) add('bad', 'Mode simulation coché : aucun ordre n\'est jamais envoyé.', 'Décoche « Mode simulation », puis clique à nouveau sur « Activer le fonctionnement 24h/24 ».');
+  if (settings.amountUsd > settings.capUsd) add('bad', `Montant (${settings.amountUsd} $) au-dessus du plafond choisi (${settings.capUsd} $).`, 'Baisse le montant ou choisis un plafond plus haut.');
+
+  // 2. serveur et Capital.com
+  let status;
+  try {
+    status = await serverCall('api/capital');
+  } catch (e) {
+    add('bad', 'Serveur injoignable.', esc(e.message));
+    render();
+    return;
+  }
+  if (!status.configured) add('bad', 'Identifiants Capital.com absents sur Vercel.', 'Ajoute CAPITAL_API_KEY, CAPITAL_IDENTIFIER et CAPITAL_PASSWORD, puis Redeploy.');
+  else if (status.error) add('bad', 'Connexion à Capital.com refusée.', `${esc(status.error)} — vérifie la clé API et le mot de passe personnalisé de la clé (pas celui du compte).`);
+  else add('ok', `Connexion à Capital.com réussie (${status.env === 'live' ? 'compte RÉEL' : 'compte démo'}).`);
+  if (status.env !== 'live') add('bad', 'CAPITAL_ENV n\'est pas « live » : les ordres partent sur le compte DÉMO, pas sur ton compte réel.', 'Vercel → Settings → Environment Variables → CAPITAL_ENV = live, puis Redeploy.');
+  add(status.telegram ? 'ok' : 'warn', status.telegram ? 'Telegram configuré.' : 'Telegram non configuré : les trades peuvent être copiés sans que tu sois prévenu.',
+    status.telegram ? '' : 'Ajoute TELEGRAM_BOT_TOKEN et TELEGRAM_CHAT_ID sur Vercel, puis Redeploy.');
+
+  // 3. fonctionnement en arrière-plan
+  if (!$('#bg-key').value.trim()) {
+    add('bad', 'Arrière-plan 24h/24 non activé depuis cette page : rien ne tourne quand l\'application est fermée.', 'Carte « Arrière-plan 24h/24 » : colle ta clé API cron-job.org et clique sur « Activer ».');
+  } else {
+    try {
+      const r = await bgCall('status');
+      if (!r.job) add('bad', 'Aucune tâche cron-job.org : le serveur n\'est jamais appelé.', 'Clique sur « Activer le fonctionnement 24h/24 ».');
+      else if (!r.job.enabled) add('bad', 'La tâche cron-job.org est en pause (ou a été désactivée après trop d\'échecs).', 'Clique sur « Activer le fonctionnement 24h/24 ».');
+      else {
+        const h = r.history || [];
+        const last = h[0];
+        if (!last) add('warn', 'Tâche active mais pas encore exécutée.', 'Patiente une minute puis relance le diagnostic.');
+        else if (last.ok) add('ok', `Tâche active : ${h.filter((x) => x.ok).length}/${h.length} dernières exécutions réussies (dernière ${fmtAgo(last.at)}).`);
+        else add('bad', `Les dernières exécutions échouent (HTTP ${last.httpStatus ?? '—'}).`, esc(histHint(last)));
+      }
+      if (store.get('bgActive', false) && bg.dirty) add('warn', 'Des réglages ont changé depuis l\'activation : la tâche utilise encore les anciens.', 'Clique sur « Activer le fonctionnement 24h/24 » pour les envoyer.');
+      if (!$('#bg-copy').checked) add('bad', 'La case « Copy-trading automatique » de l\'arrière-plan est décochée.', 'Coche-la puis clique sur « Activer ».');
+    } catch (e) {
+      add('bad', 'Impossible de lire la tâche cron-job.org.', esc(e.message));
+    }
+  }
+
+  // 4. activité du leader
+  try {
+    const fills = await hlFills(settings.leader, Date.now() - 7 * 864e5);
+    if (!fills.length) add('bad', 'Le leader n\'a fait aucun trade depuis 7 jours : il n\'y a rien à copier.', 'Choisis un portefeuille plus actif dans Smart money.');
+    else {
+      const opens = fills.filter((f) => /open|>/i.test(f.dir));
+      const onMk = opens.filter((f) => settings.markets[f.coin]);
+      add('ok', `Leader actif : ${fills.length} exécutions sur 7 jours, dernière ${fmtAgo(fills[0].time)}.`);
+      if (opens.length && !onMk.length) {
+        const coins = [...new Set(opens.map((f) => f.coin))].slice(0, 12);
+        add('bad', 'Le leader ouvre des positions uniquement sur des marchés que tu n\'as pas associés.', `Ses actifs : ${esc(coins.join(', '))}. Ajoute ceux qui existent sur Capital.com (détection ou recherche).`);
+      } else if (onMk.length) {
+        add('ok', `${onMk.length} ouverture(s) du leader sur tes marchés en 7 jours (dernière ${fmtAgo(onMk[0].time)}).`);
+      }
+    }
+  } catch (e) {
+    add('warn', 'Historique du leader illisible.', esc(e.message));
+  }
+
+  // 5. passe à blanc avec les réglages actuels (aucun ordre envoyé)
+  try {
+    const pv = await serverCall('api/cron', { copy: { ...settings, enabled: true }, execute: false });
+    const c = pv.copy || {};
+    if (pv.error || c.error) add('bad', 'Le serveur refuse la passe de copy-trading.', esc(pv.error || c.error));
+    const d = c.diag;
+    if (d) {
+      const lp = d.leaderPositions;
+      if (!lp.length) add('warn', 'Le leader n\'a aucune position ouverte en ce moment.', 'Le copy-trading attend sa prochaine ouverture.');
+      for (const p of lp.slice(0, 12)) {
+        const side = p.dir > 0 ? 'LONG' : 'SHORT';
+        const label = `${esc(p.coin)} ${side} · ${compact(p.value)}`;
+        if (!p.epic) add('warn', `${label} : marché non associé, ignoré.`, (mk.matches.find((m) => m.coin === p.coin) ? `Disponible sur Capital.com (${esc(mk.matches.find((m) => m.coin === p.coin).epic)}) : coche-le dans « Marchés copiables ».` : 'Cherche-le dans « Ajouter un marché à la main ».'));
+        else if (p.value < settings.minLeaderNotional) add('warn', `${label} : sous ton seuil « Position leader min. » (${settings.minLeaderNotional} $).`);
+        else {
+          const mine = d.mine.find((m) => m.epic === p.epic);
+          const act = (c.actions || []).find((a) => a.epic === p.epic && a.type !== 'close');
+          if (mine && mine.dir === p.dir) add('ok', `${label} → déjà copié sur ${esc(p.epic)}.`);
+          else if (act?.type === 'skip') add('warn', `${label} → non copié : ${esc(act.reason)}.`, /plus de/.test(act.reason) ? 'Normal : seules les positions récentes sont copiées. Pour rattraper les positions déjà ouvertes, utilise « Lancer le copy-trading » avec la case « Copier dès maintenant… » cochée.' : '');
+          else if (act?.error) add('bad', `${label} → ordre impossible : ${esc(act.error)}.`, /minimum/.test(act.error) ? 'Augmente le montant par trade.' : /fermé|CLOSED/i.test(act.error) ? 'Marché fermé (horaires de bourse) : l\'ordre partira à la réouverture si la position est encore récente.' : '');
+          else if (act?.type === 'open') add('ok', `${label} → serait copié maintenant (${esc(p.epic)}${act.size ? `, taille ${act.size}` : ''}).`);
+        }
+      }
+    }
+  } catch (e) {
+    add('bad', 'Passe à blanc impossible.', esc(e.message));
+  }
+  render();
+}
+
 // ---------------------------------------------------- arrière-plan 24h/24
 
 const bg = { dirty: false };
@@ -1526,6 +1646,7 @@ function initCopy() {
   });
   $('#cp-status').addEventListener('click', (e) => busy(e.target, checkStatus));
   $('#cp-launch').addEventListener('click', (e) => busy(e.target, launchCopy));
+  $('#cp-diag').addEventListener('click', (e) => busy(e.target, diagnose));
   $('#cp-detect').addEventListener('click', (e) => busy(e.target, detectMarkets));
   $('#cp-all').addEventListener('click', () => {
     const m = parseMarkets($('#cp-markets').value);
