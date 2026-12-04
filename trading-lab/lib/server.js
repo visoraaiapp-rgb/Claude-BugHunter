@@ -286,7 +286,23 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
       a.error = err.message;
     }
   }
-  return { status: 'ok', mode, leader: copy.leader, actions };
+  // diagnostic : ce que fait le leader et pourquoi rien n'est copié
+  const freshSince = now - copy.freshMinutes * 60e3;
+  const leaderDiag = state.positions.map((p) => ({
+    coin: p.coin,
+    dir: Math.sign(p.size),
+    value: Math.abs(p.value),
+    epic: copy.markets[p.coin] || null,
+    fresh: fills.some((f) => f.coin === p.coin && f.time >= freshSince && /open|>/i.test(f.dir)),
+  })).sort((a, b) => b.value - a.value);
+  const diag = {
+    leaderPositions: leaderDiag,
+    leaderFills: fills.length,
+    lastFill: fills.reduce((m, f) => Math.max(m, f.time), 0) || null,
+    mine: mine.map((p) => ({ epic: p.epic, dir: p.dir, size: p.size })),
+    capital: Boolean(client),
+  };
+  return { status: 'ok', mode, leader: copy.leader, actions, diag };
 }
 
 export function describeAction(a, mode) {
