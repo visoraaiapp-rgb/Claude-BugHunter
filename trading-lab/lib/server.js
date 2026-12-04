@@ -4,6 +4,7 @@
 import { hlState, hlFills, pmTrades, formatAlert, isAddress } from '../js/smartmoney.js';
 import { CapitalClient, capitalEnv, capitalConfigured, roundSize } from './capital.js';
 import { isEpic } from './markets.js';
+import { tradeAmount } from '../js/copysim.js';
 
 // ------------------------------------------------------------ sécurité
 
@@ -43,6 +44,11 @@ export const DEFAULT_COPY = {
   freshMinutes: 15,
   minLeaderNotional: 1000,
   capUsd: 100000, // plafond par trade choisi dans l'application
+  sizing: 'fixed', // 'fixed' ou 'conviction' (selon la part du compte engagée par le leader)
+  maxMult: 3, // conviction : multiplicateur maximal du montant de base
+  slPct: 0, // stop-loss en % du prix d'entrée (0 = aucun)
+  tpPct: 0, // take-profit en % (0 = aucun)
+  trailing: false, // stop suiveur
 };
 
 /** Plafond absolu par trade : aucun réglage ne peut le dépasser. */
@@ -94,6 +100,11 @@ export function normalizeCopy(raw = {}) {
   copy.maxPositions = Math.min(50, Math.max(0, Math.floor(+copy.maxPositions || 0)));
   copy.freshMinutes = Math.max(1, +copy.freshMinutes || DEFAULT_COPY.freshMinutes);
   copy.minLeaderNotional = Math.max(0, +copy.minLeaderNotional || 0);
+  copy.sizing = copy.sizing === 'conviction' ? 'conviction' : 'fixed';
+  copy.maxMult = Math.min(10, Math.max(1, +copy.maxMult || 3));
+  copy.slPct = Math.min(50, Math.max(0, +copy.slPct || 0));
+  copy.tpPct = Math.min(500, Math.max(0, +copy.tpPct || 0));
+  copy.trailing = Boolean(copy.trailing) && copy.slPct > 0;
   const cap = +copy.capUsd;
   copy.capUsd = cap > 0 ? Math.min(cap, HARD_MAX_USD) : HARD_MAX_USD;
   const markets = {};
@@ -243,7 +254,10 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
     Promise.all(['', ...dexes].map((d) => (d ? getState(copy.leader, d).catch(() => ({ positions: [] })) : getState(copy.leader)))),
     (deps.hlFills || hlFills)(copy.leader, now - Math.max(copy.freshMinutes, 5) * 60e3),
   ]);
-  const state = { positions: states.flatMap((st) => st.positions || []) };
+  const state = {
+    positions: states.flatMap((st) => st.positions || []),
+    accountValue: states.reduce((a, st) => a + (+st.accountValue || 0), 0),
+  };
 
   let client = null;
   let mine = [];
@@ -271,6 +285,8 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         const m = await client.market(a.epic);
         if (m.status && m.status !== 'TRADEABLE') throw new Error(`marché ${a.epic} fermé (${m.status})`);
         const price = a.dir > 0 ? m.offer : m.bid;
+        // montant : fixe, ou selon la conviction du leader, toujours sous le plafond
+        a.amountUsd = Math.min(tradeAmount(copy, { leaderValue: a.leaderValue, leaderAccount: state.accountValue }), effectiveCap(copy, env));
         const size = roundSize(a.amountUsd / price, m.minSize);
         if (!(size > 0) || size < m.minSize) {
           throw new Error(`${a.amountUsd} $ donne ${size} unité(s), sous le minimum de ${m.minSize} sur ${a.epic}`);
@@ -279,7 +295,8 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         a.price = price;
         // dernier garde-fou : la valeur réelle de l'ordre ne dépasse jamais le plafond
         if (a.size * price > effectiveCap(copy, env) * 1.001) throw new Error(`ordre de ${Math.round(a.size * price)} $ au-dessus du plafond`);
-        if (mode !== 'simulation') Object.assign(a, await client.open({ epic: a.epic, dir: a.dir, size: a.size }));
+        a.stops = stopLevels({ dir: a.dir, price, slPct: copy.slPct, tpPct: copy.tpPct, trailing: copy.trailing, decimals: m.decimals });
+        if (mode !== 'simulation') Object.assign(a, await client.open({ epic: a.epic, dir: a.dir, size: a.size, ...a.stops }));
         a.done = true;
       }
     } catch (err) {
@@ -305,11 +322,32 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   return { status: 'ok', mode, leader: copy.leader, actions, diag };
 }
 
+/**
+ * Niveaux de protection envoyés avec l'ordre Capital.com :
+ * stopLevel / profitLevel (prix), ou stopDistance + trailingStop pour un stop suiveur.
+ */
+export function stopLevels({ dir, price, slPct = 0, tpPct = 0, trailing = false, decimals }) {
+  const d = Number.isInteger(decimals) && decimals >= 0 ? decimals : (price >= 1000 ? 2 : price >= 1 ? 4 : 6);
+  const r = (x) => Math.round(x * 10 ** d) / 10 ** d;
+  const out = {};
+  if (slPct > 0) {
+    if (trailing) {
+      out.trailingStop = true;
+      out.stopDistance = r(price * slPct / 100);
+    } else {
+      out.stopLevel = r(price * (1 - dir * slPct / 100));
+    }
+  }
+  if (tpPct > 0) out.profitLevel = r(price * (1 + dir * tpPct / 100));
+  return out;
+}
+
 export function describeAction(a, mode) {
   const tag = mode === 'simulation' ? '🧪 [SIMULATION]' : mode === 'réel' ? '💶 [RÉEL]' : '🎓 [DÉMO]';
   const side = a.dir > 0 ? 'ACHAT' : 'VENTE';
   if (a.type === 'open') {
-    const detail = a.size ? `${a.size} @ ${a.price}` : `${a.amountUsd} $`;
+    const prot = a.stops ? [a.stops.stopLevel && `stop ${a.stops.stopLevel}`, a.stops.trailingStop && `stop suiveur ${a.stops.stopDistance}`, a.stops.profitLevel && `objectif ${a.stops.profitLevel}`].filter(Boolean).join(', ') : '';
+    const detail = (a.size ? `${a.size} @ ${a.price} (≈ ${Math.round(a.amountUsd)} $)` : `${a.amountUsd} $`) + (prot ? ` · ${prot}` : '');
     return `${tag} Copy-trading : ouverture ${side} ${a.epic} ${detail}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
   }
   if (a.type === 'close') {

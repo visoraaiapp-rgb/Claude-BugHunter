@@ -222,7 +222,9 @@
   <div class="sm-grid">
     <div class="card">
       <div class="card-head"><h2>Classement filtré <span id="sm-count" class="muted"></span></h2>
-        <button id="sm-copy-all" class="mini" hidden>Copier toutes les adresses</button></div>
+        <div class="actions" style="margin:0"><button id="sm-score" class="mini" hidden>Noter la copiabilité (top 20)</button>
+        <button id="sm-copy-all" class="mini" hidden>Copier toutes les adresses</button></div></div>
+      <p id="sm-score-status" class="status"></p>
       <div class="table-wrap"><table id="sm-table"><tbody><tr><td class="muted">Aucun classement chargé.</td></tr></tbody></table></div>
     </div>
     <div class="card" id="sm-detail">
@@ -313,6 +315,20 @@ SOL=SOLUSD</textarea>
           <div id="cp-cap" class="chips cap-chips" role="radiogroup" aria-label="Plafond par trade"></div>
           <p id="cp-cap-msg" class="hint"></p>
         </div>
+        <h3>Taille et protection</h3>
+        <div class="row2">
+          <label>Taille des positions
+            <select id="cp-sizing">
+              <option value="fixed">Montant fixe</option>
+              <option value="conviction">Selon la conviction du leader</option>
+            </select>
+          </label>
+          <label id="cp-maxmult-wrap">Multiplicateur max. <input id="cp-maxmult" type="number" value="3" min="1" max="10" step="0.5"></label>
+          <label>Stop-loss (%) <input id="cp-sl" type="number" value="0" min="0" max="50" step="0.5"></label>
+          <label>Take-profit (%) <input id="cp-tp" type="number" value="0" min="0" max="500" step="0.5"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="cp-trailing"> Stop suiveur (le stop suit le prix quand il évolue en ta faveur)</label>
+        <p class="hint" id="cp-sizing-hint"></p>
         <label class="check"><input type="checkbox" id="cp-join"> Rejoindre aussi les positions déjà ouvertes du leader</label>
         <p class="hint">La fraîcheur évite d'entrer sur une position que le leader a ouverte il y a longtemps.</p>
       </div>
@@ -376,6 +392,17 @@ SOL=SOLUSD</textarea>
         <p class="hint">À chaque passage : alertes Telegram des mouvements de la minute écoulée, puis alignement du copy-trading.</p>
           <p class="hint">En manuel, les réglages sont lus dans la variable <code>TL_CONFIG</code> (carte « Variables Vercel »).</p>
         </details>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Journal de performance</h2><span id="jr-env" class="muted"></span></div>
+        <p class="hint">Résultats réels de ton compte Capital.com (gains et pertes réalisés, frais de nuit), comparés à ce qu'aurait
+          donné la copie théorique du leader sur la même période.</p>
+        <div class="actions">
+          <select id="jr-days" aria-label="Période"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select>
+          <button id="jr-load" class="secondary">Charger le journal</button>
+        </div>
+        <div id="jr-out"></div>
       </div>
 
       <div class="card">

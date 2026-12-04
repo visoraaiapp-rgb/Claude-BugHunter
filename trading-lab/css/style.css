@@ -520,3 +520,19 @@ footer .version { margin-top: 6px; font: 11px var(--font-mono); opacity: .7; }
 .diag li { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; }
 .diag li .ic { flex: none; width: 20px; text-align: center; }
 .diag li small { display: block; color: var(--muted); }
+
+/* copiabilité et journal */
+.score { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; padding: 2px 8px; border-radius: 99px;
+  font: 600 12px var(--font-mono); border: 1px solid var(--border); }
+.score.hi { color: var(--up); border-color: color-mix(in srgb, var(--up) 50%, transparent); }
+.score.mid { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.score.lo { color: var(--down); border-color: color-mix(in srgb, var(--down) 50%, transparent); }
+.sim-card { margin: 14px 0; padding: 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); }
+.sim-card h3 { margin-top: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sim-costs { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 8px; }
+.sim-costs label { margin-bottom: 0; }
+.spark { width: 100%; height: 90px; display: block; margin: 8px 0; }
+.spark path.line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.spark path.area { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: none; }
+.spark line { stroke: var(--border); stroke-dasharray: 3 3; }
+#jr-days { width: auto; }

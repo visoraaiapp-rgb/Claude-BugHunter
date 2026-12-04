@@ -100,6 +100,7 @@ export class CapitalClient {
       status: j.snapshot?.marketStatus,
       bid: +j.snapshot?.bid,
       offer: +j.snapshot?.offer,
+      decimals: Number.isInteger(j.snapshot?.decimalPlacesFactor) ? j.snapshot.decimalPlacesFactor : undefined,
       minSize: +(j.dealingRules?.minDealSize?.value ?? 0),
       maxSize: +(j.dealingRules?.maxDealSize?.value ?? Infinity),
     };
@@ -117,6 +118,29 @@ export class CapitalClient {
     return normalizeMarketList(j).slice(0, 50);
   }
 
+  /**
+   * Historique des transactions (gains et pertes réalisés, frais de nuit…).
+   * Interrogé par tranches de 7 jours, ou d'un jour si la tranche est refusée.
+   */
+  async transactions(fromMs, toMs, pause = 120) {
+    const iso = (t) => new Date(t).toISOString().slice(0, 19);
+    const out = [];
+    const get = async (a, b) => {
+      const j = await this.request('GET', `/history/transactions?from=${iso(a)}&to=${iso(b)}`);
+      return j.transactions || [];
+    };
+    for (let a = fromMs; a < toMs; a += 7 * 864e5) {
+      const b = Math.min(toMs, a + 7 * 864e5);
+      try {
+        out.push(...await get(a, b));
+      } catch {
+        for (let c = a; c < b; c += 864e5) out.push(...await get(c, Math.min(b, c + 864e5)));
+      }
+      if (pause) await new Promise((r) => setTimeout(r, pause));
+    }
+    return out.map(normalizeTransaction).filter((t) => t.time);
+  }
+
   async confirm(dealReference, tries = 4) {
     for (let k = 0; k < tries; k++) {
       try {
@@ -130,10 +154,12 @@ export class CapitalClient {
     throw new Error(`Confirmation introuvable pour ${dealReference}`);
   }
 
-  async open({ epic, dir, size }) {
-    const j = await this.request('POST', '/positions', {
-      epic, direction: dir > 0 ? 'BUY' : 'SELL', size, guaranteedStop: false,
-    });
+  async open({ epic, dir, size, stopLevel, stopDistance, trailingStop, profitLevel }) {
+    const body = { epic, direction: dir > 0 ? 'BUY' : 'SELL', size, guaranteedStop: false };
+    if (stopLevel) body.stopLevel = stopLevel;
+    if (trailingStop) { body.trailingStop = true; body.stopDistance = stopDistance; }
+    if (profitLevel) body.profitLevel = profitLevel;
+    const j = await this.request('POST', '/positions', body);
     const c = await this.confirm(j.dealReference);
     if (c.dealStatus !== 'ACCEPTED') throw new Error(`Ordre refusé par Capital.com : ${c.reason || c.dealStatus}`);
     return { dealId: c.affectedDeals?.[0]?.dealId || c.dealId, level: +c.level, size: +c.size };
@@ -147,6 +173,21 @@ export class CapitalClient {
     }
     return true;
   }
+}
+
+/** Ligne de /history/transactions, lue de façon tolérante. */
+export function normalizeTransaction(t) {
+  const when = t.dateUtc || t.dateUTC || t.date;
+  const time = when ? Date.parse(/Z|[+-]\d\d:?\d\d$/.test(when) ? when : `${when}Z`) : NaN;
+  return {
+    time: Number.isFinite(time) ? time : null,
+    type: String(t.transactionType || t.type || '').toUpperCase(),
+    name: t.instrumentName || t.epic || '',
+    amount: +(t.size ?? t.amount ?? t.cashTransaction ?? 0),
+    currency: t.currency || '',
+    note: t.note || '',
+    ref: t.reference || t.dealId || '',
+  };
 }
 
 /** Réponse de /markets : `marketDetails` (avec epics) ou `markets` (recherche). */

@@ -3,10 +3,12 @@
 //   ?action=markets&coins=…  quels actifs Hyperliquid ont un epic Capital.com
 //   ?action=search&q=…       recherche libre de marchés Capital.com
 //   ?action=perps            liste des perps Hyperliquid (principal + HIP-3)
+//   ?action=journal&days=30  journal de performance (transactions réalisées)
 
 import { checkAuth, loadConfig, tradingMode, maxAmount } from '../lib/server.js';
 import { CapitalClient, capitalConfigured, capitalEnv } from '../lib/capital.js';
 import { hlAllPerps, matchMarkets } from '../lib/markets.js';
+import { buildJournal } from '../lib/journal.js';
 
 export default async function handler(req, res) {
   const auth = checkAuth(req);
@@ -21,9 +23,16 @@ export default async function handler(req, res) {
       res.status(200).json({ perps: await hlAllPerps() });
       return;
     }
-    if (action === 'markets' || action === 'search') {
+    if (action === 'markets' || action === 'search' || action === 'journal') {
       if (!capitalConfigured()) throw new Error('Capital.com non configuré : définis CAPITAL_API_KEY, CAPITAL_IDENTIFIER et CAPITAL_PASSWORD sur Vercel.');
       const c = new CapitalClient();
+      if (action === 'journal') {
+        const days = Math.min(90, Math.max(1, Math.floor(+req.query.days || 30)));
+        const to = Date.now();
+        const tx = await c.transactions(to - days * 864e5, to);
+        res.status(200).json({ env: capitalEnv(), days, ...buildJournal(tx) });
+        return;
+      }
       if (action === 'search') {
         const q = String(req.query.q || '').trim().slice(0, 60);
         if (q.length < 2) throw new Error('Tape au moins 2 caractères.');
