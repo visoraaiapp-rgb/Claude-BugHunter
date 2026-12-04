@@ -512,3 +512,5 @@ input.invalid { border-color: var(--down) !important; }
 .copy-addr:hover { color: var(--accent); border-color: var(--accent); }
 .copy-addr.done { color: var(--up); border-color: var(--up); }
 .copy-addr svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
+
+footer .version { margin-top: 6px; font: 11px var(--font-mono); opacity: .7; }
