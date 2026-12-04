@@ -61,6 +61,10 @@ Pour les autres sources, tu peux choisir un taux annuel fixe, ou ignorer le fund
 - **Polymarket** : classement par PnL sur le jour, la semaine, le mois ou depuis le début.
 - **Analyse d'un portefeuille** : positions ouvertes (levier, prix de liquidation), PnL réalisé net de frais,
   taux de clôtures gagnantes, actifs favoris et dernières exécutions.
+- **Copiabilité** : « Si tu l'avais copié » rejoue l'historique d'un portefeuille comme le ferait le copy-trading
+  (entrée quand il ouvre, sortie quand il ferme), avec le spread, le retard et les frais de nuit de Capital.com, sur tes
+  marchés associés. Une note de 0 à 100 résume le résultat. « Noter la copiabilité » fait de même pour les 20 premiers
+  du classement et les reclasse.
 - **Copier une adresse** : chaque adresse du classement et de l'analyse se copie d'un clic ; « Copier toutes les adresses »
   copie la liste entière, une par ligne.
 - **Passerelle vers le backtest** : le bouton « Backtester » à côté d'un actif d'un portefeuille lance le backtest sur cet actif.
@@ -135,6 +139,14 @@ L'onglet **Copy-trading** génère la configuration et liste les étapes.
 | `CRONJOB_API_KEY` | facultatif : clé API cron-job.org, si tu préfères ne pas la saisir dans l'application |
 | `COPY_MAX_USD` | facultatif : abaisse le plafond serveur par trade (100 000 $ maximum absolu) |
 
+**Taille et protection :**
+- **Montant fixe** ou **selon la conviction du leader** : 10 % de son compte engagé = montant de base, jusqu'à ×3
+  (réglable) quand il engage beaucoup plus, ×0,25 au minimum. Toujours sous le plafond.
+- **Stop-loss**, **take-profit** et **stop suiveur** en % du prix d'entrée, envoyés avec chaque ordre Capital.com.
+
+**Journal de performance** : résultats réels du compte (gains et pertes réalisés, frais de nuit) par marché sur 7, 30
+ou 90 jours, comparés à la copie théorique du leader sur la même période.
+
 **Garde-fous :**
 - **Plafond par trade** : le serveur refuse tout ordre au-dessus de **100 000 $**, quoi qu'il arrive. Dans l'application,
   le sélecteur « Plafond par trade » permet de choisir un plafond plus bas (100 $ à 100 000 $). Le plus petit
@@ -175,6 +187,7 @@ js/indicators.js      SMA, EMA, RSI, Bollinger, Donchian, MACD
 js/backtest.js        stratégies, simulateur, métriques, optimisation IS/OOS (fonctions pures)
 js/data.js            bougies Hyperliquid / Binance / CSV / démo
 js/smartmoney.js      classements, portefeuilles, détection des nouveaux ordres, Telegram
+js/copysim.js         simulation réaliste de la copie d'un leader, taille selon la conviction
 js/app.js             logique de l'interface
 api/hl-leaderboard.js fonction Vercel : classement Hyperliquid filtré côté serveur (fichier énorme, sans CORS)
 api/polymarket.js     fonction Vercel : relais en lecture seule vers l'API Polymarket (CORS)

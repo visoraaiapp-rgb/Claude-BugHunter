@@ -139,6 +139,7 @@ export function normalizeHlFill(f) {
     notional: +f.px * +f.sz,
     closedPnl: +(f.closedPnl ?? 0),
     fee: +(f.fee ?? 0),
+    start: f.startPosition !== undefined ? +f.startPosition : undefined, // position avant l'exécution
   };
 }
 

@@ -155,3 +155,85 @@ test('runCopy : la valeur de l\'ordre envoyé reste sous le plafond', async () =
   assert.ok(log[0].size * 5e4 <= 100);
   assert.ok(!r.actions[0].error);
 });
+
+import { simulateCopy, tradeAmount, copyScore } from '../js/copysim.js';
+import { stopLevels } from '../lib/server.js';
+import { buildJournal } from '../lib/journal.js';
+import { normalizeTransaction } from '../lib/capital.js';
+
+const F = (time, coin, side, px, sz, start, closedPnl = 0) => ({ time, coin, side, px, sz, start, closedPnl, fee: 0 });
+
+test('simulateCopy : entrées/sorties sur les changements de sens, coûts inclus', () => {
+  const fills = [
+    F(1, 'BTC', 'BUY', 100, 1, 0), // ouverture long
+    F(2, 'BTC', 'BUY', 105, 1, 1), // renforcement : pas de nouveau trade
+    F(3, 'BTC', 'SELL', 110, 2, 2, 15), // clôture
+    F(4, 'ETH', 'SELL', 50, 1, 2), // ETH déjà ouvert avant : ignoré tant que pas à plat
+    F(5, 'ETH', 'SELL', 50, 2, 1), // retournement en short : nouvelle entrée
+    F(6, 'ETH', 'BUY', 55, 1, -1), // clôture du short
+  ];
+  const s = simulateCopy(fills, { amountUsd: 100, spreadBps: 0, delayBps: 0, financingApr: 0 });
+  assert.equal(s.n, 2);
+  assert.ok(Math.abs(s.trades[0].pnl - 10) < 1e-9); // +10 % sur 100 $
+  assert.ok(Math.abs(s.trades[1].pnl + 10) < 1e-9); // short de 50 à 55 : -10 %
+  const withCost = simulateCopy(fills, { amountUsd: 100, spreadBps: 10, delayBps: 0, financingApr: 0 });
+  assert.ok(Math.abs(withCost.pnl - (0 - 4 * 0.1)) < 1e-9); // 4 passages × 0,1 %
+  const onlyBtc = simulateCopy(fills, { amountUsd: 100, markets: new Set(['BTC']) });
+  assert.deepEqual(onlyBtc.trades.map((t) => t.coin), ['BTC']);
+});
+
+test('tradeAmount : fixe ou selon la conviction, borné', () => {
+  assert.equal(tradeAmount({ amountUsd: 100 }, { leaderValue: 5e5, leaderAccount: 1e6 }), 100);
+  const c = { amountUsd: 100, sizing: 'conviction', maxMult: 3 };
+  assert.equal(tradeAmount(c, { leaderValue: 1e5, leaderAccount: 1e6 }), 100); // 10 % = base
+  assert.equal(tradeAmount(c, { leaderValue: 2e5, leaderAccount: 1e6 }), 200);
+  assert.equal(tradeAmount(c, { leaderValue: 9e5, leaderAccount: 1e6 }), 300); // plafonné à ×3
+  assert.equal(tradeAmount(c, { leaderValue: 1e3, leaderAccount: 1e6 }), 25); // plancher ×0,25
+  assert.equal(tradeAmount(c, { leaderValue: 1e5, leaderAccount: 0 }), 100); // compte inconnu : base
+});
+
+test('copyScore : perdant signalé, trop peu de trades', () => {
+  assert.equal(copyScore({ n: 2 }).score, null);
+  const losing = copyScore({ n: 10, pnl: -50, avgAmount: 100, profitFactor: 0.5, winRate: 0.3, maxDD: -80 });
+  assert.match(losing.verdict, /Perdant/);
+  const good = copyScore({ n: 30, pnl: 400, avgAmount: 100, profitFactor: 2.5, winRate: 0.65, maxDD: -60 });
+  assert.ok(good.score > losing.score);
+});
+
+test('stopLevels : stop et objectif dans le bon sens, stop suiveur', () => {
+  assert.deepEqual(stopLevels({ dir: 1, price: 100, slPct: 5, tpPct: 10, decimals: 2 }), { stopLevel: 95, profitLevel: 110 });
+  assert.deepEqual(stopLevels({ dir: -1, price: 100, slPct: 5, tpPct: 10, decimals: 2 }), { stopLevel: 105, profitLevel: 90 });
+  assert.deepEqual(stopLevels({ dir: 1, price: 100, slPct: 3, trailing: true, decimals: 2 }), { trailingStop: true, stopDistance: 3 });
+  assert.deepEqual(stopLevels({ dir: 1, price: 100 }), {});
+});
+
+test('runCopy : stop-loss envoyé avec l\'ordre et taille selon la conviction', async () => {
+  const sent = [];
+  await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, dryRun: false, leader: LEADER, joinExisting: true, amountUsd: 100, sizing: 'conviction', slPct: 5, markets: { BTC: 'BTCUSD' } } }, {
+    env: { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, now: Date.now(),
+    deps: {
+      hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 4, value: 2e5 }] }),
+      hlFills: async () => [],
+      capital: { positions: async () => [], market: async () => ({ status: 'TRADEABLE', bid: 5e4, offer: 5e4, minSize: 0.001, maxSize: 10, decimals: 1 }), open: async (o) => { sent.push(o); return {}; } },
+    },
+  });
+  assert.equal(sent[0].size, 0.004); // 20 % du compte → ×2 → 200 $ / 50 000 $
+  assert.equal(sent[0].stopLevel, 47500);
+});
+
+test('journal : gains réalisés, frais de nuit, dépôts ignorés', () => {
+  const tx = [
+    { dateUtc: '2026-12-01T10:00:00', transactionType: 'TRADE', instrumentName: 'Bitcoin', size: '25.5', currency: 'EUR' },
+    { dateUtc: '2026-12-02T10:00:00', transactionType: 'TRADE', instrumentName: 'Bitcoin', size: '-10' },
+    { dateUtc: '2026-12-02T22:00:00', transactionType: 'SWAP', instrumentName: 'Bitcoin', size: '-1.5' },
+    { dateUtc: '2026-12-03T10:00:00', transactionType: 'DEPOSIT', size: '1000' },
+  ].map(normalizeTransaction);
+  const j = buildJournal(tx);
+  assert.equal(j.trades, 2);
+  assert.equal(j.realized, 15.5);
+  assert.equal(j.costs, -1.5);
+  assert.equal(j.net, 14);
+  assert.equal(j.winRate, 0.5);
+  assert.equal(j.currency, 'EUR');
+  assert.deepEqual(j.curve.map((c) => c.v), [25.5, 14]);
+});

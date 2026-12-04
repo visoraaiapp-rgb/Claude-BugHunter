@@ -8,9 +8,10 @@ import {
   hlSmartMoney, hlState, hlFills, fillStats, pmLeaderboard, pmPositions,
   pmTrades, isAddress, short, diffNew, formatAlert, fetchWalletEvents, sendTelegram,
 } from './smartmoney.js';
+import { simulateCopy, copyScore, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2026-12-04b · diagnostic du copy-trading';
+const APP_VERSION = '2026-12-05 · copiabilité, stops, conviction, journal';
 
 // ================================================================= utilitaires
 
@@ -637,9 +638,10 @@ async function loadLeaderboard() {
 const winLabel = { day: 'jour', week: 'sem.', month: 'mois', allTime: 'total' };
 
 function renderHlTable(win) {
+  const scored = sm.rows.some((r) => r.copy);
   $('#sm-count').textContent = `(${sm.rows.length})`;
   $('#sm-table').innerHTML = `<thead><tr><th>#</th><th>Portefeuille</th><th class="num">Compte</th>
-    <th class="num">PnL ${winLabel[win]}</th><th class="num">ROI ${winLabel[win]}</th><th class="num">ROI total</th><th class="num">Volume ${winLabel[win]}</th><th></th></tr></thead>
+    <th class="num">PnL ${winLabel[win]}</th><th class="num">ROI ${winLabel[win]}</th><th class="num">ROI total</th><th class="num">Volume ${winLabel[win]}</th>${scored ? '<th class="num">Copiabilité</th><th class="num">Copie simulée</th>' : ''}<th></th></tr></thead>
     <tbody>${sm.rows.map((r, i) => `<tr>
       <td class="muted">${i + 1}</td>
       <td>${addrCell(r.address, r.name)}</td>
@@ -648,10 +650,12 @@ function renderHlTable(win) {
       <td class="num ${sgn(r.perf[win].roi)}">${pct(r.perf[win].roi)}</td>
       <td class="num ${sgn(r.perf.allTime?.roi)}">${pct(r.perf.allTime?.roi)}</td>
       <td class="num">${compact(r.perf[win].vlm)}</td>
+      ${scored ? `<td class="num">${r.copy ? scoreBadge(r.copy) : ''}</td><td class="num ${r.copy ? sgn(r.copy.pnl) : ''}">${r.copy ? `${usd(r.copy.pnl)} · ${r.copy.n} tr.` : ''}</td>` : ''}
       <td>${rowActions(r.address, r.name)}</td></tr>`).join('')
-      || '<tr><td colspan="8" class="muted">Aucun portefeuille ne passe ces filtres. Assouplis-les.</td></tr>'}</tbody>`;
+      || '<tr><td colspan="10" class="muted">Aucun portefeuille ne passe ces filtres. Assouplis-les.</td></tr>'}</tbody>`;
   bindRowActions('#sm-table', 'hyperliquid');
   $('#sm-copy-all').hidden = !sm.rows.length;
+  $('#sm-score').hidden = !sm.rows.length;
 }
 
 function renderPmTable() {
@@ -665,6 +669,7 @@ function renderPmTable() {
       <td>${rowActions(r.address, r.name)}</td></tr>`).join('')}</tbody>`;
   bindRowActions('#sm-table', 'polymarket');
   $('#sm-copy-all').hidden = !sm.rows.length;
+  $('#sm-score').hidden = true;
 }
 
 const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
@@ -755,6 +760,7 @@ async function renderHlDetail(box, address) {
       <div><b>${st.closes}</b><span>Clôtures*</span></div>
     </div>
     <p class="hint">* Sur les ${st.fills} dernières exécutions${st.since ? ` (depuis le ${dt(st.since)})` : ''}.</p>
+    <div id="sm-sim" class="sim-card"></div>
     <h3>Positions ouvertes (${pos.length})</h3>
     <div class="table-wrap"><table><thead><tr><th>Actif</th><th>Sens</th><th class="num">Valeur</th><th class="num">Entrée</th>
       <th class="num">PnL latent</th><th class="num">Levier</th><th class="num">Liquidation</th><th></th></tr></thead><tbody>
@@ -778,6 +784,7 @@ async function renderHlDetail(box, address) {
     </tbody></table></div>`;
   for (const b of box.querySelectorAll('[data-bt]')) b.addEventListener('click', () => backtestCoin(b.dataset.bt));
   box.querySelector('#sm-follow-cur').addEventListener('click', () => follow({ address, platform: 'hyperliquid' }));
+  renderSimBlock(box, fills, state.accountValue);
 }
 
 async function renderPmDetail(box, address) {
@@ -810,6 +817,7 @@ async function renderPmDetail(box, address) {
 function initSmart() {
   for (const b of $$('.seg button')) b.addEventListener('click', () => setPlatform(b.dataset.plat));
   $('#sm-load').addEventListener('click', (e) => busy(e.target, loadLeaderboard));
+  $('#sm-score').addEventListener('click', (e) => busy(e.target, scoreLeaders));
   $('#sm-copy-all').addEventListener('click', async () => {
     const list = sm.rows.map((r) => r.address).join('\n');
     toast(await copyText(list) ? `${sm.rows.length} adresses copiées (une par ligne)` : 'Copie impossible');
@@ -1024,7 +1032,8 @@ function initTheme() {
 
 // ================================================================= COPY-TRADING
 
-const CP_FIELDS = ['cp-enabled', 'cp-dry', 'cp-leader', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead', 'cp-join'];
+const CP_FIELDS = ['cp-enabled', 'cp-dry', 'cp-leader', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead', 'cp-join',
+  'cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing'];
 
 function parseMarkets(text) {
   const out = {};
@@ -1047,7 +1056,28 @@ function copySettings() {
     freshMinutes: +$('#cp-fresh').value || 15,
     minLeaderNotional: +$('#cp-minlead').value || 0,
     capUsd: cap.value,
+    sizing: $('#cp-sizing').value,
+    maxMult: +$('#cp-maxmult').value || 3,
+    slPct: Math.max(0, +$('#cp-sl').value || 0),
+    tpPct: Math.max(0, +$('#cp-tp').value || 0),
+    trailing: $('#cp-trailing').checked,
   };
+}
+
+function syncSizingUI() {
+  const conv = $('#cp-sizing').value === 'conviction';
+  $('#cp-maxmult-wrap').hidden = !conv;
+  const a = +$('#cp-amount').value || 0;
+  const m = +$('#cp-maxmult').value || 3;
+  const sl = +$('#cp-sl').value || 0;
+  const tp = +$('#cp-tp').value || 0;
+  const parts = [conv
+    ? `Le leader engage 10 % de son compte → ${a} $ ; 20 % → ${Math.min(a * 2, a * m)} $ ; jusqu'à ${a * m} $ (×${m}), jamais moins de ${a / 4} $, toujours sous le plafond.`
+    : `${a} $ par trade, quelle que soit la taille de la position du leader.`];
+  parts.push(sl ? `Stop ${$('#cp-trailing').checked ? 'suiveur ' : ''}à ${sl} % de l'entrée.` : 'Aucun stop-loss : la sortie dépend uniquement du leader.');
+  if (tp) parts.push(`Objectif à +${tp} %.`);
+  $('#cp-sizing-hint').textContent = parts.join(' ');
+  $('#cp-trailing').disabled = !sl;
 }
 
 // ---------------------------------------------------- plafond par trade
@@ -1261,6 +1291,157 @@ async function launchCopy() {
     toast(rc.mode === 'simulation' ? 'Simulation terminée' : 'Copy-trading lancé');
   } catch (e) {
     out.innerHTML = outCard('Lancement impossible', `<p>${esc(e.message)}</p>`, 'bad');
+  }
+}
+
+// ---------------------------------------------------- copiabilité d'un leader
+
+function simCosts() {
+  return { ...DEFAULT_COSTS, ...store.get('simCosts', {}) };
+}
+
+function simOptions(leaderAccount, onlyMine = true) {
+  const s = copySettings();
+  const keys = Object.keys(s.markets);
+  return {
+    ...simCosts(),
+    amountUsd: s.amountUsd || 100,
+    sizing: s.sizing,
+    maxMult: s.maxMult,
+    leaderAccount,
+    markets: onlyMine && keys.length ? new Set(keys) : null,
+  };
+}
+
+const scoreBadge = (sc) => (sc.score === null ? '<span class="score">—</span>'
+  : `<span class="score ${sc.score >= 65 ? 'hi' : sc.score >= 45 ? 'mid' : 'lo'}" title="${esc(sc.verdict)}">${sc.score}</span>`);
+
+function simHtml(sim) {
+  const sc = copyScore(sim);
+  const days = sim.from ? Math.max(1, Math.round((sim.to - sim.from) / 864e5)) : 0;
+  return `<h3>Si tu l'avais copié ${scoreBadge(sc)} <span class="muted" style="font-weight:400">${esc(sc.verdict)}</span></h3>
+    <div class="stats">
+      <div><b class="${sgn(sim.pnl)}">${usd(sim.pnl)}</b><span>Ton résultat copié</span></div>
+      <div><b>${sim.n}</b><span>Trades copiés</span></div>
+      <div><b>${pct(sim.winRate, 0)}</b><span>Gagnants</span></div>
+      <div><b>${sim.profitFactor === Infinity ? '∞' : num(sim.profitFactor)}</b><span>Profit factor</span></div>
+      <div><b class="neg">${usd(sim.maxDD)}</b><span>Pire baisse</span></div>
+      <div><b class="neg">${usd(-sim.fees)}</b><span>Coûts estimés</span></div>
+    </div>
+    <p class="hint">Sur ${days} jour(s) d'historique, ${usd(sim.avgAmount)} en moyenne par trade, retard et coûts Capital.com inclus.
+      ${sim.open ? `${sim.open} position(s) encore ouverte(s), non comptée(s).` : ''}</p>
+    ${sim.byCoin.length ? `<div class="table-wrap"><table><thead><tr><th>Actif</th><th class="num">Trades</th><th class="num">Gagnants</th><th class="num">Résultat copié</th></tr></thead><tbody>
+      ${sim.byCoin.slice(0, 10).map((c) => `<tr><td><b>${esc(c.coin)}</b></td><td class="num">${c.n}</td><td class="num">${pct(c.wins / c.n, 0)}</td>
+        <td class="num ${sgn(c.pnl)}">${usd(c.pnl)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+
+/** Bloc « Si tu l'avais copié » de l'analyse d'un portefeuille Hyperliquid. */
+function renderSimBlock(box, fills, leaderAccount) {
+  const el = box.querySelector('#sm-sim');
+  if (!el) return;
+  const hasMk = Object.keys(copySettings().markets).length > 0;
+  const onlyMine = store.get('simOnlyMine', true) && hasMk;
+  const c = simCosts();
+  const sim = simulateCopy(fills, simOptions(leaderAccount, onlyMine));
+  el.innerHTML = `${simHtml(sim)}
+    <label class="check"><input type="checkbox" id="sim-only" ${onlyMine ? 'checked' : ''} ${hasMk ? '' : 'disabled'}>
+      Seulement mes marchés associés${hasMk ? '' : ' (aucun marché associé pour l\'instant)'}</label>
+    <div class="sim-costs">
+      <label>Spread (bps) <input type="number" id="sim-spread" value="${c.spreadBps}" min="0" step="1"></label>
+      <label>Retard (bps) <input type="number" id="sim-delay" value="${c.delayBps}" min="0" step="1"></label>
+      <label>Frais de nuit (%/an) <input type="number" id="sim-fin" value="${c.financingApr}" min="0" step="1"></label>
+    </div>
+    <p class="hint">Montant et taille repris des réglages du copy-trading. Un trade = le leader passe d'à plat à une position, jusqu'à sa clôture ou son retournement.</p>`;
+  const rerun = () => {
+    store.set('simCosts', { spreadBps: +el.querySelector('#sim-spread').value || 0, delayBps: +el.querySelector('#sim-delay').value || 0, financingApr: +el.querySelector('#sim-fin').value || 0 });
+    store.set('simOnlyMine', el.querySelector('#sim-only').checked);
+    renderSimBlock(box, fills, leaderAccount);
+  };
+  for (const i of el.querySelectorAll('input')) i.addEventListener('change', rerun);
+}
+
+async function scoreLeaders() {
+  const rows = sm.rows.slice(0, 20);
+  const st = '#sm-score-status';
+  for (let i = 0; i < rows.length; i++) {
+    setStatus(st, `Simulation de la copie… ${i + 1} / ${rows.length}`);
+    try {
+      const fills = await hlFills(rows[i].address);
+      const sim = simulateCopy(fills, simOptions(rows[i].accountValue, false));
+      rows[i].copy = { ...copyScore(sim), pnl: sim.pnl, n: sim.n };
+    } catch {
+      rows[i].copy = { score: null, verdict: 'Historique indisponible', pnl: 0, n: 0 };
+    }
+  }
+  sm.rows.sort((a, b) => (b.copy?.score ?? -1) - (a.copy?.score ?? -1));
+  renderHlTable($('#sm-window').value);
+  const good = rows.filter((r) => r.copy?.score >= 65).length;
+  setStatus(st, `${good} portefeuille(s) sur ${rows.length} restent de bons candidats une fois copiés (retard et coûts inclus). Classement mis à jour.`);
+}
+
+// ---------------------------------------------------- journal de performance
+
+function sparkline(points) {
+  if (points.length < 2) return '';
+  const w = 600;
+  const h = 90;
+  const vs = points.map((p) => p.v);
+  const lo = Math.min(0, ...vs);
+  const hi = Math.max(0, ...vs);
+  const x = (i) => (i / (points.length - 1)) * w;
+  const y = (v) => h - 6 - ((v - lo) / (hi - lo || 1)) * (h - 12);
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Résultat cumulé">
+    <line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}"/>
+    <path class="area" d="${line}L${w},${y(0)}L0,${y(0)}Z"/><path class="line" d="${line}"/></svg>`;
+}
+
+async function loadJournal() {
+  const out = $('#jr-out');
+  const days = +$('#jr-days').value || 30;
+  out.innerHTML = '<div class="skeleton"></div>';
+  try {
+    const j = await serverCall(`api/capital?action=journal&days=${days}`);
+    if (j.error) throw new Error(j.error);
+    $('#jr-env').textContent = j.env === 'live' ? 'compte RÉEL' : 'compte démo';
+    const cur = j.currency ? ` ${j.currency}` : '';
+    const money = (v) => `${v >= 0 ? '+' : ''}${num(v)}${cur}`;
+    let html = `<div class="stats">
+      <div><b class="${sgn(j.net)}">${money(j.net)}</b><span>Résultat net</span></div>
+      <div><b class="${sgn(j.realized)}">${money(j.realized)}</b><span>Gains et pertes réalisés</span></div>
+      <div><b class="neg">${money(j.costs)}</b><span>Frais de nuit et commissions</span></div>
+      <div><b>${j.trades}</b><span>Trades clôturés</span></div>
+      <div><b>${pct(j.winRate, 0)}</b><span>Gagnants</span></div>
+      <div><b>${money(j.best)} / ${money(j.worst)}</b><span>Meilleur / pire trade</span></div>
+    </div>${sparkline(j.curve)}`;
+
+    // comparaison avec la copie théorique du leader sur la même période
+    const s = copySettings();
+    if (isAddress(s.leader)) {
+      try {
+        const [fills, state] = await Promise.all([hlFills(s.leader, Date.now() - days * 864e5), hlState(s.leader)]);
+        const sim = simulateCopy(fills, simOptions(state.accountValue, true));
+        const gap = j.net - sim.pnl;
+        html += outCard('Réel comparé à la copie théorique',
+          `<p>Copie théorique du leader sur ${days} jours : <b class="${sgn(sim.pnl)}">${usd(sim.pnl)}</b> (${sim.n} trades, coûts estimés inclus).
+           Ton résultat réel : <b class="${sgn(j.net)}">${money(j.net)}</b>.</p>
+           <p class="muted">${Math.abs(gap) < Math.max(5, Math.abs(sim.pnl) * 0.2)
+            ? 'Écart faible : le copy-trading suit bien le leader.'
+            : gap < 0 ? 'Tu fais moins bien que la copie théorique : trades manqués (fraîcheur, positions max., marché fermé), stops déclenchés, ou coûts plus élevés. Lance le diagnostic.'
+              : 'Tu fais mieux que la copie théorique : tes stops ou objectifs ont probablement limité des pertes.'}</p>`, gap < 0 ? 'warn' : 'good');
+      } catch { /* comparaison facultative */ }
+    }
+
+    html += j.markets.length ? `<div class="table-wrap"><table><thead><tr><th>Marché</th><th class="num">Trades</th><th class="num">Gagnants</th>
+      <th class="num">Réalisé</th><th class="num">Frais</th><th class="num">Net</th></tr></thead><tbody>
+      ${j.markets.map((m) => `<tr><td><b>${esc(m.name)}</b></td><td class="num">${m.trades}</td><td class="num">${m.trades ? pct(m.wins / m.trades, 0) : '—'}</td>
+        <td class="num ${sgn(m.pnl)}">${num(m.pnl)}</td><td class="num neg">${num(m.costs)}</td><td class="num ${sgn(m.net)}"><b>${num(m.net)}</b></td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="hint">Un marché qui perd régulièrement : décoche-le dans « Marchés copiables ». Des frais de nuit élevés : ajoute un take-profit ou un stop pour raccourcir la durée des positions.</p>`
+      : '<p class="muted">Aucune transaction réalisée sur la période.</p>';
+    out.innerHTML = html;
+  } catch (e) {
+    out.innerHTML = outCard('Journal indisponible', `<p>${esc(e.message)}</p>`, 'bad');
   }
 }
 
@@ -1623,6 +1804,9 @@ function initCopy() {
       if (saved[k] !== undefined) $(`#${id}`).value = saved[k];
     }
     $('#cp-join').checked = !!saved.joinExisting;
+    if (saved.sizing) $('#cp-sizing').value = saved.sizing;
+    for (const [id, k] of [['cp-maxmult', 'maxMult'], ['cp-sl', 'slPct'], ['cp-tp', 'tpPct']]) if (saved[k] !== undefined) $(`#${id}`).value = saved[k];
+    $('#cp-trailing').checked = !!saved.trailing;
   }
   $('#cp-secret').value = store.get('cronSecret', '');
   initCap();
@@ -1645,6 +1829,11 @@ function initCopy() {
     try { await navigator.clipboard.writeText(key); toast('Clé générée et copiée : colle-la dans CRON_SECRET'); } catch { toast('Clé générée dans le champ « Vérifier »'); }
   });
   $('#cp-status').addEventListener('click', (e) => busy(e.target, checkStatus));
+  for (const id of ['cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-amount']) $(`#${id}`).addEventListener('input', syncSizingUI);
+  $('#cp-sizing').addEventListener('change', () => { syncSizingUI(); saveCopy(); });
+  $('#cp-trailing').addEventListener('change', saveCopy);
+  syncSizingUI();
+  $('#jr-load').addEventListener('click', (e) => busy(e.target, loadJournal));
   $('#cp-launch').addEventListener('click', (e) => busy(e.target, launchCopy));
   $('#cp-diag').addEventListener('click', (e) => busy(e.target, diagnose));
   $('#cp-detect').addEventListener('click', (e) => busy(e.target, detectMarkets));
