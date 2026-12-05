@@ -49,7 +49,11 @@ export const DEFAULT_COPY = {
   slPct: 0, // stop-loss en % du prix d'entrée (0 = aucun)
   tpPct: 0, // take-profit en % (0 = aucun)
   trailing: false, // stop suiveur
+  leaders: [], // plusieurs portefeuilles leaders copiés en même temps
+  minAgree: 1, // nombre minimal de leaders dans le même sens pour ouvrir
 };
+
+export const MAX_LEADERS = 20;
 
 /** Plafond absolu par trade : aucun réglage ne peut le dépasser. */
 export const HARD_MAX_USD = 100000;
@@ -96,6 +100,11 @@ export function normalizeCopy(raw = {}) {
   copy.dryRun = copy.dryRun !== false;
   copy.joinExisting = Boolean(copy.joinExisting);
   copy.leader = String(copy.leader || '').trim();
+  const list = [...(Array.isArray(copy.leaders) ? copy.leaders : []), copy.leader].map((a) => String(a || '').trim());
+  const seen = new Set();
+  copy.leaders = list.filter((a) => isAddress(a) && !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase())).slice(0, MAX_LEADERS);
+  copy.leader = copy.leaders[0] || copy.leader;
+  copy.minAgree = Math.min(Math.max(1, copy.leaders.length), Math.max(1, Math.floor(+copy.minAgree || 1)));
   copy.amountUsd = Math.max(0, +copy.amountUsd || 0);
   copy.maxPositions = Math.min(50, Math.max(0, Math.floor(+copy.maxPositions || 0)));
   copy.freshMinutes = Math.max(1, +copy.freshMinutes || DEFAULT_COPY.freshMinutes);
@@ -139,7 +148,7 @@ export function capError(copy, env = process.env) {
  */
 export function manualCopy(body, env = process.env) {
   const copy = normalizeCopy({ ...(body?.copy || {}), enabled: true });
-  if (!isAddress(copy.leader)) throw new Error('Adresse du leader invalide.');
+  if (!copy.leaders.length) throw new Error('Aucun portefeuille leader valide.');
   if (!Object.keys(copy.markets).length) throw new Error('Aucun marché associé : ajoute au moins une ligne ACTIF=EPIC.');
   if (!(copy.amountUsd > 0)) throw new Error('Montant par trade invalide.');
   const err = capError(copy, env);
@@ -202,23 +211,42 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const actions = [];
   const freshSince = now - copy.freshMinutes * 60e3;
   const epicsOpen = new Set(mine.map((p) => p.epic));
+  const minAgree = Math.max(1, copy.minAgree || 1);
 
   for (const [coin, epic] of Object.entries(copy.markets)) {
-    const lp = leaderPositions.find((p) => p.coin === coin && Math.abs(p.value) >= copy.minLeaderNotional);
-    const ldir = lp ? Math.sign(lp.size) : 0;
+    // signaux de tous les leaders sur ce marché (un leader = une voix)
+    const lps = leaderPositions.filter((p) => p.coin === coin && Math.abs(p.value) >= copy.minLeaderNotional);
+    const longs = new Map();
+    const shorts = new Map();
+    for (const p of lps) (p.size > 0 ? longs : shorts).set(p.leader || '_', p);
     const my = mine.filter((p) => p.epic === epic);
     const dirs = new Set(my.map((p) => p.dir));
     const mdir = dirs.size === 1 ? [...dirs][0] : dirs.size === 0 ? 0 : NaN; // NaN : positions mixtes
 
+    let ldir = 0;
+    if (longs.size > shorts.size && longs.size >= minAgree) ldir = 1;
+    else if (shorts.size > longs.size && shorts.size >= minAgree) ldir = -1;
+    else if (longs.size && longs.size === shorts.size) {
+      // désaccord à égalité : on garde ce qu'on a, on n'ouvre rien
+      if (mdir === 0) actions.push({ type: 'skip', coin, epic, dir: 0, reason: `désaccord entre leaders (${longs.size} long / ${shorts.size} short)` });
+      continue;
+    } else if (longs.size + shorts.size > 0 && mdir === 0) {
+      actions.push({ type: 'skip', coin, epic, dir: longs.size ? 1 : -1, reason: `${Math.max(longs.size, shorts.size)} leader(s) sur ${minAgree} requis` });
+      continue;
+    }
+
     if (ldir === mdir) continue;
 
     for (const p of my) {
-      actions.push({ type: 'close', coin, epic, dealId: p.dealId, dir: p.dir, size: p.size, reason: ldir ? 'le leader a changé de sens' : 'le leader a fermé' });
+      actions.push({ type: 'close', coin, epic, dealId: p.dealId, dir: p.dir, size: p.size, reason: ldir ? 'les leaders ont changé de sens' : 'les leaders ont fermé' });
     }
     if (my.length) epicsOpen.delete(epic);
 
     if (ldir !== 0) {
-      const fresh = leaderFills.some((f) => f.coin === coin && f.time >= freshSince && /open|>/i.test(f.dir));
+      const side = ldir > 0 ? longs : shorts;
+      const agreeing = new Set(side.keys());
+      const fresh = leaderFills.some((f) => f.coin === coin && f.time >= freshSince && /open|>/i.test(f.dir)
+        && (!f.leader || agreeing.has(f.leader)));
       if (!copy.joinExisting && !fresh) {
         actions.push({ type: 'skip', coin, epic, dir: ldir, reason: `position du leader ouverte il y a plus de ${copy.freshMinutes} min` });
         continue;
@@ -227,11 +255,17 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
         actions.push({ type: 'skip', coin, epic, dir: ldir, reason: `limite de ${copy.maxPositions} position(s) atteinte` });
         continue;
       }
-      actions.push({ type: 'open', coin, epic, dir: ldir, amountUsd: copy.amountUsd, leaderValue: lp.value });
+      // taille : d'après le leader le plus convaincu (plus grosse part de son compte)
+      const best = [...side.values()].sort((x, y) => Math.abs(y.value) / (y.account || 1) - Math.abs(x.value) / (x.account || 1))[0];
+      actions.push({
+        type: 'open', coin, epic, dir: ldir, amountUsd: copy.amountUsd,
+        leaderValue: best.value, leaderAccount: best.account, leaders: [...agreeing].filter((x) => x !== '_'),
+      });
       epicsOpen.add(epic);
     }
   }
-  return actions.slice(0, 10); // garde-fou : jamais plus de 10 actions par passage
+  // les clôtures d'abord (elles libèrent des places), jamais plus de 15 actions par passage
+  return [...actions.filter((x) => x.type === 'close'), ...actions.filter((x) => x.type !== 'close')].slice(0, 15);
 }
 
 export function tradingMode(copy, env = process.env, forceDry = false) {
@@ -240,9 +274,9 @@ export function tradingMode(copy, env = process.env, forceDry = false) {
 }
 
 export async function runCopy(cfg, { env = process.env, now = Date.now(), forceDry = false, deps = {} } = {}) {
-  const copy = cfg.copy;
+  const copy = normalizeCopy(cfg.copy); // idempotent : bornes et liste des leaders garanties
   if (!copy.enabled) return { status: 'désactivé', actions: [] };
-  if (!isAddress(copy.leader)) return { status: 'erreur', error: 'Adresse du leader invalide dans TL_CONFIG.', actions: [] };
+  if (!copy.leaders?.length) return { status: 'erreur', error: 'Aucun portefeuille leader valide.', actions: [] };
   const capErr = capError(copy, env);
   if (capErr) return { status: 'erreur', error: capErr, actions: [] };
   const mode = tradingMode(copy, env, forceDry);
@@ -250,14 +284,31 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   // les marchés HIP-3 (ex. xyz:GOLD) ont leur propre état de compte par plateforme
   const dexes = [...new Set(Object.keys(copy.markets).filter((c) => c.includes(':')).map((c) => c.split(':')[0]))];
   const getState = deps.hlState || hlState;
-  const [states, fills] = await Promise.all([
-    Promise.all(['', ...dexes].map((d) => (d ? getState(copy.leader, d).catch(() => ({ positions: [] })) : getState(copy.leader)))),
-    (deps.hlFills || hlFills)(copy.leader, now - Math.max(copy.freshMinutes, 5) * 60e3),
-  ]);
-  const state = {
-    positions: states.flatMap((st) => st.positions || []),
-    accountValue: states.reduce((a, st) => a + (+st.accountValue || 0), 0),
-  };
+  const getFills = deps.hlFills || hlFills;
+  // tous les leaders en parallèle ; un leader injoignable n'empêche pas de copier les autres
+  const leaderErrors = [];
+  const perLeader = await Promise.all(copy.leaders.map(async (addr) => {
+    try {
+      const [states, lf] = await Promise.all([
+        Promise.all(['', ...dexes].map((d) => (d ? getState(addr, d).catch(() => ({ positions: [] })) : getState(addr)))),
+        getFills(addr, now - Math.max(copy.freshMinutes, 5) * 60e3),
+      ]);
+      const account = states.reduce((a, st) => a + (+st.accountValue || 0), 0);
+      return {
+        positions: states.flatMap((st) => st.positions || []).map((p) => ({ ...p, leader: addr, account })),
+        fills: lf.map((f) => ({ ...f, leader: addr })),
+      };
+    } catch (e) {
+      leaderErrors.push({ leader: addr, error: e.message });
+      return null;
+    }
+  }));
+  const ok = perLeader.filter(Boolean);
+  if (!ok.length) return { status: 'erreur', mode, error: `Aucun leader lisible sur Hyperliquid (${leaderErrors[0]?.error || 'erreur'}).`, actions: [] };
+  const state = { positions: ok.flatMap((x) => x.positions) };
+  const fills = ok.flatMap((x) => x.fills);
+  // un leader illisible : on ne ferme pas tes positions à cause de lui
+  const unreadable = leaderErrors.length > 0;
 
   let client = null;
   let mine = [];
@@ -268,7 +319,11 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
     return { status: 'erreur', mode, error: 'Identifiants Capital.com absents : impossible de trader.', actions: [] };
   }
 
-  const actions = planCopy({ copy, leaderPositions: state.positions, leaderFills: fills, mine, now });
+  let actions = planCopy({ copy, leaderPositions: state.positions, leaderFills: fills, mine, now });
+  if (unreadable) {
+    actions = actions.filter((a) => a.type !== 'close');
+    actions.push({ type: 'skip', coin: '', epic: '—', dir: 0, reason: `${leaderErrors.length} leader(s) illisible(s) : aucune clôture pendant ce passage` });
+  }
 
   for (const a of actions) {
     if (a.type === 'skip') continue;
@@ -286,7 +341,7 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         if (m.status && m.status !== 'TRADEABLE') throw new Error(`marché ${a.epic} fermé (${m.status})`);
         const price = a.dir > 0 ? m.offer : m.bid;
         // montant : fixe, ou selon la conviction du leader, toujours sous le plafond
-        a.amountUsd = Math.min(tradeAmount(copy, { leaderValue: a.leaderValue, leaderAccount: state.accountValue }), effectiveCap(copy, env));
+        a.amountUsd = Math.min(tradeAmount(copy, { leaderValue: a.leaderValue, leaderAccount: a.leaderAccount }), effectiveCap(copy, env));
         const size = roundSize(a.amountUsd / price, m.minSize);
         if (!(size > 0) || size < m.minSize) {
           throw new Error(`${a.amountUsd} $ donne ${size} unité(s), sous le minimum de ${m.minSize} sur ${a.epic}`);
@@ -306,11 +361,12 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   // diagnostic : ce que fait le leader et pourquoi rien n'est copié
   const freshSince = now - copy.freshMinutes * 60e3;
   const leaderDiag = state.positions.map((p) => ({
+    leader: p.leader,
     coin: p.coin,
     dir: Math.sign(p.size),
     value: Math.abs(p.value),
     epic: copy.markets[p.coin] || null,
-    fresh: fills.some((f) => f.coin === p.coin && f.time >= freshSince && /open|>/i.test(f.dir)),
+    fresh: fills.some((f) => f.coin === p.coin && f.leader === p.leader && f.time >= freshSince && /open|>/i.test(f.dir)),
   })).sort((a, b) => b.value - a.value);
   const diag = {
     leaderPositions: leaderDiag,
@@ -318,8 +374,10 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
     lastFill: fills.reduce((m, f) => Math.max(m, f.time), 0) || null,
     mine: mine.map((p) => ({ epic: p.epic, dir: p.dir, size: p.size })),
     capital: Boolean(client),
+    leaders: copy.leaders.length,
+    leaderErrors,
   };
-  return { status: 'ok', mode, leader: copy.leader, actions, diag };
+  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag };
 }
 
 /**
@@ -346,9 +404,10 @@ export function describeAction(a, mode) {
   const tag = mode === 'simulation' ? '🧪 [SIMULATION]' : mode === 'réel' ? '💶 [RÉEL]' : '🎓 [DÉMO]';
   const side = a.dir > 0 ? 'ACHAT' : 'VENTE';
   if (a.type === 'open') {
+    const who = a.leaders?.length > 1 ? ` [${a.leaders.length} leaders d'accord]` : '';
     const prot = a.stops ? [a.stops.stopLevel && `stop ${a.stops.stopLevel}`, a.stops.trailingStop && `stop suiveur ${a.stops.stopDistance}`, a.stops.profitLevel && `objectif ${a.stops.profitLevel}`].filter(Boolean).join(', ') : '';
     const detail = (a.size ? `${a.size} @ ${a.price} (≈ ${Math.round(a.amountUsd)} $)` : `${a.amountUsd} $`) + (prot ? ` · ${prot}` : '');
-    return `${tag} Copy-trading : ouverture ${side} ${a.epic} ${detail}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
+    return `${tag} Copy-trading : ouverture ${side} ${a.epic} ${detail}${who}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
   }
   if (a.type === 'close') {
     return `${tag} Copy-trading : clôture ${a.epic} (${a.reason})${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;

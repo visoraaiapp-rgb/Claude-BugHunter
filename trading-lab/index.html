@@ -295,10 +295,18 @@
         <h2>Réglages du copy-trading</h2>
         <label class="check"><input type="checkbox" id="cp-enabled"> Activer le copy-trading</label>
         <label class="check"><input type="checkbox" id="cp-dry" checked> Mode simulation (aucun ordre envoyé)</label>
-        <label>Portefeuille leader (Hyperliquid)
-          <input id="cp-leader" placeholder="0x…" spellcheck="false" autocomplete="off" autocapitalize="off">
+        <label>Portefeuilles leaders (Hyperliquid) <span class="muted">— une adresse par ligne, 20 au maximum</span>
+          <textarea id="cp-leaders" rows="3" placeholder="0x…" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
         </label>
+        <div class="actions" style="margin-top:0">
+          <button type="button" id="cp-add-all" class="mini">Ajouter tous les portefeuilles suivis</button>
+          <button type="button" id="cp-clear-leaders" class="mini">Vider la liste</button>
+        </div>
         <div id="cp-leader-picks" class="chips"></div>
+        <div class="row2">
+          <label>Accord minimum <input id="cp-minagree" type="number" value="1" min="1" max="20"></label>
+        </div>
+        <p class="hint" id="cp-leaders-hint"></p>
         <label>Marchés copiés <span class="muted">— actif Hyperliquid = epic Capital.com, un par ligne</span>
           <textarea id="cp-markets" rows="6" spellcheck="false" autocapitalize="off">BTC=BTCUSD
 ETH=ETHUSD

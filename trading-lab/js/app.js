@@ -11,7 +11,7 @@ import {
 import { simulateCopy, copyScore, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2026-12-05 · copiabilité, stops, conviction, journal';
+const APP_VERSION = '2026-12-05b · copy-trading multi-leaders';
 
 // ================================================================= utilitaires
 
@@ -1032,7 +1032,7 @@ function initTheme() {
 
 // ================================================================= COPY-TRADING
 
-const CP_FIELDS = ['cp-enabled', 'cp-dry', 'cp-leader', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead', 'cp-join',
+const CP_FIELDS = ['cp-enabled', 'cp-dry', 'cp-leaders', 'cp-minagree', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead', 'cp-join',
   'cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing'];
 
 function parseMarkets(text) {
@@ -1044,11 +1044,30 @@ function parseMarkets(text) {
   return out;
 }
 
+/** Adresses valides et uniques de la liste des leaders (20 au maximum). */
+function parseLeaders(text) {
+  const seen = new Set();
+  return String(text || '').split(/[\s,;]+/).map((a) => a.trim())
+    .filter((a) => isAddress(a) && !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase())).slice(0, 20);
+}
+
+const leaderName = (addr) => {
+  const w = watch.wallets.find((x) => x.address.toLowerCase() === String(addr).toLowerCase());
+  return w?.label || short(addr);
+};
+
+function setLeaders(list) {
+  $('#cp-leaders').value = list.join('\n');
+  saveCopy();
+}
+
 function copySettings() {
   return {
     enabled: $('#cp-enabled').checked,
     dryRun: $('#cp-dry').checked,
-    leader: $('#cp-leader').value.trim(),
+    leader: parseLeaders($('#cp-leaders').value)[0] || '',
+    leaders: parseLeaders($('#cp-leaders').value),
+    minAgree: Math.max(1, Math.floor(+$('#cp-minagree').value || 1)),
     markets: parseMarkets($('#cp-markets').value),
     amountUsd: +$('#cp-amount').value || 0,
     maxPositions: +$('#cp-max').value || 1,
@@ -1124,14 +1143,31 @@ function renderCopyConfig() {
   $('#cp-config').value = JSON.stringify(cfg);
   $('#cp-url').textContent = `${location.origin}/api/cron`;
   const picks = watch.wallets.filter((w) => w.platform !== 'polymarket');
+  const cur = parseLeaders($('#cp-leaders').value);
+  const has = (a) => cur.some((x) => x.toLowerCase() === a.toLowerCase());
   $('#cp-leader-picks').innerHTML = picks.map((w) =>
-    `<button type="button" class="chip" data-addr="${esc(w.address)}">${esc(w.label || short(w.address))}</button>`).join('');
+    `<button type="button" class="chip ${has(w.address) ? 'on' : ''}" data-addr="${esc(w.address)}" title="${has(w.address) ? 'Retirer' : 'Ajouter'}">${has(w.address) ? '✓ ' : '+ '}${esc(w.label || short(w.address))}</button>`).join('');
   for (const c of $$('#cp-leader-picks .chip')) {
-    c.addEventListener('click', () => { $('#cp-leader').value = c.dataset.addr; saveCopy(); });
+    c.addEventListener('click', () => {
+      const list = parseLeaders($('#cp-leaders').value);
+      const i = list.findIndex((x) => x.toLowerCase() === c.dataset.addr.toLowerCase());
+      if (i >= 0) list.splice(i, 1); else list.push(c.dataset.addr);
+      setLeaders(list);
+    });
   }
-  const s = copySettings();
-  const warn = s.leader && !isAddress(s.leader) ? 'Adresse du leader invalide.' : '';
-  $('#cp-leader').classList.toggle('invalid', Boolean(warn));
+  $('#cp-add-all').textContent = `Ajouter tous les portefeuilles suivis (${picks.length})`;
+  $('#cp-add-all').disabled = !picks.length;
+  const raw = $('#cp-leaders').value.split(/[\s,;]+/).filter(Boolean);
+  const bad = raw.filter((a) => !isAddress(a)).length;
+  $('#cp-leaders').classList.toggle('invalid', bad > 0);
+  const n = cur.length;
+  const agree = Math.min(Math.max(1, +$('#cp-minagree').value || 1), Math.max(1, n));
+  $('#cp-minagree').max = Math.max(1, n);
+  $('#cp-leaders-hint').textContent = (bad ? `${bad} adresse(s) invalide(s) ignorée(s). ` : '') + (n <= 1
+    ? (n ? '1 leader copié.' : 'Aucun leader : ajoute au moins une adresse.')
+    : `${n} leaders copiés en même temps. Sur chaque marché, ton compte suit la majorité des leaders positionnés`
+      + (agree > 1 ? `, à condition qu'au moins ${agree} soient dans le même sens.` : '.')
+      + ' En cas d\'égalité, rien n\'est ouvert et une position existante est conservée. Pense à relever « Positions max. ».');
 }
 
 function saveCopy() {
@@ -1209,7 +1245,8 @@ function configDiff(mine, server) {
   if (!server) return ['TL_CONFIG introuvable sur le serveur'];
   const out = [];
   if (!server.enabled) out.push('le copy-trading est désactivé dans TL_CONFIG');
-  if ((server.leader || '').toLowerCase() !== mine.leader.toLowerCase()) out.push('leader différent');
+  const norm = (l) => (l || []).map((a) => a.toLowerCase()).sort().join();
+  if (norm(server.leaders?.length ? server.leaders : [server.leader].filter(Boolean)) !== norm(mine.leaders)) out.push('liste de leaders différente');
   if (server.dryRun !== mine.dryRun) out.push(server.dryRun ? 'TL_CONFIG est en simulation' : 'TL_CONFIG n\'est pas en simulation');
   if (+server.amountUsd !== mine.amountUsd) out.push(`montant ${server.amountUsd} $ sur le serveur`);
   if ((+server.capUsd || 100000) !== mine.capUsd) out.push(`plafond ${server.capUsd || 100000} $ sur le serveur`);
@@ -1227,7 +1264,7 @@ function actionsHtml(c) {
 async function launchCopy() {
   const out = $('#cp-out');
   const settings = copySettings();
-  if (!isAddress(settings.leader)) { out.innerHTML = outCard('Réglage manquant', '<p>Indique l\'adresse du portefeuille leader (Hyperliquid).</p>', 'bad'); return; }
+  if (!settings.leaders.length) { out.innerHTML = outCard('Réglage manquant', '<p>Ajoute au moins un portefeuille leader (Hyperliquid).</p>', 'bad'); return; }
   if (settings.amountUsd > settings.capUsd) { out.innerHTML = outCard('Montant trop élevé', `<p>${settings.amountUsd} $ par trade dépasse le plafond choisi de ${settings.capUsd} $.</p>`, 'bad'); return; }
   if (!Object.keys(settings.markets).length) { out.innerHTML = outCard('Réglage manquant', '<p>Ajoute au moins un marché copié (ou utilise « Détecter tous les marchés compatibles »).</p>', 'bad'); return; }
   out.innerHTML = '<div class="skeleton"></div>';
@@ -1417,13 +1454,18 @@ async function loadJournal() {
 
     // comparaison avec la copie théorique du leader sur la même période
     const s = copySettings();
-    if (isAddress(s.leader)) {
+    if (s.leaders.length) {
       try {
-        const [fills, state] = await Promise.all([hlFills(s.leader, Date.now() - days * 864e5), hlState(s.leader)]);
-        const sim = simulateCopy(fills, simOptions(state.accountValue, true));
+        // somme des copies théoriques de chaque leader (approximation si plusieurs leaders se recouvrent)
+        const sims = [];
+        for (const addr of s.leaders) {
+          const [fills, state] = await Promise.all([hlFills(addr, Date.now() - days * 864e5), hlState(addr)]);
+          sims.push(simulateCopy(fills, simOptions(state.accountValue, true)));
+        }
+        const sim = { pnl: sims.reduce((a, x) => a + x.pnl, 0), n: sims.reduce((a, x) => a + x.n, 0) };
         const gap = j.net - sim.pnl;
         html += outCard('Réel comparé à la copie théorique',
-          `<p>Copie théorique du leader sur ${days} jours : <b class="${sgn(sim.pnl)}">${usd(sim.pnl)}</b> (${sim.n} trades, coûts estimés inclus).
+          `<p>Copie théorique ${s.leaders.length > 1 ? `de tes ${s.leaders.length} leaders (somme, approximative)` : 'du leader'} sur ${days} jours : <b class="${sgn(sim.pnl)}">${usd(sim.pnl)}</b> (${sim.n} trades, coûts estimés inclus).
            Ton résultat réel : <b class="${sgn(j.net)}">${money(j.net)}</b>.</p>
            <p class="muted">${Math.abs(gap) < Math.max(5, Math.abs(sim.pnl) * 0.2)
             ? 'Écart faible : le copy-trading suit bien le leader.'
@@ -1472,7 +1514,8 @@ async function diagnose() {
   };
 
   // 1. réglages de la page
-  if (!isAddress(settings.leader)) { add('bad', 'Aucun portefeuille leader valide.', 'Renseigne son adresse Hyperliquid (0x…) dans les réglages.'); render(); return; }
+  if (!settings.leaders.length) { add('bad', 'Aucun portefeuille leader valide.', 'Ajoute au moins une adresse Hyperliquid (0x…) dans les réglages.'); render(); return; }
+  add('ok', `${settings.leaders.length} leader(s) copié(s)${settings.minAgree > 1 ? `, accord minimum : ${settings.minAgree}` : ''}.`);
   const nMk = Object.keys(settings.markets).length;
   add(nMk ? 'ok' : 'bad', `${nMk} marché(s) associé(s).`, nMk ? '' : 'Utilise « Détecter tous les marchés compatibles » puis coche des marchés.');
   if (settings.dryRun) add('bad', 'Mode simulation coché : aucun ordre n\'est jamais envoyé.', 'Décoche « Mode simulation », puis clique à nouveau sur « Activer le fonctionnement 24h/24 ».');
@@ -1516,23 +1559,32 @@ async function diagnose() {
     }
   }
 
-  // 4. activité du leader
+  // 4. activité des leaders
   try {
-    const fills = await hlFills(settings.leader, Date.now() - 7 * 864e5);
-    if (!fills.length) add('bad', 'Le leader n\'a fait aucun trade depuis 7 jours : il n\'y a rien à copier.', 'Choisis un portefeuille plus actif dans Smart money.');
+    const since = Date.now() - 7 * 864e5;
+    const all = [];
+    const idle = [];
+    for (const addr of settings.leaders) {
+      const f = await hlFills(addr, since).catch(() => []);
+      if (!f.length) idle.push(leaderName(addr));
+      all.push(...f.map((x) => ({ ...x, leader: addr })));
+    }
+    all.sort((x, y) => y.time - x.time);
+    if (!all.length) add('bad', 'Aucun de tes leaders n\'a tradé depuis 7 jours : il n\'y a rien à copier.', 'Choisis des portefeuilles plus actifs dans Smart money.');
     else {
-      const opens = fills.filter((f) => /open|>/i.test(f.dir));
+      add('ok', `Leaders actifs : ${all.length} exécutions sur 7 jours, dernière ${fmtAgo(all[0].time)} (${esc(leaderName(all[0].leader))}).`);
+      if (idle.length) add('warn', `${idle.length} leader(s) sans aucun trade depuis 7 jours.`, esc(idle.slice(0, 8).join(', ')));
+      const opens = all.filter((f) => /open|>/i.test(f.dir));
       const onMk = opens.filter((f) => settings.markets[f.coin]);
-      add('ok', `Leader actif : ${fills.length} exécutions sur 7 jours, dernière ${fmtAgo(fills[0].time)}.`);
       if (opens.length && !onMk.length) {
         const coins = [...new Set(opens.map((f) => f.coin))].slice(0, 12);
-        add('bad', 'Le leader ouvre des positions uniquement sur des marchés que tu n\'as pas associés.', `Ses actifs : ${esc(coins.join(', '))}. Ajoute ceux qui existent sur Capital.com (détection ou recherche).`);
+        add('bad', 'Tes leaders ouvrent des positions uniquement sur des marchés que tu n\'as pas associés.', `Leurs actifs : ${esc(coins.join(', '))}. Ajoute ceux qui existent sur Capital.com (détection ou recherche).`);
       } else if (onMk.length) {
-        add('ok', `${onMk.length} ouverture(s) du leader sur tes marchés en 7 jours (dernière ${fmtAgo(onMk[0].time)}).`);
+        add('ok', `${onMk.length} ouverture(s) sur tes marchés en 7 jours (dernière ${fmtAgo(onMk[0].time)}).`);
       }
     }
   } catch (e) {
-    add('warn', 'Historique du leader illisible.', esc(e.message));
+    add('warn', 'Historique des leaders illisible.', esc(e.message));
   }
 
   // 5. passe à blanc avec les réglages actuels (aucun ordre envoyé)
@@ -1541,12 +1593,13 @@ async function diagnose() {
     const c = pv.copy || {};
     if (pv.error || c.error) add('bad', 'Le serveur refuse la passe de copy-trading.', esc(pv.error || c.error));
     const d = c.diag;
+    if (d?.leaderErrors?.length) add('warn', `${d.leaderErrors.length} leader(s) illisible(s) sur Hyperliquid pendant ce test.`, 'Pendant un passage où un leader est illisible, aucune position n\'est fermée par précaution.');
     if (d) {
       const lp = d.leaderPositions;
       if (!lp.length) add('warn', 'Le leader n\'a aucune position ouverte en ce moment.', 'Le copy-trading attend sa prochaine ouverture.');
       for (const p of lp.slice(0, 12)) {
         const side = p.dir > 0 ? 'LONG' : 'SHORT';
-        const label = `${esc(p.coin)} ${side} · ${compact(p.value)}`;
+        const label = `${esc(p.coin)} ${side} · ${compact(p.value)}${settings.leaders.length > 1 && p.leader ? ` · ${esc(leaderName(p.leader))}` : ''}`;
         if (!p.epic) add('warn', `${label} : marché non associé, ignoré.`, (mk.matches.find((m) => m.coin === p.coin) ? `Disponible sur Capital.com (${esc(mk.matches.find((m) => m.coin === p.coin).epic)}) : coche-le dans « Marchés copiables ».` : 'Cherche-le dans « Ajouter un marché à la main ».'));
         else if (p.value < settings.minLeaderNotional) add('warn', `${label} : sous ton seuil « Position leader min. » (${settings.minLeaderNotional} $).`);
         else {
@@ -1617,13 +1670,13 @@ async function setupBg({ silent = false } = {}) {
   const out = $('#bg-out');
   const cfg = bgConfig();
   if (cfg.copy.enabled) {
-    if (!isAddress(cfg.copy.leader)) throw new Error('Indique l\'adresse du portefeuille leader dans les réglages.');
+    if (!cfg.copy.leaders.length) throw new Error('Ajoute au moins un portefeuille leader dans les réglages.');
     if (!Object.keys(cfg.copy.markets).length) throw new Error('Ajoute au moins un marché copié.');
     if (cfg.copy.amountUsd > cfg.copy.capUsd) throw new Error(`${cfg.copy.amountUsd} $ par trade dépasse le plafond choisi de ${cfg.copy.capUsd} $.`);
   }
   if (!silent && cfg.copy.enabled && !cfg.copy.dryRun && !confirm(
-    `Le serveur va copier AUTOMATIQUEMENT, chaque minute, les trades du leader sur ton compte Capital.com `
-    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.amountUsd} $ par trade (plafond ${cfg.copy.capUsd} $), ${cfg.copy.maxPositions} position(s) max., `
+    `Le serveur va copier AUTOMATIQUEMENT, chaque minute, les trades de tes leaders sur ton compte Capital.com `
+    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.leaders.length} leader(s), ${cfg.copy.amountUsd} $ par trade (plafond ${cfg.copy.capUsd} $), ${cfg.copy.maxPositions} position(s) max., `
     + `${Object.keys(cfg.copy.markets).length} marché(s), même téléphone éteint.\n\nActiver ?`)) return null;
   if (!silent) out.innerHTML = '<div class="skeleton"></div>';
   const r = await bgCall('setup', { config: cfg, bypass: $('#bg-bypass').value.trim() });
@@ -1796,7 +1849,8 @@ function initCopy() {
   if (saved) {
     $('#cp-enabled').checked = !!saved.enabled;
     $('#cp-dry').checked = saved.dryRun !== false;
-    $('#cp-leader').value = saved.leader || '';
+    $('#cp-leaders').value = (saved.leaders?.length ? saved.leaders : [saved.leader].filter(Boolean)).join('\n');
+    if (saved.minAgree) $('#cp-minagree').value = saved.minAgree;
     if (saved.markets && Object.keys(saved.markets).length) {
       $('#cp-markets').value = Object.entries(saved.markets).map(([k, v]) => `${k}=${v}`).join('\n');
     }
@@ -1834,6 +1888,13 @@ function initCopy() {
   $('#cp-trailing').addEventListener('change', saveCopy);
   syncSizingUI();
   $('#jr-load').addEventListener('click', (e) => busy(e.target, loadJournal));
+  $('#cp-add-all').addEventListener('click', () => {
+    const all = [...parseLeaders($('#cp-leaders').value), ...watch.wallets.filter((w) => w.platform !== 'polymarket').map((w) => w.address)];
+    const list = parseLeaders(all.join('\n'));
+    setLeaders(list);
+    toast(`${list.length} leader(s) dans la liste${all.length > 20 ? ' (20 au maximum)' : ''}`);
+  });
+  $('#cp-clear-leaders').addEventListener('click', () => { if (confirm('Vider la liste des leaders ?')) setLeaders([]); });
   $('#cp-launch').addEventListener('click', (e) => busy(e.target, launchCopy));
   $('#cp-diag').addEventListener('click', (e) => busy(e.target, diagnose));
   $('#cp-detect').addEventListener('click', (e) => busy(e.target, detectMarkets));
