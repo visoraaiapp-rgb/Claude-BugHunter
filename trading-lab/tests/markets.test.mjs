@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { baseName, epicCandidates, existingEpics, matchMarkets } from '../lib/markets.js';
 import { normalizeMarketList } from '../lib/capital.js';
-import { normalizeCopy, manualCopy, runCopy, DEFAULT_COPY } from '../lib/server.js';
+import { normalizeCopy, manualCopy, runCopy, planCopy, DEFAULT_COPY } from '../lib/server.js';
 import { scanStrategy } from '../js/backtest.js';
 import { demoCandles } from '../js/data.js';
 
@@ -236,4 +236,60 @@ test('journal : gains réalisés, frais de nuit, dépôts ignorés', () => {
   assert.equal(j.winRate, 0.5);
   assert.equal(j.currency, 'EUR');
   assert.deepEqual(j.curve.map((c) => c.v), [25.5, 14]);
+});
+
+const L2 = '0x' + 'cd'.repeat(20);
+const L3 = '0x' + 'ef'.repeat(20);
+
+test('normalizeCopy : liste de leaders dédoublonnée, accord minimum borné', () => {
+  const c = normalizeCopy({ leader: LEADER, leaders: [L2, LEADER.toUpperCase().replace('0X', '0x'), 'bad', L3], minAgree: 9 });
+  assert.deepEqual(c.leaders, [L2, LEADER.toUpperCase().replace('0X', '0x'), L3]);
+  assert.equal(c.minAgree, 3);
+  assert.equal(normalizeCopy({ leader: LEADER }).leaders.length, 1); // ancien format accepté
+});
+
+test('planCopy multi-leaders : majorité, égalité, accord minimum', () => {
+  const now = Date.now();
+  const copy = { ...DEFAULT_COPY, leaders: [LEADER, L2, L3], joinExisting: true, maxPositions: 10, markets: { BTC: 'BTCUSD', ETH: 'ETHUSD', SOL: 'SOLUSD' } };
+  const P = (leader, coin, size) => ({ leader, coin, size, value: Math.abs(size) * 1e4, account: 1e6 });
+  const pos = [
+    P(LEADER, 'BTC', 1), P(L2, 'BTC', 1), P(L3, 'BTC', -1), // 2 long contre 1 short → long
+    P(LEADER, 'ETH', 1), P(L2, 'ETH', -1), // égalité → rien
+    P(L3, 'SOL', -1), // un seul leader
+  ];
+  const plan = (o) => planCopy({ copy: { ...copy, ...o }, leaderPositions: pos, leaderFills: [], mine: [], now });
+  const a = plan({ minAgree: 1 });
+  assert.deepEqual(a.filter((x) => x.type === 'open').map((x) => [x.epic, x.dir, x.leaders.length]), [['BTCUSD', 1, 2], ['SOLUSD', -1, 1]]);
+  assert.match(a.find((x) => x.epic === 'ETHUSD').reason, /désaccord/);
+  const b = plan({ minAgree: 2 });
+  assert.deepEqual(b.filter((x) => x.type === 'open').map((x) => x.epic), ['BTCUSD']);
+  assert.match(b.find((x) => x.epic === 'SOLUSD').reason, /2 requis/);
+  // égalité alors qu'on est déjà en position : on garde, pas de clôture
+  const c = planCopy({ copy, leaderPositions: pos, leaderFills: [], mine: [{ epic: 'ETHUSD', dir: 1, dealId: 'X' }], now });
+  assert.equal(c.filter((x) => x.epic === 'ETHUSD').length, 0);
+});
+
+test('runCopy multi-leaders : fraîcheur par leader, leader illisible sans clôture', async () => {
+  const now = Date.now();
+  const sent = [];
+  const closed = [];
+  const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, dryRun: false, leaders: [LEADER, L2], markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' } } }, {
+    env: { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, now,
+    deps: {
+      hlState: async (addr) => {
+        if (addr === L2) throw new Error('timeout');
+        return { accountValue: 1e6, positions: [{ coin: 'BTC', size: 1, value: 5e4 }] };
+      },
+      hlFills: async (addr) => (addr === LEADER ? [{ coin: 'BTC', dir: 'Open Long', time: now - 60e3 }] : []),
+      capital: {
+        positions: async () => [{ epic: 'ETHUSD', dir: 1, dealId: 'E1', size: 1 }],
+        market: async () => ({ status: 'TRADEABLE', bid: 5e4, offer: 5e4, minSize: 0.001, maxSize: 10 }),
+        open: async (o) => { sent.push(o.epic); return {}; },
+        close: async (id) => { closed.push(id); return true; },
+      },
+    },
+  });
+  assert.deepEqual(sent, ['BTCUSD']); // ouverture récente d'un leader lisible
+  assert.deepEqual(closed, []); // L2 illisible : ETH n'est pas fermé par erreur
+  assert.equal(r.diag.leaderErrors.length, 1);
 });

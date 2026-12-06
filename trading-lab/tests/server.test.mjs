@@ -84,8 +84,9 @@ test('runCopy : simulation n\'envoie aucun ordre', async () => {
   const log = [];
   const r = await runCopy({ copy: copyCfg() }, { env: ENV, now, deps: deps(log) });
   assert.equal(r.mode, 'simulation');
-  assert.deepEqual(r.actions.map((a) => [a.type, a.epic]), [['open', 'BTCUSD'], ['close', 'ETHUSD']]);
-  assert.equal(r.actions[0].size, 0.002); // 100 $ / 50 000 $
+  // les clôtures passent en premier : elles libèrent des places
+  assert.deepEqual(r.actions.map((a) => [a.type, a.epic]), [['close', 'ETHUSD'], ['open', 'BTCUSD']]);
+  assert.equal(r.actions[1].size, 0.002); // 100 $ / 50 000 $
   assert.equal(log.length, 0);
 });
 
@@ -93,7 +94,7 @@ test('runCopy : mode démo envoie les ordres', async () => {
   const log = [];
   const r = await runCopy({ copy: copyCfg({ dryRun: false }) }, { env: ENV, now, deps: deps(log) });
   assert.equal(r.mode, 'démo');
-  assert.deepEqual(log, [['open', { epic: 'BTCUSD', dir: 1, size: 0.002 }], ['close', 'D9']]);
+  assert.deepEqual(log, [['close', 'D9'], ['open', { epic: 'BTCUSD', dir: 1, size: 0.002 }]]);
   const forced = [];
   await runCopy({ copy: copyCfg({ dryRun: false }) }, { env: ENV, now, forceDry: true, deps: deps(forced) });
   assert.equal(forced.length, 0);
@@ -102,7 +103,7 @@ test('runCopy : mode démo envoie les ordres', async () => {
 test('runCopy : montant sous le minimum → erreur, pas d\'ordre', async () => {
   const log = [];
   const r = await runCopy({ copy: copyCfg({ dryRun: false, amountUsd: 10 }) }, { env: ENV, now, deps: deps(log) });
-  assert.match(r.actions[0].error, /minimum/);
+  assert.match(r.actions.find((a) => a.type === 'open').error, /minimum/);
   assert.equal(log.filter((l) => l[0] === 'open').length, 0);
 });
 

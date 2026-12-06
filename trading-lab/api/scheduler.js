@@ -11,7 +11,6 @@
 import { checkAuth, parseConfig, tradingMode, capError, effectiveCap } from '../lib/server.js';
 import { capitalConfigured, capitalEnv } from '../lib/capital.js';
 import { CronJobClient, buildJob } from '../lib/scheduler.js';
-import { isAddress } from '../js/smartmoney.js';
 
 function readBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
@@ -44,7 +43,7 @@ export default async function handler(req, res) {
 
     if (body.action === 'setup') {
       const config = parseConfig(body.config || {});
-      if (config.copy.enabled && !isAddress(config.copy.leader)) throw new Error('Adresse du leader invalide.');
+      if (config.copy.enabled && !config.copy.leaders.length) throw new Error('Aucun portefeuille leader valide.');
       if (config.copy.enabled && !Object.keys(config.copy.markets).length) throw new Error('Aucun marché copié.');
       if (config.copy.enabled && tradingMode(config.copy) !== 'simulation' && !server.capital) {
         throw new Error('Identifiants Capital.com absents sur Vercel : impossible de trader en arrière-plan.');
@@ -60,7 +59,7 @@ export default async function handler(req, res) {
       res.status(200).json({
         ...server, ...r, enabled: true, bypass: Boolean(bypass),
         mode: config.copy.enabled ? tradingMode(config.copy) : 'désactivé',
-        markets: Object.keys(config.copy.markets).length, capUsd: effectiveCap(config.copy), wallets: config.alerts.wallets.length,
+        leaders: config.copy.leaders.length, markets: Object.keys(config.copy.markets).length, capUsd: effectiveCap(config.copy), wallets: config.alerts.wallets.length,
       });
       return;
     }

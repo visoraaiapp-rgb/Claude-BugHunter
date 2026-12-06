@@ -139,6 +139,14 @@ L'onglet **Copy-trading** génère la configuration et liste les étapes.
 | `CRONJOB_API_KEY` | facultatif : clé API cron-job.org, si tu préfères ne pas la saisir dans l'application |
 | `COPY_MAX_USD` | facultatif : abaisse le plafond serveur par trade (100 000 $ maximum absolu) |
 
+**Plusieurs leaders en même temps :** colle jusqu'à 20 adresses Hyperliquid (une par ligne), ou clique sur
+« Ajouter tous les portefeuilles suivis ». Le serveur lit tous les leaders à chaque minute. Ton compte n'ayant qu'une
+position par marché, il suit la **majorité** des leaders positionnés sur ce marché :
+- « Accord minimum » = nombre de leaders qui doivent être dans le même sens pour ouvrir (1 par défaut) ;
+- en cas d'égalité, rien n'est ouvert et une position existante est conservée ;
+- si un leader est illisible pendant un passage, aucune position n'est fermée par précaution ;
+- la taille suit le leader le plus convaincu (mode « conviction ») ; pense à relever « Positions max. ».
+
 **Taille et protection :**
 - **Montant fixe** ou **selon la conviction du leader** : 10 % de son compte engagé = montant de base, jusqu'à ×3
   (réglable) quand il engage beaucoup plus, ×0,25 au minimum. Toujours sous le plafond.

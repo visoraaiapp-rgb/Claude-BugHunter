@@ -536,3 +536,6 @@ footer .version { margin-top: 6px; font: 11px var(--font-mono); opacity: .7; }
 .spark path.area { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: none; }
 .spark line { stroke: var(--border); stroke-dasharray: 3 3; }
 #jr-days { width: auto; }
+#cp-leader-picks .chip { cursor: pointer; }
+#cp-leader-picks .chip.on { color: var(--accent); border-color: var(--accent); }
+#cp-leaders { font: 12.5px var(--font-mono); }
