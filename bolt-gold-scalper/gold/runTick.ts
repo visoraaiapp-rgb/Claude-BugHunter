@@ -42,7 +42,7 @@ export async function runGoldTick(env: Env, now = new Date()) {
 
   const [m1raw, m5raw] = await Promise.all([
     cap.candles(cfg.EPIC, 'MINUTE', 300),
-    cap.candles(cfg.EPIC, 'MINUTE_5', 300),
+    cap.candles(cfg.EPIC, 'MINUTE_5', 1000),   // 1000 bougies : EMA 200 stabilisée
   ]);
   const m1 = closedOnly(m1raw, 60_000, now.getTime());
   const m5 = closedOnly(m5raw, 300_000, now.getTime());

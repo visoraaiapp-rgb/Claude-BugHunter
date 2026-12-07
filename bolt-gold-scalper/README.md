@@ -19,6 +19,8 @@ une position sur un autre actif n'est jamais lue ni modifiée.
 | `netlify/functions/gold-tick.ts` | Point d'entrée si le projet est déployé sur **Netlify** |
 | `supabase/functions/gold-tick/index.ts` | Point d'entrée si le projet utilise **Supabase Edge Functions** |
 | `tests/gold.test.ts` | 14 tests (`node --test --experimental-strip-types tests/gold.test.ts`) |
+| `backtest/backtest_or.py` | Backtest Python de la même stratégie (voir plus bas) |
+| `PROMPT_BOLT_PARTIE_1.md`, `PROMPT_BOLT_PARTIE_2.md` | Prompt à coller dans Bolt.new pour installer le bot |
 
 ## Stratégie
 
@@ -96,10 +98,49 @@ Sinon, la taille de position sera mal calculée.
 
 Pour tout arrêter d'un coup : `GOLD_BOT_ENABLED=false`. Les positions ouvertes gardent leur stop et leur take profit chez Capital.com.
 
+## Backtest (Python)
+
+`backtest/backtest_or.py` rejoue la stratégie minute par minute, avec **les mêmes paramètres** : il lit directement
+`gold/config.ts`. Un test vérifie qu'il produit les mêmes signaux que le bot.
+
+```bash
+pip install numpy pandas matplotlib          # matplotlib : facultatif (graphique)
+cd backtest
+python3 backtest_or.py --demo                # vérification rapide sur données synthétiques
+python3 backtest_or.py --csv xauusd_m1.csv   # vos données
+python3 backtest_or.py --csv xauusd_m1.csv --set TP_ATR=2.5 --set RISK_PCT=0.3
+python3 backtest_or.py --csv xauusd_m1.csv --optimize     # SL/TP optimisés sur 70 %, vérifiés sur les 30 % restants
+python3 -m unittest test_backtest_or.py      # 15 tests du moteur
+```
+
+**Données M1 de l'or** (un an minimum conseillé) :
+- Dukascopy, gratuit : `npx dukascopy-node -i xauusd -from 2025-12-01 -to 2026-12-01 -t m1 -f csv`
+  (prix bid : laissez `--spread 0.35` pour simuler le spread Capital.com).
+- Capital.com directement (historique M1 plus court) :
+  `python3 backtest_or.py --download-capital --from 2026-11-01 --to 2026-12-01 --csv gold_capital.csv`
+  avec les variables `CAPITAL_*` définies. Le spread réel de chaque bougie est alors enregistré.
+
+Format CSV accepté : `time` (ou `timestamp`, `date` ; ISO, secondes ou millisecondes UTC), `open`, `high`, `low`, `close`
+et, si possible, `spread` en $.
+
+Ce que simule le moteur : décision à la clôture de chaque bougie M1, entrée à l'ouverture suivante (ask pour un achat,
+bid pour une vente) plus le slippage, stop prioritaire quand stop et take profit sont touchés dans la même bougie,
+exécution à l'ouverture en cas de gap, stop au prix d'entrée, durée max, horaires de Paris (heure d'été comprise),
+NFP, pause, pertes consécutives, perte max du jour.
+
+Résultats : résumé dans le terminal (profit factor, espérance en R, drawdown, Sharpe, résultat par heure et par mois),
+et fichiers `resultats/trades.csv`, `equity.csv`, `equity.png`, `resume.json`.
+
+À lire avec prudence : visez **au moins 100 trades**, et ne retenez que des réglages qui tiennent hors échantillon
+(`--optimize`). Les règles d'entrée sont strictes : si le backtest donne trop peu de trades, essayez par exemple
+`--set RSI_LONG=45 --set RSI_SHORT=55 --set PULLBACK_LOOKBACK=8`, puis reportez les valeurs retenues dans `gold/config.ts`
+ou dans les variables `GOLD_*` du bot.
+
 ## Limites connues
 
 - Le bot réagit au mieux une fois par minute (limite de cron-job.org) : ce n'est pas du scalping à la seconde.
 - Les annonces économiques autres que le NFP ne sont pas détectées automatiquement : ajoutez le CPI, le FOMC, etc.
   dans `GOLD_NEWS_BLACKOUTS` (heures UTC, séparées par des virgules).
 - Le P&L du jour est lu dans les transactions Capital.com dont le nom contient « gold » ; il est approximatif en cas de clôtures partielles.
-- Les tests utilisent des données synthétiques : ils vérifient la mécanique, pas la rentabilité. Faites un backtest avant le réel.
+- Les tests utilisent des données synthétiques : ils vérifient la mécanique, pas la rentabilité. Faites un backtest sur de vraies données avant le réel.
+- En direct, les moyennes M1 sont calculées sur les 300 dernières bougies et la tendance M5 sur 1 000 ; le backtest utilise tout l'historique. Les écarts sont négligeables.
