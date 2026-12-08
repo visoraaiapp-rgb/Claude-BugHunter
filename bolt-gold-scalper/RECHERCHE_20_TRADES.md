@@ -49,3 +49,44 @@ Tester encore des dizaines de variantes sur la même année finirait par en fair
 - **Partir de la seule piste presque à l'équilibre** (RSI 3 < 10 / > 90 dans le sens de l'EMA 200), et la valider sur une
   autre période (5 ans d'historique) avant tout réglage.
 - **Réduire le coût d'exécution** : ordres limites plutôt qu'au marché. Bolt.new + cron-job.org ne le permettent pas facilement.
+
+---
+
+# Piste 1 : moins de trades, objectifs plus larges (15 min et 1 h)
+
+Demandé sur 5 ans, mais **Cubrik n'a l'historique de XAU/USD que depuis fin octobre 2025** : chaque test porte en
+réalité sur **environ 13 mois**. Six stratégies ont été fixées avant de lancer les tests et n'ont pas été réglées ensuite.
+Risque : 0,5 % par trade.
+
+| Stratégie | Unité de temps | Trades / jour | Gagnants | Profit factor | Résultat | Baisse max |
+|---|---|---|---|---|---|---|
+| **MACD / signal dans le sens de l'EMA 200** (stop 0,7 %, objectif 1,4 %) | 1 h | 0,7 | 38 % | **1,16** | **+9,8 %** | 5,1 % |
+| Repli en tendance (EMA 50/200, RSI 14 < 40, reprise EMA 20) | 1 h | 0,25 | 35 % | 1,06 | +1,2 % | 4,3 % |
+| EMA 20 / 50 avec ADX > 20 | 15 min | 0,8 | 37 % | 1,00 | +0,2 % | 9,0 % |
+| Survente RSI 3 dans le sens de l'EMA 200 | 15 min | 1,4 | 60 % | 0,87 | −6,6 % | 11,4 % |
+| Cassure en tendance forte (ADX > 25) | 15 min | 1,4 | 35 % | 0,91 | −9,4 % | 14,5 % |
+| Supertrend (10, 3) dans le sens de l'EMA 200 | 15 min | 1,3 | 31 % | 0,89 | −11,3 % | 17,4 % |
+
+## Robustesse du MACD 1 h
+
+| Variante | Période | Résultat | Profit factor |
+|---|---|---|---|
+| XAU/USD, stop 0,5 % / objectif 1,0 % | 13 mois | **+15,0 %** | 1,21 |
+| XAU/USD, stop 0,7 % / objectif 1,4 % (référence) | 13 mois | +9,8 % | 1,16 |
+| XAU/USD, stop 1,0 % / objectif 2,0 % | 13 mois | −1,0 % | 0,98 |
+| Contrat perpétuel XAU/USDT, mêmes règles | 12 mois | **+16,6 %** | 1,23 |
+| XAUT/USDT, mêmes règles (frais simulés 10 pdb, 4 fois plus) | 8 mois | −3,0 % | 0,94 |
+
+## Lecture
+
+- **Le MACD 1 h est la seule piste positive et assez stable** : 3 variantes sur 5 gagnent. Les deux qui perdent
+  s'expliquent : un stop plus large, ou des frais 4 fois plus élevés (XAUT ; avant frais il gagnerait environ 8 %).
+- **Ce n'est pas encore une preuve.** Tous les tests couvrent les mêmes 12 à 13 mois. Environ 190 trades, c'est
+  statistiquement faible : un avantage de 0,1 à 0,15 R par trade peut encore être dû au hasard. C'est aussi la meilleure
+  de 6 stratégies, donc un peu favorisée par la sélection. Une partie notable du gain vient de juin 2026.
+- **Fréquence** : environ 0,7 trade par jour, très loin des 20 trades par jour demandés au départ.
+
+## Étape suivante recommandée
+
+Faire tourner le MACD 1 h (stop 0,5 à 0,7 %, objectif 2 fois le stop) **en démo pendant 2 à 3 mois**, puis comparer
+aux résultats ci-dessus avant tout passage en réel.
