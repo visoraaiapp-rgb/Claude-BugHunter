@@ -90,3 +90,20 @@ Risque : 0,5 % par trade.
 
 Faire tourner le MACD 1 h (stop 0,5 à 0,7 %, objectif 2 fois le stop) **en démo pendant 2 à 3 mois**, puis comparer
 aux résultats ci-dessus avant tout passage en réel.
+
+# Scalping intensif, nouvelle série (8 déc. 2026)
+
+Quatre familles de stratégies différentes des 10 premières, fixées avant les tests et non réglées ensuite.
+Mêmes conditions : XAU/USD réel en 5 min sur 12 mois, 2,3 points de base de frais par aller-retour, 0,2 % de risque par trade.
+**Le 1 minute est impossible à tester** : Cubrik ne garde pas d'historique 1 min pour les métaux (« timeframe_unavailable »).
+
+| Stratégie (les deux sens, dans le sens de l'EMA 200) | Stop / objectif | Trades / jour | Gagnants | Profit factor | Résultat net | Frais | Avant frais ≈ |
+|---|---|---|---|---|---|---|---|
+| Cassure de la bande de Keltner avec ADX > 25 | 0,25 / 0,5 % | 3,4 | 37 % | 1,00 | −0,3 % | 1 621 $ | +16 % |
+| Balayage du dernier creux / sommet puis reprise | 0,2 / 0,4 % | 6,2 | 32 % | 0,83 | −31,3 % | 3 054 $ | 0 % |
+| Stochastique (5, 3, 3) sorti de survente, ADX > 20 | 0,2 / 0,4 % | 5,8 | 31 % | 0,81 | −30,8 % | 2 751 $ | −3 % |
+| Retour dans un « fair value gap » en structure haussière / baissière | 0,2 / 0,4 % | 15,2 | 31 % | 0,85 | −51,7 % | 5 866 $ | −23 % |
+
+**Bilan : 14 stratégies de scalping testées en 5 min, aucune rentable après frais.** La seule à l'équilibre (cassure Keltner)
+fait 3 à 4 trades par jour, pas 20. Avec le spread de Capital.com (≈ 1 point de base au lieu de 2,3), elle gagnerait peut-être
+quelques % par an. Mais c'est la meilleure de 14 essais, sur une seule année : ce résultat peut être dû au hasard.
