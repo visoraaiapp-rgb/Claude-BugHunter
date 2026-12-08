@@ -40,6 +40,10 @@ class TestConfig(unittest.TestCase):
         self.assertEqual((c["EPIC"], c["MAX_SPREAD"], c["SL_PCT"], c["TP_PCT"]), ("DE40", 4.0, 0.7, 1.4))
         self.assertEqual(bt.apply_overrides(c, ["DAX_RISK_PCT=0.25"])["RISK_PCT"], 0.25)
 
+    def test_lit_config_argent(self):
+        c = bt.load_config(Path(__file__).resolve().parent.parent / "silver" / "config.ts")
+        self.assertEqual((c["EPIC"], c["MAX_SPREAD"], c["MAX_SIZE"]), ("SILVER", 0.05, 2000.0))
+
     def test_surcharges(self):
         c = bt.apply_overrides(CFG, ["GOLD_SL_PCT=0.5", "TP_PCT=1"])
         self.assertEqual((c["SL_PCT"], c["TP_PCT"]), (0.5, 1.0))

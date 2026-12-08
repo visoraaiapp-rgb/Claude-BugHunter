@@ -64,7 +64,7 @@ def load_config(path: Path = CONFIG_TS) -> dict:
         print("(config.ts introuvable : valeurs par défaut intégrées)", file=sys.stderr)
         return cfg
     body = path.read_text(encoding="utf-8")
-    m = re.search(r"(?:GOLD|DAX)_DEFAULTS[^=\n]*=\s*\{(.*?)\n\};", body, re.S)
+    m = re.search(r"(?:GOLD|DAX|SILVER)_DEFAULTS[^=\n]*=\s*\{(.*?)\n\};", body, re.S)
     for line in (m.group(1) if m else "").splitlines():
         mm = re.match(r"\s*([A-Z_][A-Z0-9_]*)\s*:\s*('([^']*)'|-?[\d.]+)\s*,", line)
         if mm:
@@ -79,7 +79,7 @@ def apply_overrides(cfg: dict, pairs: list[str]) -> dict:
         if "=" not in p:
             raise SystemExit(f"--set attend CLE=VALEUR (reçu « {p} »)")
         k, v = p.split("=", 1)
-        k = k.strip().upper().removeprefix("GOLD_").removeprefix("DAX_")
+        k = k.strip().upper().removeprefix("GOLD_").removeprefix("DAX_").removeprefix("SILVER_")
         if k not in out:
             raise SystemExit(f"Paramètre inconnu : {k}")
         out[k] = float(v) if isinstance(out[k], (int, float)) else v

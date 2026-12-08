@@ -24,6 +24,10 @@ une position sur un autre actif n'est jamais lue ni modifiée. Configuré pour l
 | `netlify/functions/dax-tick.ts`, `supabase/functions/dax-tick/index.ts` | Points d'entrée du bot DAX |
 | `tests/dax.test.ts` | 13 tests du bot DAX |
 | `PROMPT_BOLT_DAX.md` | Prompt Bolt.new pour ajouter le bot DAX à côté du bot or |
+| `silver/config.ts`, `silver/runTick.ts` | **Troisième bot : argent (SILVER)**, même stratégie, réutilise `gold/` sans le modifier |
+| `netlify/functions/silver-tick.ts`, `supabase/functions/silver-tick/index.ts` | Points d'entrée du bot argent |
+| `tests/silver.test.ts` | 13 tests du bot argent |
+| `PROMPT_BOLT_ARGENT.md` | Prompt Bolt.new pour ajouter le bot argent |
 | `tools/build_prompts.py` | Recopie le code actuel dans les prompts après une modification |
 | `RECHERCHE_20_TRADES.md` | Résultats de tous les backtests qui ont mené à cette stratégie |
 
@@ -120,7 +124,7 @@ python3 backtest_or.py --demo                # vérification rapide sur données
 python3 backtest_or.py --csv xauusd_h1.csv   # vos données (M1, M5 ou H1 : regroupées en 1 h)
 python3 backtest_or.py --csv xauusd_h1.csv --set SL_PCT=0.5 --set TP_PCT=1
 python3 backtest_or.py --csv xauusd_h1.csv --optimize     # SL/TP optimisés sur 70 %, vérifiés sur les 30 % restants
-python3 -m unittest test_backtest_or.py      # 17 tests du moteur
+python3 -m unittest test_backtest_or.py      # 18 tests du moteur
 python3 backtest_or.py --csv dax_h1.csv --config ../dax/config.ts --spread 1.5   # backtest du DAX
 ```
 
@@ -156,6 +160,21 @@ Même règle MACD 1 h, appliquée sans réglage au DAX : c'est le meilleur des 8
 - Taille minimale : le stop fait ~180 points. Si le solde est trop petit pour la taille minimale du DE40, le bot répond `skip`
   et indique le solde nécessaire.
 - Spread max 4 points : pas d'entrée la nuit ou à l'ouverture quand le spread s'élargit.
+
+## Troisième bot : argent (SILVER), en parallèle
+
+Même règle MACD 1 h, appliquée sans réglage à l'argent. **C'est le plus fragile des trois** :
+backtest Cubrik sur 13 mois : +6,4 %, profit factor 1,08, baisse max 8,4 %, 236 trades, mais avec un spread simulé de
+0,5 point de base. Le spread habituel de l'argent chez Capital.com (~0,025 $ ≈ 5 points de base) coûte environ 0,06 R
+de plus par trade, soit à peu près tout l'avantage mesuré : **résultat estimé proche de zéro, voire légèrement négatif**.
+
+- Installation : coller `PROMPT_BOLT_ARGENT.md` dans Bolt après le bot or.
+- Variables : `SILVER_BOT_ENABLED`, `SILVER_DRY_RUN` (le prompt propose `true` : simulation conseillée au départ),
+  `SILVER_RISK_PCT` (0,25 conseillé), `SILVER_POINT_VALUE` (compte en USD : 1 ; en EUR : ~0,86) et toute surcharge `SILVER_…`.
+- cron-job.org : une tâche de plus, chaque minute, vers `https://<votre-site>.netlify.app/api/silver-tick`.
+- Spread max 0,05 $. Taille max 2 000 unités (le stop ne fait que ~0,30 $, il faut ~160 unités pour risquer 50 $).
+- Or et argent évoluent souvent ensemble : les deux bots peuvent perdre le même jour. Avec trois bots à 0,5 %,
+  une mauvaise journée peut coûter 1,5 %.
 
 ## Limites connues
 

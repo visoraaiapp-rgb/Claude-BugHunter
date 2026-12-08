@@ -11,8 +11,11 @@ SOURCES = {
     "dax/config.ts": "dax/config.ts", "dax/runTick.ts": "dax/runTick.ts",
     "netlify/functions/dax-tick.ts": "netlify/functions/dax-tick.ts",
     "supabase/functions/dax-tick/index.ts": "supabase/functions/dax-tick/index.ts",
+    "silver/config.ts": "silver/config.ts", "silver/runTick.ts": "silver/runTick.ts",
+    "netlify/functions/silver-tick.ts": "netlify/functions/silver-tick.ts",
+    "supabase/functions/silver-tick/index.ts": "supabase/functions/silver-tick/index.ts",
 }
-for name in ("PROMPT_BOLT_PARTIE_1.md", "PROMPT_BOLT_PARTIE_2.md", "PROMPT_BOLT_DAX.md"):
+for name in ("PROMPT_BOLT_PARTIE_1.md", "PROMPT_BOLT_PARTIE_2.md", "PROMPT_BOLT_DAX.md", "PROMPT_BOLT_ARGENT.md"):
     p = ROOT / name
     text = p.read_text(encoding="utf-8")
     def repl(m):
