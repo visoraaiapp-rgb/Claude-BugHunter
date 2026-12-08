@@ -144,3 +144,20 @@ Non concluant : la moyenne 200 jours laisse seulement 4 mois de mesure, 0 à 6 t
   frais faibles (spread du DE40 ≈ 1 à 2 points sur ~26 000).
 - Limites : toujours les mêmes 13 mois ; le DAX et l'or ont donné des résultats proches, mais leurs mauvais mois ne
   coïncident pas toujours, ce qui est l'intérêt de les combiner.
+
+# Plus de trades par jour sur l'or et le DAX : MACD en 15 min (8 déc. 2026)
+
+Même règle que les bots (croisement MACD 12/26/9 dans le sens de l'EMA 200, 96 bougies max), appliquée sur des bougies de 15 min.
+Données Cubrik du 8 déc. 2025 au 7 déc. 2026, risque 0,5 % par trade.
+
+| Marché | Stop / objectif | Trades (par jour ouvré) | Gagnants | Profit factor | Résultat | Baisse max |
+|---|---|---|---|---|---|---|
+| Or | 0,35 % / 0,7 % | 669 (~2,6) | 32 % | 0,93 | −14,4 % | 28,0 % |
+| Or | 0,5 % / 1,0 % | 504 (~2,0) | 35 % | 1,01 | +1,4 % | 19,1 % |
+| DAX | 0,35 % / 0,7 % | 473 (~1,8) | 36 % | 1,04 | +5,7 % | 15,1 % |
+| DAX | 0,5 % / 1,0 % | 335 (~1,3) | 41 % | 1,05 | +4,7 % | 9,8 % |
+
+Conclusion : passer en 15 min multiplie les trades par 2 à 4 mais fait tomber l'avantage à presque rien
+(profit factor 0,93 à 1,05, avec des baisses deux à trois fois plus fortes). Sur l'or, c'est perdant ou à l'équilibre.
+Les bots restent en 1 h. Pour avoir plus de trades, il vaut mieux ajouter des marchés où la règle 1 h a tenu
+(GBP/USD, Nasdaq 100, S&P 500) que de descendre en unité de temps.
