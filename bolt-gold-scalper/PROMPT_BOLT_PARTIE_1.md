@@ -72,9 +72,49 @@ export const GOLD_DEFAULTS = {
 
 export type GoldConfig = typeof GOLD_DEFAULTS;
 
-/** Applique les surcharges GOLD_* lues dans l'environnement. */
+// ─────────────────────────────────────────────────────────────────────────────
+//  PROFILS — choisis avec la variable GOLD_PROFILE (défaut : « prudent »).
+//  Un profil ne remplace que les valeurs qu'il liste ; les variables GOLD_*
+//  restent prioritaires sur le profil.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const GOLD_PROFILES: Record<string, Partial<GoldConfig>> = {
+  // Profil d'origine : peu de trades (quelques-uns par semaine), filtres stricts.
+  prudent: {},
+
+  // Objectif : 20 trades par jour ou plus. Règles plus souples, positions courtes,
+  // journée de trading élargie, risque par trade réduit pour encaisser les séries de pertes.
+  rapide: {
+    TREND_EMA_FAST: 20,         // tendance M5 plus réactive (EMA 20 / 50)
+    TREND_EMA_SLOW: 50,
+    EMA_PULLBACK: 9,            // repli sur l'EMA 9…
+    EMA_SUPPORT: 21,            // …sans clôturer sous l'EMA 21
+    PULLBACK_LOOKBACK: 3,
+    RSI_PERIOD: 7,
+    RSI_LONG: 60,               // seuils larges : c'est le réglage qui fait monter la fréquence
+    RSI_SHORT: 40,
+    SL_ATR: 1.2,
+    TP_ATR: 1.5,
+    BREAKEVEN_ATR: 0.7,
+    BREAKEVEN_BUFFER: 0.05,
+    MAX_HOLD_MIN: 15,
+    MIN_ATR: 0.30,
+    SESSIONS_PARIS: '08:00-12:00,13:00-21:00',
+    FRIDAY_STOP: '19:00',
+    RISK_PCT: 0.2,              // 20 trades × 0,2 % : une mauvaise journée reste sous le plafond de 3 %
+    MAX_TRADES_DAY: 40,
+    MAX_DAILY_LOSS_PCT: 3.0,
+    MAX_CONSEC_LOSSES: 6,
+    COOLDOWN_MIN: 1,
+  },
+};
+
+/** Profil puis surcharges GOLD_* lues dans l'environnement. */
 export function loadGoldConfig(env: Record<string, string | undefined>): GoldConfig {
-  const cfg: Record<string, unknown> = { ...GOLD_DEFAULTS };
+  const name = (env.GOLD_PROFILE || 'prudent').toLowerCase();
+  const profile = GOLD_PROFILES[name];
+  if (!profile) throw new Error(`GOLD_PROFILE inconnu : « ${name} » (choix : ${Object.keys(GOLD_PROFILES).join(', ')})`);
+  const cfg: Record<string, unknown> = { ...GOLD_DEFAULTS, ...profile };
   for (const [k, def] of Object.entries(GOLD_DEFAULTS)) {
     const raw = env[`GOLD_${k}`];
     if (raw === undefined || raw === '') continue;

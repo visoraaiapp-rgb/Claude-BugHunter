@@ -187,6 +187,7 @@ export class Capital {
 //   CAPITAL_ENV          "demo" (défaut) ou "live" pour le compte réel
 //   GOLD_BOT_ENABLED     "true" pour activer (coupe-circuit : tout autre valeur = bot arrêté)
 //   GOLD_DRY_RUN         "true" = calcule tout mais n'envoie aucun ordre
+//   GOLD_PROFILE         "prudent" (défaut) ou "rapide" (20+ trades par jour) — voir config.ts
 //   GOLD_*               surcharges des paramètres de config.ts
 import { Capital } from './capital.ts';
 import { loadGoldConfig } from './config.ts';
@@ -217,6 +218,7 @@ export async function runGoldTick(env: Env, now = new Date()) {
     live: env.CAPITAL_ENV === 'live',
   });
   report.mode = `${cap.isLive ? 'RÉEL' : 'DÉMO'}${dry ? ' (simulation)' : ''}`;
+  report.profile = (env.GOLD_PROFILE || 'prudent').toLowerCase();
 
   const mkt = await cap.market(cfg.EPIC);
   const spread = mkt.offer - mkt.bid;
@@ -339,9 +341,10 @@ APRÈS AVOIR CRÉÉ LES FICHIERS
    CRON_SECRET=
    GOLD_BOT_ENABLED=false
    GOLD_DRY_RUN=true
+   GOLD_PROFILE=prudent      # ou rapide (20+ trades par jour)
    GOLD_POINT_VALUE=1
 3. Si mon projet a déjà une interface (tableau de bord), ajoute-y une petite carte « Bot or » en lecture seule qui affiche :
-   - le mode (DÉMO ou RÉEL, simulation ou non) ;
+   - le mode (DÉMO ou RÉEL, simulation ou non) et le profil (prudent ou rapide) ;
    - les principaux paramètres de `config.ts` (risque par trade, stop et objectif en ATR, sessions, perte max du jour).
    Cette carte ne doit jamais appeler `/api/gold-tick` ni afficher de secret. Si le projet n'a pas d'interface, n'en crée pas.
 4. Ne lance aucun ordre et ne modifie pas les variables d'environnement de production : je les règlerai moi-même dans Netlify (ou Supabase).

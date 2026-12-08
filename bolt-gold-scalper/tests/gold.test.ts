@@ -41,6 +41,16 @@ test('config : surcharges GOLD_*', () => {
   assert.throws(() => loadGoldConfig({ GOLD_SL_ATR: 'abc' }));
 });
 
+test('config : profil rapide, puis surcharges GOLD_* prioritaires', () => {
+  const r = loadGoldConfig({ GOLD_PROFILE: 'rapide' });
+  assert.equal(r.RISK_PCT, 0.2);
+  assert.equal(r.MAX_TRADES_DAY, 40);
+  assert.equal(r.EPIC, 'GOLD');                       // valeur non listée : défaut conservé
+  assert.equal(loadGoldConfig({ GOLD_PROFILE: 'Rapide', GOLD_RISK_PCT: '0.1' }).RISK_PCT, 0.1);
+  assert.equal(loadGoldConfig({}).RISK_PCT, 0.5);
+  assert.throws(() => loadGoldConfig({ GOLD_PROFILE: 'turbo' }));
+});
+
 test('signal : achat sur repli en tendance haussière', () => {
   const { m1, m5 } = longSetup();
   const s = goldSignal(cfg, m1, m5);

@@ -18,9 +18,10 @@ une position sur un autre actif n'est jamais lue ni modifiée.
 | `gold/runTick.ts` | Une passe complète du bot, appelée chaque minute |
 | `netlify/functions/gold-tick.ts` | Point d'entrée si le projet est déployé sur **Netlify** |
 | `supabase/functions/gold-tick/index.ts` | Point d'entrée si le projet utilise **Supabase Edge Functions** |
-| `tests/gold.test.ts` | 14 tests (`node --test --experimental-strip-types tests/gold.test.ts`) |
+| `tests/gold.test.ts` | 15 tests (`node --test --experimental-strip-types tests/gold.test.ts`) |
 | `backtest/backtest_or.py` | Backtest Python de la même stratégie (voir plus bas) |
 | `PROMPT_BOLT_PARTIE_1.md`, `PROMPT_BOLT_PARTIE_2.md` | Prompt à coller dans Bolt.new pour installer le bot |
+| `tools/build_prompts.py` | Recopie le code actuel dans les deux prompts après une modification |
 
 ## Stratégie
 
@@ -37,6 +38,36 @@ Garde-fous : 0,5 % du solde risqué par trade, une seule position à la fois, 6 
 ou après 3 pertes d'affilée, 5 minutes de pause après chaque clôture.
 
 Sans base de données : l'état est relu chaque minute chez Capital.com (positions ouvertes et transactions du jour).
+
+## Profils : prudent ou rapide
+
+Choisis avec la variable `GOLD_PROFILE` (bot) ou l'option `--profile` (backtest). Les deux lisent le même `gold/config.ts`.
+
+| | `prudent` (défaut) | `rapide` |
+|---|---|---|
+| Objectif | quelques trades par semaine | **20 trades par jour ou plus** |
+| Tendance M5 | EMA 50 / 200 | EMA 20 / 50 |
+| Repli M1 | EMA 20, sans clôturer sous l'EMA 50 | EMA 9, sans clôturer sous l'EMA 21 |
+| RSI | RSI 14, seuils 40 / 60 | RSI 7, seuils 60 / 40 |
+| Stop / objectif | 1,2 / 1,8 × ATR | 1,2 / 1,5 × ATR |
+| Stop au prix d'entrée | à +1 × ATR | à +0,7 × ATR |
+| Durée max | 45 min | 15 min |
+| Horaires (Paris) | 9h–11h, 14h–17h30 | 8h–12h, 13h–21h |
+| Risque par trade | 0,5 % | 0,2 % |
+| Trades max par jour | 6 | 40 |
+| Arrêt du jour | −2 % ou 3 pertes d'affilée | −3 % ou 6 pertes d'affilée |
+| Pause après clôture | 5 min | 1 min |
+
+**Attention aux frais avec le profil rapide.** Chaque trade paie le spread (≈ 0,35 $) et le slippage, soit environ
+**0,25 à 0,3 fois le risque** du trade, car le stop ne fait que 1,2 × ATR (≈ 1,8 $). Sur des données synthétiques sans tendance
+exploitable, le profil rapide fait 20 à 22 trades par jour, gagne 0 avant frais et **perd environ 15 % en deux mois après frais**.
+Il ne sera rentable que si, sur l'or réel, la stratégie dégage plus de 0,25 R par trade avant frais. Vérifiez-le avec le backtest
+sur un an de vraies données avant tout passage au réel :
+
+```bash
+python3 backtest/backtest_or.py --csv xauusd_m1.csv --profile rapide
+python3 backtest/backtest_or.py --csv xauusd_m1.csv --profile rapide --spread 0 --slippage 0   # avantage brut, sans frais
+```
 
 ## Installation dans Bolt.new
 
@@ -74,6 +105,7 @@ Ajoute à mon projet un bot dédié à l'or, sans modifier mes autres stratégie
 | `CRON_SECRET` | Longue chaîne aléatoire (ex. `openssl rand -hex 32`) |
 | `GOLD_BOT_ENABLED` | `true` pour activer ; toute autre valeur arrête le bot (coupe-circuit) |
 | `GOLD_DRY_RUN` | `true` = aucun ordre envoyé, le bot dit seulement ce qu'il ferait |
+| `GOLD_PROFILE` | `prudent` (défaut) ou `rapide` (20+ trades par jour) |
 | `GOLD_…` | Facultatif : remplace un paramètre de `config.ts` (ex. `GOLD_RISK_PCT=0.3`) |
 
 Si votre compte est en **euros**, réglez `GOLD_POINT_VALUE` sur le cours inverse de l'EUR/USD (≈ 0,86 si l'EUR/USD vaut 1,16).

@@ -57,20 +57,38 @@ FALLBACK = {
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
-def load_config(path: Path = CONFIG_TS) -> dict:
-    """Lit GOLD_DEFAULTS dans config.ts pour que le backtest et le bot aient les mêmes réglages."""
+def _parse_block(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        mm = re.match(r"\s*([A-Z_][A-Z0-9_]*)\s*:\s*('([^']*)'|true|false|-?[\d.]+)\s*,", line)
+        if mm:
+            k, raw, s = mm.group(1), mm.group(2), mm.group(3)
+            out[k] = s if s is not None else (raw == "true" if raw in ("true", "false") else float(raw))
+    return out
+
+
+def load_config(path: Path = CONFIG_TS, profile: str = "prudent") -> dict:
+    """Lit GOLD_DEFAULTS puis le profil choisi (GOLD_PROFILES) dans config.ts,
+    pour que le backtest et le bot aient exactement les mêmes réglages."""
     cfg = dict(FALLBACK)
+    profile = (profile or "prudent").lower()
     if not path.exists():
-        print(f"(config.ts introuvable : valeurs par défaut intégrées)", file=sys.stderr)
+        if profile != "prudent":
+            raise SystemExit("config.ts introuvable : impossible de lire le profil " + profile)
+        print("(config.ts introuvable : valeurs par défaut intégrées)", file=sys.stderr)
         return cfg
     body = path.read_text(encoding="utf-8")
     m = re.search(r"GOLD_DEFAULTS\s*=\s*\{(.*?)\n\};", body, re.S)
-    for line in (m.group(1) if m else "").splitlines():
-        mm = re.match(r"\s*([A-Z_][A-Z0-9_]*)\s*:\s*('([^']*)'|true|false|-?[\d.]+)\s*,", line)
-        if not mm:
-            continue
-        k, raw, s = mm.group(1), mm.group(2), mm.group(3)
-        cfg[k] = s if s is not None else (raw == "true" if raw in ("true", "false") else float(raw))
+    cfg.update(_parse_block(m.group(1) if m else ""))
+    profiles = re.search(r"GOLD_PROFILES[^=]*=\s*\{(.*?)\n\};", body, re.S)
+    block = re.search(rf"\n\s*{re.escape(profile)}\s*:\s*\{{(.*?)\}},", profiles.group(1) if profiles else "", re.S)
+    if block is None:
+        if profile != "prudent":
+            names = re.findall(r"\n\s{2}([a-z_]+)\s*:\s*\{", profiles.group(1) if profiles else "")
+            raise SystemExit(f"Profil inconnu : {profile} (choix : {', '.join(names) or 'prudent'})")
+    else:
+        cfg.update(_parse_block(block.group(1)))
+    cfg["PROFILE"] = profile
     return cfg
 
 
@@ -81,7 +99,7 @@ def apply_overrides(cfg: dict, pairs: list[str]) -> dict:
             raise SystemExit(f"--set attend CLE=VALEUR (reçu « {p} »)")
         k, v = p.split("=", 1)
         k = k.strip().upper().removeprefix("GOLD_")
-        if k not in out:
+        if k not in out or k == "PROFILE":
             raise SystemExit(f"Paramètre inconnu : {k}")
         d = out[k]
         out[k] = (v.lower() in ("1", "true", "oui", "yes")) if isinstance(d, bool) else (float(v) if isinstance(d, (int, float)) else v)
@@ -171,10 +189,11 @@ def synthetic(days: int = 60, seed: int = 7) -> pd.DataFrame:
     idx = pd.date_range("2026-09-01", periods=days * 1440, freq="1min", tz="UTC")
     idx = idx[idx.dayofweek < 5]
     n = len(idx)
-    drift = np.repeat(rng.normal(0, 0.12, n // 240 + 1), 240)[:n]   # régimes de tendance de 4 h
-    close = 4000 + np.cumsum(drift + rng.normal(0, 0.6, n))
+    # échelle calée sur des bougies M1 réelles de l'or (déc. 2026) : ATR(14) M1 ≈ 1,5 $
+    drift = np.repeat(rng.normal(0, 0.05, n // 120 + 1), 120)[:n]   # régimes de tendance de 2 h
+    close = 3780 + np.cumsum(drift + rng.normal(0, 0.9, n))
     open_ = np.r_[close[0], close[:-1]]
-    wick = np.abs(rng.normal(0, 0.35, (2, n)))
+    wick = np.abs(rng.normal(0, 0.45, (2, n)))
     return pd.DataFrame({"open": open_, "high": np.maximum(open_, close) + wick[0],
                          "low": np.minimum(open_, close) - wick[1], "close": close}, index=idx)
 
@@ -435,10 +454,13 @@ def metrics(trades: list[dict], eq: pd.Series, capital: float) -> dict:
     daily = eq.resample("1D").last().dropna()
     dret = daily.pct_change().dropna()
     sharpe = float(dret.mean() / dret.std() * np.sqrt(252)) if len(dret) > 2 and dret.std() > 0 else float("nan")
-    span_days = max((trades[-1]["exit_time"] - trades[0]["open_time"]).days, 1)
+    paris_days = eq.index.tz_convert("Europe/Paris").normalize()
+    trading_days = len({d for d in paris_days.unique() if d.dayofweek < 5})
+    per_day = pd.Series([t["open_time"].tz_convert("Europe/Paris").date() for t in trades]).value_counts().to_dict()
     return {
         "trades": len(trades),
-        "trades_par_semaine": round(len(trades) / span_days * 7, 2),
+        "trades_par_jour": round(len(trades) / max(trading_days, 1), 1),
+        "trades_par_jour_max": int(max(per_day.values(), default=0)),
         "taux_reussite_%": round(100 * len(wins) / len(pnl), 1),
         "profit_factor": round(wins.sum() / -losses.sum(), 2) if len(losses) else float("inf"),
         "gain_moyen": round(wins.mean(), 2) if len(wins) else 0.0,
@@ -459,7 +481,7 @@ def print_report(title: str, m: dict):
         print("Aucun trade sur la période.")
         return
     labels = {
-        "trades": "Trades", "trades_par_semaine": "Trades / semaine", "taux_reussite_%": "Taux de réussite (%)",
+        "trades": "Trades", "trades_par_jour": "Trades / jour (moyenne)", "trades_par_jour_max": "Trades sur la meilleure journée", "taux_reussite_%": "Taux de réussite (%)",
         "profit_factor": "Profit factor", "gain_moyen": "Gain moyen", "perte_moyenne": "Perte moyenne",
         "esperance_R": "Espérance par trade (en R)", "resultat_net": "Résultat net", "rendement_%": "Rendement (%)",
         "drawdown_max_%": "Drawdown max (%)", "sharpe_journalier_annualise": "Sharpe (annualisé)",
@@ -529,6 +551,7 @@ def main(argv=None):
     ap.add_argument("--spread", type=float, default=0.35, help="spread en $ si le CSV n'a pas de colonne spread (défaut 0.35)")
     ap.add_argument("--slippage", type=float, default=0.05, help="slippage en $ par exécution au marché (défaut 0.05)")
     ap.add_argument("--min-size", type=float, default=0.01, help="taille minimale Capital.com (défaut 0.01)")
+    ap.add_argument("--profile", default="prudent", help="profil de config.ts : prudent (défaut) ou rapide")
     ap.add_argument("--set", action="append", default=[], metavar="CLE=VALEUR", help="surcharge un paramètre de config.ts")
     ap.add_argument("--config", default=str(CONFIG_TS), help="chemin de gold/config.ts")
     ap.add_argument("--optimize", action="store_true", help="optimise SL/TP in-sample puis vérifie hors échantillon")
@@ -536,7 +559,7 @@ def main(argv=None):
     ap.add_argument("--out", default="resultats", help="dossier de sortie (trades.csv, equity.csv, equity.png)")
     args = ap.parse_args(argv)
 
-    cfg = apply_overrides(load_config(Path(args.config)), args.set)
+    cfg = apply_overrides(load_config(Path(args.config), args.profile), args.set)
 
     if args.demo:
         df = synthetic()
@@ -555,8 +578,9 @@ def main(argv=None):
 
     print(f"Données : {len(df):_} bougies M1, du {df.index[0]:%Y-%m-%d %H:%M} au {df.index[-1]:%Y-%m-%d %H:%M} UTC".replace("_", " "))
     print(f"Coûts : spread {'du fichier' if 'spread' in df else f'{args.spread} $'}, slippage {args.slippage} $")
+    print(f"Profil : {cfg.get('PROFILE', 'prudent')}")
     print("Paramètres : " + ", ".join(f"{k}={cfg[k]}" for k in
-          ("SL_ATR", "TP_ATR", "BREAKEVEN_ATR", "MAX_HOLD_MIN", "RISK_PCT", "SESSIONS_PARIS", "MAX_SPREAD")))
+          ("SL_ATR", "TP_ATR", "BREAKEVEN_ATR", "MAX_HOLD_MIN", "RISK_PCT", "MAX_TRADES_DAY", "SESSIONS_PARIS")))
 
     if args.optimize:
         cfg = optimize(df, cfg, args)

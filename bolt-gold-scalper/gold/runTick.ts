@@ -4,6 +4,7 @@
 //   CAPITAL_ENV          "demo" (défaut) ou "live" pour le compte réel
 //   GOLD_BOT_ENABLED     "true" pour activer (coupe-circuit : tout autre valeur = bot arrêté)
 //   GOLD_DRY_RUN         "true" = calcule tout mais n'envoie aucun ordre
+//   GOLD_PROFILE         "prudent" (défaut) ou "rapide" (20+ trades par jour) — voir config.ts
 //   GOLD_*               surcharges des paramètres de config.ts
 import { Capital } from './capital.ts';
 import { loadGoldConfig } from './config.ts';
@@ -34,6 +35,7 @@ export async function runGoldTick(env: Env, now = new Date()) {
     live: env.CAPITAL_ENV === 'live',
   });
   report.mode = `${cap.isLive ? 'RÉEL' : 'DÉMO'}${dry ? ' (simulation)' : ''}`;
+  report.profile = (env.GOLD_PROFILE || 'prudent').toLowerCase();
 
   const mkt = await cap.market(cfg.EPIC);
   const spread = mkt.offer - mkt.bid;
