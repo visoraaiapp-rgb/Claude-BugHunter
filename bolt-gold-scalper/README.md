@@ -27,6 +27,10 @@ une position sur un autre actif n'est jamais lue ni modifiée. Configuré pour l
 | `silver/config.ts`, `silver/runTick.ts` | **Troisième bot : argent (SILVER)**, même stratégie, réutilise `gold/` sans le modifier |
 | `netlify/functions/silver-tick.ts`, `supabase/functions/silver-tick/index.ts` | Points d'entrée du bot argent |
 | `tests/silver.test.ts` | 13 tests du bot argent |
+| `bots/` | Bots GBP/USD, Nasdaq 100 et S&P 500 : moteur commun `runBot.ts` + un fichier de paramètres par marché |
+| `netlify/functions/{gbpusd,us100,us500}-tick.ts`, `supabase/functions/{gbpusd,us100,us500}-tick/` | Points d'entrée de ces 3 bots |
+| `tests/bots.test.ts` | 34 tests des 3 bots |
+| `PROMPT_BOLT_GBPUSD_US100_US500.md` | Prompt Bolt pour ajouter les 3 bots |
 | `PROMPT_BOLT_ARGENT.md` | Prompt Bolt.new pour ajouter le bot argent |
 | `tools/build_prompts.py` | Recopie le code actuel dans les prompts après une modification |
 | `RECHERCHE_20_TRADES.md` | Résultats de tous les backtests qui ont mené à cette stratégie |
@@ -124,7 +128,7 @@ python3 backtest_or.py --demo                # vérification rapide sur données
 python3 backtest_or.py --csv xauusd_h1.csv   # vos données (M1, M5 ou H1 : regroupées en 1 h)
 python3 backtest_or.py --csv xauusd_h1.csv --set SL_PCT=0.5 --set TP_PCT=1
 python3 backtest_or.py --csv xauusd_h1.csv --optimize     # SL/TP optimisés sur 70 %, vérifiés sur les 30 % restants
-python3 -m unittest test_backtest_or.py      # 18 tests du moteur
+python3 -m unittest test_backtest_or.py      # 19 tests du moteur
 python3 backtest_or.py --csv dax_h1.csv --config ../dax/config.ts --spread 1.5   # backtest du DAX
 ```
 
@@ -175,6 +179,22 @@ de plus par trade, soit à peu près tout l'avantage mesuré : **résultat estim
 - Spread max 0,05 $. Taille max 2 000 unités (le stop ne fait que ~0,30 $, il faut ~160 unités pour risquer 50 $).
 - Or et argent évoluent souvent ensemble : les deux bots peuvent perdre le même jour. Avec trois bots à 0,5 %,
   une mauvaise journée peut coûter 1,5 %.
+
+## Bots 4 à 6 : GBP/USD, Nasdaq 100 et S&P 500, en parallèle
+
+Même règle MACD 1 h, sans aucun réglage, sur trois marchés où elle est restée positive dans les backtests Cubrik
+(13 mois, frais compris) : GBP/USD +3,9 % (profit factor 1,31, baisse max 2,4 %, 101 trades), Nasdaq 100 +3,9 %
+(PF 1,07, baisse max 9,2 %, 185 trades), S&P 500 +2,4 % (PF 1,06, baisse max 6,7 %, 138 trades).
+But : plus de trades par jour sans descendre en unité de temps (le MACD en 15 min ne tient pas, voir `RECHERCHE_20_TRADES.md`).
+Ensemble, ils ajoutent environ 1,6 trade par jour ouvré. L'avantage du Nasdaq et du S&P 500 est faible.
+
+- Installation : coller `PROMPT_BOLT_GBPUSD_US100_US500.md` dans Bolt (un seul prompt pour les 3).
+- Variables (par bot, préfixe `GBPUSD_`, `US100_` ou `US500_`) : `…_BOT_ENABLED`, `…_DRY_RUN`, `…_RISK_PCT`,
+  `…_POINT_VALUE` (compte en USD : 1 ; en EUR : ~0,86) et toute surcharge des paramètres de `bots/<marché>.ts`.
+- cron-job.org : trois tâches de plus, chaque minute, vers `/api/gbpusd-tick`, `/api/us100-tick` et `/api/us500-tick`.
+- Spread max : 3 pips (GBP/USD), 3 points (Nasdaq 100), 1,2 point (S&P 500).
+- Nasdaq 100, S&P 500 et DAX baissent souvent ensemble : trois pertes le même jour sont possibles.
+  Avec six bots à 0,5 %, une très mauvaise journée peut coûter 3 % ; baissez `…_RISK_PCT` si c'est trop.
 
 ## Limites connues
 

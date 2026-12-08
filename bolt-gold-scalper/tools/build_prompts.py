@@ -14,8 +14,19 @@ SOURCES = {
     "silver/config.ts": "silver/config.ts", "silver/runTick.ts": "silver/runTick.ts",
     "netlify/functions/silver-tick.ts": "netlify/functions/silver-tick.ts",
     "supabase/functions/silver-tick/index.ts": "supabase/functions/silver-tick/index.ts",
+    "bots/runBot.ts": "bots/runBot.ts",
+    "bots/gbpusd.ts": "bots/gbpusd.ts",
+    "bots/us100.ts": "bots/us100.ts",
+    "bots/us500.ts": "bots/us500.ts",
+    "netlify/functions/gbpusd-tick.ts": "netlify/functions/gbpusd-tick.ts",
+    "netlify/functions/us100-tick.ts": "netlify/functions/us100-tick.ts",
+    "netlify/functions/us500-tick.ts": "netlify/functions/us500-tick.ts",
+    "supabase/functions/gbpusd-tick/index.ts": "supabase/functions/gbpusd-tick/index.ts",
+    "supabase/functions/us100-tick/index.ts": "supabase/functions/us100-tick/index.ts",
+    "supabase/functions/us500-tick/index.ts": "supabase/functions/us500-tick/index.ts",
 }
-for name in ("PROMPT_BOLT_PARTIE_1.md", "PROMPT_BOLT_PARTIE_2.md", "PROMPT_BOLT_DAX.md", "PROMPT_BOLT_ARGENT.md"):
+for name in ("PROMPT_BOLT_PARTIE_1.md", "PROMPT_BOLT_PARTIE_2.md", "PROMPT_BOLT_DAX.md", "PROMPT_BOLT_ARGENT.md",
+             "PROMPT_BOLT_GBPUSD_US100_US500.md"):
     p = ROOT / name
     text = p.read_text(encoding="utf-8")
     def repl(m):
