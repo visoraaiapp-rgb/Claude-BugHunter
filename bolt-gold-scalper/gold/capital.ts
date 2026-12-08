@@ -100,7 +100,7 @@ export class Capital {
   }
 
   /** Bougies en prix médian (bid+ask)/2, la plus ancienne en premier. */
-  async candles(epic: string, resolution: 'MINUTE' | 'MINUTE_5', max: number): Promise<Candle[]> {
+  async candles(epic: string, resolution: 'HOUR', max: number): Promise<Candle[]> {
     const j = await this.req('GET', `/prices/${encodeURIComponent(epic)}?resolution=${resolution}&max=${max}`);
     const mid = (p: any) => (Number(p?.bid) + Number(p?.ask ?? p?.bid)) / 2;
     return (j.prices || []).map((p: any) => ({
@@ -127,7 +127,7 @@ export class Capital {
       }));
   }
 
-  /** Résultats réalisés depuis `fromMs` (transactions de type TRADE sur l'or). */
+  /** Résultats réalisés depuis `fromMs` (transactions de type TRADE sur l'or), du plus ancien au plus récent. */
   async closedTrades(fromMs: number, nameMatch = /gold|xau/i): Promise<{ time: number; pnl: number }[]> {
     const iso = (t: number) => new Date(t).toISOString().slice(0, 19);
     const j = await this.req('GET', `/history/transactions?from=${iso(fromMs)}&to=${iso(Date.now() + 60_000)}`);
@@ -155,12 +155,6 @@ export class Capital {
     const c = await this.confirm(j.dealReference);
     if (c.dealStatus !== 'ACCEPTED') throw new Error(`Ordre refusé : ${c.reason || c.dealStatus}`);
     return { dealId: c.affectedDeals?.[0]?.dealId || c.dealId, level: Number(c.level) };
-  }
-
-  async updateStops(dealId: string, stopLevel: number, profitLevel: number | null) {
-    const body: Record<string, unknown> = { stopLevel };
-    if (profitLevel !== null) body.profitLevel = profitLevel;   // renvoyé pour ne pas perdre le take profit
-    await this.req('PUT', `/positions/${encodeURIComponent(dealId)}`, body);
   }
 
   async close(dealId: string) {
