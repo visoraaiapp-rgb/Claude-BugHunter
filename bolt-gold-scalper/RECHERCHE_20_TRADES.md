@@ -107,3 +107,40 @@ Mêmes conditions : XAU/USD réel en 5 min sur 12 mois, 2,3 points de base de fr
 **Bilan : 14 stratégies de scalping testées en 5 min, aucune rentable après frais.** La seule à l'équilibre (cassure Keltner)
 fait 3 à 4 trades par jour, pas 20. Avec le spread de Capital.com (≈ 1 point de base au lieu de 2,3), elle gagnerait peut-être
 quelques % par an. Mais c'est la meilleure de 14 essais, sur une seule année : ce résultat peut être dû au hasard.
+
+# Stratégie à faire tourner en parallèle du bot or (8 déc. 2026)
+
+Trois stratégies fixées avant les tests, chacune testée telle quelle sur 8 marchés de Capital.com autres que l'or
+(historique Cubrik disponible : environ 13 mois, depuis fin octobre 2025). Risque 0,5 % par trade, frais Cubrik propres à chaque marché.
+
+## A. La règle du bot or (MACD 1 h dans le sens de l'EMA 200, stop 0,7 %, objectif 1,4 %, 48 h max), sans aucun réglage
+
+| Marché | Trades | Gagnants | Profit factor | Résultat | Baisse max |
+|---|---|---|---|---|---|
+| **DAX (GER30 / DE40)** | 145 | 42 % | **1,22** | **+9,6 %** | 4,5 % |
+| Argent (XAG/USD) | 236 | 36 % | 1,08 | +6,4 % | 8,4 % |
+| GBP/USD | 101 | 51 % | 1,31 | +3,9 % | 2,4 % |
+| Nasdaq 100 | 185 | 37 % | 1,07 | +3,9 % | 9,2 % |
+| S&P 500 | 138 | 43 % | 1,06 | +2,4 % | 6,7 % |
+| EUR/USD | 102 | 51 % | 1,05 | +0,6 % | 3,8 % |
+| Pétrole (WTI) | 250 | 32 % | 0,87 | −10,7 % | 11,7 % |
+| USD/JPY | 0 | — | — | — | (taille minimale non atteinte dans le simulateur) |
+
+## B. Cassure du plus haut / plus bas de 20 bougies 4 h dans le sens de l'EMA 200 (stop 1,5 %, objectif 3 %)
+
+Argent +15,3 % (PF 1,48, 106 trades), EUR/USD +1,6 %, pétrole +0,3 %, GBP/USD −1,0 %, Nasdaq −2,5 %, DAX −2,7 %,
+S&P 500 −6,2 %, USD/JPY aucun trade. Positive sur un seul marché nettement : probablement la forte tendance de l'argent
+sur la période, pas un avantage général.
+
+## C. RSI 2 < 10 au-dessus de la moyenne 200 jours (journalier, achat seulement)
+
+Non concluant : la moyenne 200 jours laisse seulement 4 mois de mesure, 0 à 6 trades par marché.
+
+## Lecture
+
+- **La règle MACD 1 h gagne sur 6 marchés sur 7** où elle a tradé, sans aucun réglage : c'est le résultat le plus solide de
+  toute cette recherche, car il ne s'agit pas d'une règle choisie parmi beaucoup d'autres sur un seul marché.
+- **Le DAX est le meilleur candidat pour un second bot** : +9,6 %, baisse max 4,5 %, 9 mois gagnants sur 14,
+  frais faibles (spread du DE40 ≈ 1 à 2 points sur ~26 000).
+- Limites : toujours les mêmes 13 mois ; le DAX et l'or ont donné des résultats proches, mais leurs mauvais mois ne
+  coïncident pas toujours, ce qui est l'intérêt de les combiner.
