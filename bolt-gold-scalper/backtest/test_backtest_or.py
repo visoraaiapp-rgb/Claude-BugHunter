@@ -35,6 +35,11 @@ class TestConfig(unittest.TestCase):
         self.assertEqual((CFG["SL_PCT"], CFG["TP_PCT"], CFG["MAX_HOLD_H"], CFG["TREND_EMA"]), (0.7, 1.4, 48, 200))
         self.assertEqual((CFG["MACD_FAST"], CFG["MACD_SLOW"], CFG["MACD_SIGNAL"]), (12, 26, 9))
 
+    def test_lit_config_dax(self):
+        c = bt.load_config(Path(__file__).resolve().parent.parent / "dax" / "config.ts")
+        self.assertEqual((c["EPIC"], c["MAX_SPREAD"], c["SL_PCT"], c["TP_PCT"]), ("DE40", 4.0, 0.7, 1.4))
+        self.assertEqual(bt.apply_overrides(c, ["DAX_RISK_PCT=0.25"])["RISK_PCT"], 0.25)
+
     def test_surcharges(self):
         c = bt.apply_overrides(CFG, ["GOLD_SL_PCT=0.5", "TP_PCT=1"])
         self.assertEqual((c["SL_PCT"], c["TP_PCT"]), (0.5, 1.0))

@@ -20,7 +20,11 @@ une position sur un autre actif n'est jamais lue ni modifiée. Configuré pour l
 | `tests/gold.test.ts` | 18 tests (`node --test --experimental-strip-types tests/gold.test.ts`) |
 | `backtest/backtest_or.py` | Backtest Python de la même stratégie (voir plus bas) |
 | `PROMPT_BOLT_PARTIE_1.md`, `PROMPT_BOLT_PARTIE_2.md` | Prompt à coller dans Bolt.new : remplace l'ancienne stratégie par celle-ci |
-| `tools/build_prompts.py` | Recopie le code actuel dans les deux prompts après une modification |
+| `dax/config.ts`, `dax/runTick.ts` | **Second bot : DAX (DE40)**, même stratégie, réutilise `gold/` sans le modifier |
+| `netlify/functions/dax-tick.ts`, `supabase/functions/dax-tick/index.ts` | Points d'entrée du bot DAX |
+| `tests/dax.test.ts` | 13 tests du bot DAX |
+| `PROMPT_BOLT_DAX.md` | Prompt Bolt.new pour ajouter le bot DAX à côté du bot or |
+| `tools/build_prompts.py` | Recopie le code actuel dans les prompts après une modification |
 | `RECHERCHE_20_TRADES.md` | Résultats de tous les backtests qui ont mené à cette stratégie |
 
 ## Stratégie
@@ -116,7 +120,8 @@ python3 backtest_or.py --demo                # vérification rapide sur données
 python3 backtest_or.py --csv xauusd_h1.csv   # vos données (M1, M5 ou H1 : regroupées en 1 h)
 python3 backtest_or.py --csv xauusd_h1.csv --set SL_PCT=0.5 --set TP_PCT=1
 python3 backtest_or.py --csv xauusd_h1.csv --optimize     # SL/TP optimisés sur 70 %, vérifiés sur les 30 % restants
-python3 -m unittest test_backtest_or.py      # 16 tests du moteur
+python3 -m unittest test_backtest_or.py      # 17 tests du moteur
+python3 backtest_or.py --csv dax_h1.csv --config ../dax/config.ts --spread 1.5   # backtest du DAX
 ```
 
 **Données** (deux ans ou plus conseillés) :
@@ -136,6 +141,21 @@ pertes consécutives et perte max du jour (jour de Paris).
 
 Résultats : résumé dans le terminal (profit factor, espérance en R, drawdown, Sharpe, résultat par mois et par sens),
 et fichiers `resultats/trades.csv`, `equity.csv`, `equity.png`, `resume.json`.
+
+## Second bot : DAX (DE40), en parallèle
+
+Même règle MACD 1 h, appliquée sans réglage au DAX : c'est le meilleur des 8 marchés testés
+(backtest Cubrik sur 13 mois : **+9,6 %**, profit factor 1,22, baisse max 4,5 %, 145 trades ; voir `RECHERCHE_20_TRADES.md`).
+
+- Installation : coller `PROMPT_BOLT_DAX.md` dans Bolt **après** le bot or (il réutilise `src/gold/` sans le modifier).
+- Variables : `DAX_BOT_ENABLED`, `DAX_DRY_RUN`, `DAX_RISK_PCT`, `DAX_POINT_VALUE` (compte en EUR : 1 ; en USD : ~1,16) et toute surcharge `DAX_…`.
+  Les identifiants `CAPITAL_*`, `CAPITAL_ENV=live` et `CRON_SECRET` sont partagés avec le bot or.
+- cron-job.org : une **seconde tâche** chaque minute vers `https://<votre-site>.netlify.app/api/dax-tick`, même en-tête `x-cron-secret`.
+- Les deux bots sont indépendants : chacun sa position, ses limites journalières (−2 %, 4 pertes d'affilée) et son coupe-circuit.
+  Les risques s'additionnent : avec 0,5 % chacun, une journée où les deux touchent leur stop coûte 1 %. Commencez à 0,25 % par bot.
+- Taille minimale : le stop fait ~180 points. Si le solde est trop petit pour la taille minimale du DE40, le bot répond `skip`
+  et indique le solde nécessaire.
+- Spread max 4 points : pas d'entrée la nuit ou à l'ouverture quand le spread s'élargit.
 
 ## Limites connues
 
