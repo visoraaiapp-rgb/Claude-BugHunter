@@ -45,8 +45,18 @@ test('copy : retournement et fermeture', () => {
   const mine = [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01 }];
   const flip = planCopy({ copy: copyCfg(), leaderPositions: [{ coin: 'BTC', size: -2, value: 2e5 }], leaderFills: [{ coin: 'BTC', time: now - 1e3, dir: 'Long > Short' }], mine, now });
   assert.deepEqual(flip.map((x) => [x.type, x.dir]), [['close', 1], ['open', -1]]);
-  const flat = planCopy({ copy: copyCfg(), leaderPositions: [], leaderFills: [], mine, now });
+  // le leader a vraiment clôturé il y a 1 min : on ferme
+  const flat = planCopy({ copy: copyCfg(), leaderPositions: [], leaderFills: [{ coin: 'BTC', time: now - 60e3, dir: 'Close Long' }], mine, now });
   assert.deepEqual(flat.map((x) => x.type), ['close']);
+  // aucune position du leader mais aucune clôture récente (lecture manquée, trade manuel…) : on garde
+  const keep = planCopy({ copy: copyCfg(), leaderPositions: [], leaderFills: [], mine, now });
+  assert.deepEqual(keep.map((x) => x.type), ['skip']);
+  assert.match(keep[0].reason, /conservée/);
+  const old = planCopy({ copy: copyCfg(), leaderPositions: [], leaderFills: [{ coin: 'BTC', time: now - 10 * 60e3, dir: 'Close Long' }], mine, now });
+  assert.deepEqual(old.map((x) => x.type), ['skip']);
+  // une clôture d'un portefeuille qui n'est pas suivi ne compte pas
+  const other = planCopy({ copy: copyCfg({ leaders: [LEADER] }), leaderPositions: [], leaderFills: [{ coin: 'BTC', time: now - 1e3, dir: 'Close Long', leader: '0x' + 'cd'.repeat(20) }], mine, now });
+  assert.deepEqual(other.map((x) => x.type), ['skip']);
   const same = planCopy({ copy: copyCfg(), leaderPositions: [{ coin: 'BTC', size: 1, value: 1e5 }], leaderFills: [], mine, now });
   assert.equal(same.length, 0);
 });
@@ -75,7 +85,8 @@ function fakeCapital(log) {
 }
 const deps = (log) => ({
   hlState: async () => ({ positions: [{ coin: 'BTC', size: 1, value: 1e5 }] }),
-  hlFills: async () => fresh,
+  hlFills: async () => [...fresh, { coin: 'ETH', time: now - 30e3, dir: 'Close Short' }],
+  hlOrders: async () => [],
   capital: fakeCapital(log),
 });
 const ENV = { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' };
@@ -140,4 +151,57 @@ test('CapitalClient : session, en-têtes et confirmation d\'ordre', async () => 
   assert.equal(calls[1][2].CST, 'cst');
   await assert.rejects(c.request('GET', '/nope'), /error.not-found/);
   assert.match(new CapitalClient({ ...ENV, CAPITAL_ENV: 'live' }, fake).base, /\/\/api-capital/);
+});
+
+test('TP/SL du leader : lecture des ordres et transposition', async () => {
+  const { leaderStops } = await import('../js/smartmoney.js');
+  const { copyStops } = await import('../lib/server.js');
+  const pos = { coin: 'BTC', size: 1, value: 100000 };
+  const orders = [
+    { coin: 'BTC', side: -1, triggerPx: 95000, kind: 'sl' },
+    { coin: 'BTC', side: -1, triggerPx: 110000, kind: 'tp' },
+    { coin: 'ETH', side: -1, triggerPx: 1, kind: 'sl' },
+  ];
+  const r = leaderStops(pos, orders);
+  assert.equal(r.slRatio, 0.95);
+  assert.equal(r.tpRatio, 1.1);
+  const lv = copyStops({ stopsMode: 'leader' }, { dir: 1, price: 50000, ...r, decimals: 1 });
+  assert.deepEqual(lv, { stopLevel: 47500, profitLevel: 55000 });
+  // short : stop au-dessus, objectif en dessous
+  const s = leaderStops({ coin: 'BTC', size: -1, value: -100000 }, [{ coin: 'BTC', side: 1, triggerPx: 104000, kind: 'sl' }, { coin: 'BTC', side: 1, triggerPx: 90000, kind: 'tp' }]);
+  assert.deepEqual(copyStops({ stopsMode: 'leader' }, { dir: -1, price: 100, ...s, decimals: 2 }), { stopLevel: 104, profitLevel: 90 });
+  // pas d'ordres chez le leader : repli sur les % fixes ; mode 'none' : rien
+  assert.deepEqual(copyStops({ stopsMode: 'leader', slPct: 2 }, { dir: 1, price: 100, decimals: 2 }), { stopLevel: 98 });
+  assert.deepEqual(copyStops({ stopsMode: 'none', slPct: 2 }, { dir: 1, price: 100, ...r }), {});
+});
+
+test('runCopy : ouvre avec le TP/SL du leader et aligne les positions existantes', async () => {
+  const log = [];
+  const d = {
+    hlState: async () => ({ positions: [{ coin: 'BTC', size: 1, value: 1e5 }, { coin: 'ETH', size: -10, value: -2e4 }] }),
+    hlFills: async () => fresh,
+    hlOrders: async () => [
+      { coin: 'BTC', side: -1, triggerPx: 90000, kind: 'sl' },
+      { coin: 'ETH', side: 1, triggerPx: 2100, kind: 'sl' },
+    ],
+    capital: {
+      ...fakeCapital(log),
+      positions: async () => [{ dealId: 'D9', epic: 'ETHUSD', dir: -1, size: 1, bid: 1999, offer: 2000, stopLevel: 2500 }],
+      updateStops: async (id, s) => { log.push(['stops', id, s]); return true; },
+    },
+  };
+  const r = await runCopy({ copy: copyCfg({ dryRun: false }) }, { env: ENV, now, deps: d });
+  assert.deepEqual(log[0], ['open', { epic: 'BTCUSD', dir: 1, size: 0.002, stopLevel: 45000 }]);
+  assert.deepEqual(log[1], ['stops', 'D9', { stopLevel: 2100 }]);
+  assert.ok(r.actions.some((a) => a.type === 'stops' && a.done));
+});
+
+test('runCopy : TP/SL refusés → position ouverte quand même, sans eux', async () => {
+  const log = [];
+  let n = 0;
+  const d = { ...deps(log), hlOrders: async () => [{ coin: 'BTC', side: -1, triggerPx: 90000, kind: 'sl' }] };
+  d.capital = { ...d.capital, positions: async () => [], open: async (o) => { n++; if (o.stopLevel) throw new Error('invalid stop level distance'); log.push(['open', o]); return { dealId: 'X' }; } };
+  const r = await runCopy({ copy: copyCfg({ dryRun: false }) }, { env: ENV, now, deps: d });
+  assert.equal(n, 2);
+  assert.match(r.actions.find((a) => a.type === 'open').note, /sans eux/);
 });

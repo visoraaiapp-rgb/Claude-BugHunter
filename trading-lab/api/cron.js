@@ -43,18 +43,43 @@ export default async function handler(req, res) {
       if (manual) cfg.copy = manualCopy(body);
     }
     report.alerts = manual ? [] : (await runAlerts(cfg)).map((a) => a.text);
-    const copy = await runCopy(cfg, { forceDry: dry });
-    report.copy = { ...copy, messages: copy.actions.map((a) => describeAction(a, copy.mode)) };
-    if (copy.error) report.copy.messages.push(`⚠️ Copy-trading : ${copy.error}`);
+    if (!dry) for (const text of report.alerts) await telegram(text).catch(() => false);
 
-    if (!dry) {
-      // une erreur persistante se répète à chaque minute : en automatique, on ne la signale
-      // qu'à :00 et :30 pour ne pas inonder Telegram ; les ordres réussis partent toujours.
-      const remind = manual || new Date().getUTCMinutes() % 30 === 0;
-      const acts = copy.actions.filter((a) => a.type !== 'skip' && (!a.error || remind));
-      const notify = [...report.alerts, ...acts.map((a) => describeAction(a, copy.mode))];
-      if (copy.error && remind) notify.push(`⚠️ Copy-trading : ${copy.error}`);
-      for (const text of notify) await telegram(text).catch(() => false);
+    // Plusieurs passes par appel (cron-job.org n'appelle qu'une fois par minute) : un trade
+    // du leader est copié en ~10-20 s au lieu d'une minute. Le tout tient dans les 30 s
+    // accordées par cron-job.org.
+    const passes = scheduled ? Math.min(3, Math.max(1, Math.floor(+cfg.copy?.passes || 1))) : 1;
+    const start = Date.now();
+    const remind = manual || new Date().getUTCMinutes() % 30 === 0;
+    report.passes = [];
+    for (let i = 0; i < passes; i++) {
+      if (i > 0) {
+        const at = (i * 30000) / passes; // 2 passes : 0 s et 15 s ; 3 passes : 0, 10 et 20 s
+        const wait = at - (Date.now() - start);
+        if (Date.now() - start + Math.max(0, wait) > 22000) break;
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      }
+      const copy = await runCopy(cfg, { forceDry: dry });
+      const messages = copy.actions.map((a) => describeAction(a, copy.mode));
+      if (copy.error) messages.push(`⚠️ Copy-trading : ${copy.error}`);
+      if (i === 0) report.copy = { ...copy, messages };
+      else {
+        // seules les actions réelles des passes suivantes sont ajoutées au rapport
+        const acts = copy.actions.filter((a) => a.type !== 'skip');
+        report.copy.actions.push(...acts);
+        report.copy.messages.push(...acts.map((a) => describeAction(a, copy.mode)));
+      }
+      report.passes.push({ at: Date.now() - start, actions: copy.actions.filter((a) => a.type !== 'skip').length });
+
+      if (!dry) {
+        // une erreur persistante se répète à chaque minute : en automatique, on ne la signale
+        // qu'à :00 et :30 (et une seule fois) ; les ordres réussis partent toujours.
+        const acts = copy.actions.filter((a) => a.type !== 'skip' && (!a.error || (remind && i === 0)));
+        const notify = acts.map((a) => describeAction(a, copy.mode));
+        if (copy.error && remind && i === 0) notify.push(`⚠️ Copy-trading : ${copy.error}`);
+        for (const text of notify) await telegram(text).catch(() => false);
+      }
+      if (copy.error || copy.status !== 'ok') break;
     }
     res.status(200).json(report);
   } catch (e) {

@@ -150,7 +150,20 @@ position par marché, il suit la **majorité** des leaders positionnés sur ce m
 **Taille et protection :**
 - **Montant fixe** ou **selon la conviction du leader** : 10 % de son compte engagé = montant de base, jusqu'à ×3
   (réglable) quand il engage beaucoup plus, ×0,25 au minimum. Toujours sous le plafond.
-- **Stop-loss**, **take-profit** et **stop suiveur** en % du prix d'entrée, envoyés avec chaque ordre Capital.com.
+- **TP / SL identiques aux leaders** (par défaut) : le serveur lit les ordres take-profit et stop-loss posés par le
+  leader sur Hyperliquid, les transpose à la même distance du prix sur Capital.com à l'ouverture, puis les réaligne
+  (5 positions max. par passage) si le leader les déplace. Si le leader n'en a pas, repli sur les % ci-dessous ;
+  si Capital.com refuse les niveaux (distance minimale), la position est ouverte sans eux et c'est signalé.
+- Mode **pourcentages fixes** : **stop-loss**, **take-profit** et **stop suiveur** en % du prix d'entrée. Mode **aucun**.
+
+**Clôtures :** une position copiée n'est fermée que si un leader suivi **vient réellement de clôturer** ce marché
+(exécution de clôture de moins de 3 minutes) ou s'il **se retourne**. Une position sans leader en face mais sans
+clôture récente (lecture Hyperliquid manquée, trade passé à la main, réglage différent) est **conservée**.
+
+**Réactivité :** cron-job.org appelle le serveur une fois par minute ; chaque appel fait 1 à 3 vérifications
+(« Réactivité » : toutes les 60, 30 ou 20 s). Une copie strictement instantanée n'est pas possible sans serveur
+permanent ; le délai typique est de 10 à 30 s. À l'activation, les autres tâches cron-job.org qui appellent aussi
+`/api/cron` (anciennes tâches, autres réglages) sont mises en pause : elles pouvaient fermer les positions.
 
 **Journal de performance** : résultats réels du compte (gains et pertes réalisés, frais de nuit) par marché sur 7, 30
 ou 90 jours, comparés à la copie théorique du leader sur la même période.

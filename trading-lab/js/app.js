@@ -11,7 +11,7 @@ import {
 import { simulateCopy, copyScore, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2026-12-05b · copy-trading multi-leaders';
+const APP_VERSION = '2026-12-09 · clôtures corrigées, TP/SL des leaders';
 
 // ================================================================= utilitaires
 
@@ -1033,7 +1033,7 @@ function initTheme() {
 // ================================================================= COPY-TRADING
 
 const CP_FIELDS = ['cp-enabled', 'cp-dry', 'cp-leaders', 'cp-minagree', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead', 'cp-join',
-  'cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing'];
+  'cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-stops', 'cp-passes'];
 
 function parseMarkets(text) {
   const out = {};
@@ -1080,6 +1080,8 @@ function copySettings() {
     slPct: Math.max(0, +$('#cp-sl').value || 0),
     tpPct: Math.max(0, +$('#cp-tp').value || 0),
     trailing: $('#cp-trailing').checked,
+    stopsMode: $('#cp-stops').value,
+    passes: Math.min(3, Math.max(1, +$('#cp-passes').value || 2)),
   };
 }
 
@@ -1093,10 +1095,18 @@ function syncSizingUI() {
   const parts = [conv
     ? `Le leader engage 10 % de son compte → ${a} $ ; 20 % → ${Math.min(a * 2, a * m)} $ ; jusqu'à ${a * m} $ (×${m}), jamais moins de ${a / 4} $, toujours sous le plafond.`
     : `${a} $ par trade, quelle que soit la taille de la position du leader.`];
-  parts.push(sl ? `Stop ${$('#cp-trailing').checked ? 'suiveur ' : ''}à ${sl} % de l'entrée.` : 'Aucun stop-loss : la sortie dépend uniquement du leader.');
-  if (tp) parts.push(`Objectif à +${tp} %.`);
+  const mode = $('#cp-stops').value;
+  if (mode === 'leader') {
+    parts.push('Chaque position copiée reprend le take-profit et le stop-loss posés par le leader (même distance au prix), et ils sont réalignés s\'il les déplace.'
+      + (sl || tp ? ` Si le leader n'en a pas : ${[sl && `stop à ${sl} %`, tp && `objectif à +${tp} %`].filter(Boolean).join(', ')}.` : ' Si le leader n\'en a pas, la sortie suit sa clôture.'));
+  } else if (mode === 'fixed') {
+    parts.push(sl ? `Stop ${$('#cp-trailing').checked ? 'suiveur ' : ''}à ${sl} % de l'entrée.` : 'Aucun stop-loss : la sortie dépend uniquement du leader.');
+    if (tp) parts.push(`Objectif à +${tp} %.`);
+  } else parts.push('Aucun TP/SL : la position est fermée quand le leader clôture.');
+  parts.push('Une position n\'est fermée que si le leader clôture vraiment (ou se retourne), jamais à cause d\'une lecture manquée.');
   $('#cp-sizing-hint').textContent = parts.join(' ');
-  $('#cp-trailing').disabled = !sl;
+  $('#cp-trailing').disabled = !sl || mode === 'none';
+  for (const id of ['#cp-sl', '#cp-tp']) $(id).disabled = mode === 'none';
 }
 
 // ---------------------------------------------------- plafond par trade
@@ -1605,11 +1615,15 @@ async function diagnose() {
         else {
           const mine = d.mine.find((m) => m.epic === p.epic);
           const act = (c.actions || []).find((a) => a.epic === p.epic && a.type !== 'close');
-          if (mine && mine.dir === p.dir) add('ok', `${label} → déjà copié sur ${esc(p.epic)}.`);
+          const lst = [p.slRatio && `SL ${((p.slRatio - 1) * 100).toFixed(1)} %`, p.tpRatio && `TP ${((p.tpRatio - 1) * 100).toFixed(1)} %`].filter(Boolean).join(' · ');
+          if (mine && mine.dir === p.dir) add('ok', `${label} → déjà copié sur ${esc(p.epic)}.`, lst ? `TP/SL du leader : ${lst}.` : '');
           else if (act?.type === 'skip') add('warn', `${label} → non copié : ${esc(act.reason)}.`, /plus de/.test(act.reason) ? 'Normal : seules les positions récentes sont copiées. Pour rattraper les positions déjà ouvertes, utilise « Lancer le copy-trading » avec la case « Copier dès maintenant… » cochée.' : '');
           else if (act?.error) add('bad', `${label} → ordre impossible : ${esc(act.error)}.`, /minimum/.test(act.error) ? 'Augmente le montant par trade.' : /fermé|CLOSED/i.test(act.error) ? 'Marché fermé (horaires de bourse) : l\'ordre partira à la réouverture si la position est encore récente.' : '');
           else if (act?.type === 'open') add('ok', `${label} → serait copié maintenant (${esc(p.epic)}${act.size ? `, taille ${act.size}` : ''}).`);
         }
+      }
+      for (const a of (c.actions || []).filter((x) => x.type === 'skip' && /conservée/.test(x.reason || ''))) {
+        add('warn', `Ta position ${esc(a.epic)} est conservée : aucun leader n'y est en position, mais aucune clôture récente.`, 'Elle se fermera par son TP/SL, ou ferme-la à la main sur Capital.com si tu ne veux plus la garder.');
       }
     }
   } catch (e) {
@@ -1689,7 +1703,8 @@ async function setupBg({ silent = false } = {}) {
     `<div class="pills"><span class="pill ${r.mode === 'réel' && r.env === 'live' ? 'live' : 'ok'}">Copy-trading : ${esc(modeTxt)}</span>
       <span class="pill">${r.markets} marché(s)</span><span class="pill">${r.wallets} portefeuille(s) surveillé(s)</span>
       <span class="pill ${r.telegram ? 'ok' : 'off'}">${r.telegram ? 'Telegram configuré' : 'Telegram absent'}</span></div>
-     <p class="muted">Appelle <code>${esc(r.url)}</code>. Clique sur « Vérifier les exécutions » dans 1 à 2 minutes.</p>`, 'good')
+     <p class="muted">Appelle <code>${esc(r.url)}</code> ${r.passes > 1 ? `avec ${r.passes} vérifications par minute` : 'chaque minute'}. Clique sur « Vérifier les exécutions » dans 1 à 2 minutes.</p>
+     ${r.pausedDuplicates?.length ? `<p>⏸ ${r.pausedDuplicates.length} autre(s) tâche(s) qui appelai(en)t aussi le serveur avec d'autres réglages mise(s) en pause : ${r.pausedDuplicates.map(esc).join(', ')}.</p>` : ''}`, 'good')
     + (warns.length ? outCard('À vérifier', warns.map((x) => `<p>${x}</p>`).join(''), 'warn') : '');
   out.innerHTML = html;
   if (!silent) setTimeout(() => { if (!document.hidden) checkBg().catch(() => {}); }, 90e3);
@@ -1721,6 +1736,7 @@ async function checkBg() {
     `<div class="hist">${hist.map((h) => `<div class="row-kv"><span>${dt(h.at)}</span>
       <b class="${h.ok ? 'pos' : 'neg'}">${h.ok ? 'OK' : 'ÉCHEC'} · HTTP ${h.httpStatus ?? '—'}</b>
       <span class="muted">${esc(histHint(h) || `${h.duration ?? '—'} ms`)}</span></div>`).join('') || '<p class="muted">Pas encore d\'exécution : patiente une minute.</p>'}</div>
+     ${r.duplicates?.length ? `<p class="neg">⚠️ ${r.duplicates.length} autre(s) tâche(s) active(s) appelle(nt) aussi le serveur (${r.duplicates.map(esc).join(', ')}) : leurs réglages peuvent fermer tes positions. Clique sur « Activer le fonctionnement 24h/24 » pour les mettre en pause.</p>` : ''}
      <p class="muted">Serveur : ${r.env === 'live' ? 'compte RÉEL' : 'compte démo'}${r.capital ? '' : ' · identifiants Capital.com absents'}${r.telegram ? '' : ' · Telegram absent'}.</p>`,
     lastOk === false ? 'bad' : 'good');
 }
@@ -1861,6 +1877,8 @@ function initCopy() {
     if (saved.sizing) $('#cp-sizing').value = saved.sizing;
     for (const [id, k] of [['cp-maxmult', 'maxMult'], ['cp-sl', 'slPct'], ['cp-tp', 'tpPct']]) if (saved[k] !== undefined) $(`#${id}`).value = saved[k];
     $('#cp-trailing').checked = !!saved.trailing;
+    if (saved.stopsMode) $('#cp-stops').value = saved.stopsMode;
+    if (saved.passes) $('#cp-passes').value = String(saved.passes);
   }
   $('#cp-secret').value = store.get('cronSecret', '');
   initCap();
@@ -1883,7 +1901,8 @@ function initCopy() {
     try { await navigator.clipboard.writeText(key); toast('Clé générée et copiée : colle-la dans CRON_SECRET'); } catch { toast('Clé générée dans le champ « Vérifier »'); }
   });
   $('#cp-status').addEventListener('click', (e) => busy(e.target, checkStatus));
-  for (const id of ['cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-amount']) $(`#${id}`).addEventListener('input', syncSizingUI);
+  for (const id of ['cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-amount', 'cp-stops']) $(`#${id}`).addEventListener('input', syncSizingUI);
+  for (const id of ['cp-stops', 'cp-passes']) $(`#${id}`).addEventListener('change', () => { saveCopy(); syncSizingUI(); });
   $('#cp-sizing').addEventListener('change', () => { syncSizingUI(); saveCopy(); });
   $('#cp-trailing').addEventListener('change', saveCopy);
   syncSizingUI();

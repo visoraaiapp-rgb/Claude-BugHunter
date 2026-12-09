@@ -37,8 +37,18 @@ export class CronJobClient {
 
   /** Tâche Trading Lab existante pour cette URL (ou null). */
   async find(url) {
+    return (await this.findAll(url)).job;
+  }
+
+  /**
+   * La tâche Trading Lab et les autres tâches actives qui appellent aussi /api/cron
+   * (anciennes tâches manuelles…) : deux tâches avec des réglages différents se contredisent.
+   */
+  async findAll(url) {
     const { jobs = [] } = await this.request('GET', '/jobs');
-    return jobs.find((j) => j.url === url) || jobs.find((j) => j.title === JOB_TITLE) || null;
+    const job = jobs.find((j) => j.url === url && j.title === JOB_TITLE) || jobs.find((j) => j.url === url) || jobs.find((j) => j.title === JOB_TITLE) || null;
+    const duplicates = jobs.filter((j) => j !== job && j.enabled && /\/api\/cron(\?|$)/.test(String(j.url || '')));
+    return { job, duplicates };
   }
 
   async history(jobId) {
