@@ -332,6 +332,20 @@ SOL=SOLUSD</textarea>
             </select>
           </label>
           <label id="cp-maxmult-wrap">Multiplicateur max. <input id="cp-maxmult" type="number" value="3" min="1" max="10" step="0.5"></label>
+          <label>TP / SL copiés
+            <select id="cp-stops">
+              <option value="leader">Comme le leader</option>
+              <option value="fixed">% fixes</option>
+              <option value="none">Aucun</option>
+            </select>
+          </label>
+          <label>Vérification
+            <select id="cp-passes">
+              <option value="3">Toutes les 20 s</option>
+              <option value="2" selected>Toutes les 30 s</option>
+              <option value="1">Toutes les 60 s</option>
+            </select>
+          </label>
           <label>Stop-loss (%) <input id="cp-sl" type="number" value="0" min="0" max="50" step="0.5"></label>
           <label>Take-profit (%) <input id="cp-tp" type="number" value="0" min="0" max="500" step="0.5"></label>
         </div>

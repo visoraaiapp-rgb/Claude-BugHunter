@@ -88,6 +88,9 @@ export class CapitalClient {
       size: +p.size,
       level: +p.level,
       upl: p.upl !== undefined ? +p.upl : null,
+      stopLevel: p.stopLevel !== undefined && p.stopLevel !== null ? +p.stopLevel : null,
+      profitLevel: p.profitLevel !== undefined && p.profitLevel !== null ? +p.profitLevel : null,
+      trailing: !!p.trailingStop,
       bid: +m.bid,
       offer: +m.offer,
     }));
@@ -163,6 +166,19 @@ export class CapitalClient {
     const c = await this.confirm(j.dealReference);
     if (c.dealStatus !== 'ACCEPTED') throw new Error(`Ordre refusé par Capital.com : ${c.reason || c.dealStatus}`);
     return { dealId: c.affectedDeals?.[0]?.dealId || c.dealId, level: +c.level, size: +c.size };
+  }
+
+  /** Modifie le stop-loss et/ou le take-profit d'une position ouverte. */
+  async updateStops(dealId, { stopLevel, profitLevel }) {
+    const body = {};
+    if (stopLevel) body.stopLevel = stopLevel;
+    if (profitLevel) body.profitLevel = profitLevel;
+    const j = await this.request('PUT', `/positions/${encodeURIComponent(dealId)}`, body);
+    if (j.dealReference) {
+      const c = await this.confirm(j.dealReference);
+      if (c.dealStatus && c.dealStatus !== 'ACCEPTED') throw new Error(`Modification refusée : ${c.reason || c.dealStatus}`);
+    }
+    return true;
   }
 
   async close(dealId) {

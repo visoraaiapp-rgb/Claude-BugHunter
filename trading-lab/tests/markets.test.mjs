@@ -78,6 +78,7 @@ test('runCopy : positions HIP-3 lues sur leur plateforme', async () => {
   const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, leader: LEADER, joinExisting: true, markets: { 'xyz:GOLD': 'GOLD' } } }, {
     env: {}, now: Date.now(),
     deps: {
+      hlOrders: async () => [],
       hlState: async (_a, dex = '') => { asked.push(dex); return { positions: dex === 'xyz' ? [{ coin: 'xyz:GOLD', size: 2, value: 8000 }] : [] }; },
       hlFills: async () => [],
     },
@@ -146,6 +147,7 @@ test('runCopy : la valeur de l\'ordre envoyé reste sous le plafond', async () =
   const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, dryRun: false, leader: LEADER, joinExisting: true, amountUsd: 100, capUsd: 100, markets: { BTC: 'BTCUSD' } } }, {
     env: { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, now: Date.now(),
     deps: {
+      hlOrders: async () => [],
       hlState: async () => ({ positions: [{ coin: 'BTC', size: 1, value: 1e5 }] }),
       hlFills: async () => [],
       capital: { positions: async () => [], market: async () => ({ status: 'TRADEABLE', bid: 5e4, offer: 5e4, minSize: 0.001, maxSize: 10 }), open: async (o) => { log.push(o); return {}; } },
@@ -212,6 +214,7 @@ test('runCopy : stop-loss envoyé avec l\'ordre et taille selon la conviction', 
   await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, dryRun: false, leader: LEADER, joinExisting: true, amountUsd: 100, sizing: 'conviction', slPct: 5, markets: { BTC: 'BTCUSD' } } }, {
     env: { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, now: Date.now(),
     deps: {
+      hlOrders: async () => [],
       hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 4, value: 2e5 }] }),
       hlFills: async () => [],
       capital: { positions: async () => [], market: async () => ({ status: 'TRADEABLE', bid: 5e4, offer: 5e4, minSize: 0.001, maxSize: 10, decimals: 1 }), open: async (o) => { sent.push(o); return {}; } },
@@ -276,6 +279,7 @@ test('runCopy multi-leaders : fraîcheur par leader, leader illisible sans clôt
   const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, dryRun: false, leaders: [LEADER, L2], markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' } } }, {
     env: { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, now,
     deps: {
+      hlOrders: async () => [],
       hlState: async (addr) => {
         if (addr === L2) throw new Error('timeout');
         return { accountValue: 1e6, positions: [{ coin: 'BTC', size: 1, value: 5e4 }] };
@@ -292,4 +296,17 @@ test('runCopy multi-leaders : fraîcheur par leader, leader illisible sans clôt
   assert.deepEqual(sent, ['BTCUSD']); // ouverture récente d'un leader lisible
   assert.deepEqual(closed, []); // L2 illisible : ETH n'est pas fermé par erreur
   assert.equal(r.diag.leaderErrors.length, 1);
+});
+
+test('CronJobClient : repère les autres tâches actives qui appellent /api/cron', async () => {
+  const jobs = [
+    { jobId: 1, url: 'https://x.app/api/cron', title: 'Trading Lab — alertes et copy-trading', enabled: true },
+    { jobId: 2, url: 'https://x.app/api/cron?dry=0', title: 'ancienne', enabled: true },
+    { jobId: 3, url: 'https://old.vercel.app/api/cron', title: 'vieux déploiement', enabled: false },
+    { jobId: 4, url: 'https://autre.site/ping', title: 'autre', enabled: true },
+  ];
+  const c = new CronJobClient('K', async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ jobs }) }));
+  const r = await c.findAll('https://x.app/api/cron');
+  assert.equal(r.job.jobId, 1);
+  assert.deepEqual(r.duplicates.map((j) => j.jobId), [2]);
 });

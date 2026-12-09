@@ -119,6 +119,44 @@ export async function hlState(address, dex = '') {
   };
 }
 
+/**
+ * Ordres déclencheurs ouverts d'un compte (take-profit / stop-loss attachés aux positions).
+ * `side` : sens de l'ordre (1 achat, -1 vente) ; `kind` : 'tp', 'sl' ou '' si non précisé.
+ */
+export async function hlTriggerOrders(address, dex = '') {
+  const rows = await hlPost(dex ? { type: 'frontendOpenOrders', user: address, dex } : { type: 'frontendOpenOrders', user: address });
+  return (Array.isArray(rows) ? rows : [])
+    .filter((o) => o.isTrigger || +o.triggerPx > 0)
+    .map((o) => ({
+      coin: dex && !String(o.coin).includes(':') ? `${dex}:${o.coin}` : o.coin,
+      side: o.side === 'B' ? 1 : -1,
+      triggerPx: +o.triggerPx,
+      kind: /take profit/i.test(o.orderType || '') ? 'tp' : /stop/i.test(o.orderType || '') ? 'sl' : '',
+    }))
+    .filter((o) => o.triggerPx > 0);
+}
+
+/**
+ * Take-profit et stop-loss d'une position du leader, exprimés en rapport au prix actuel
+ * (ex. slRatio 0,95 = stop 5 % sous le prix), pour les transposer sur Capital.com.
+ */
+export function leaderStops(position, orders) {
+  const dir = Math.sign(position.size);
+  const mark = Math.abs(position.value / position.size);
+  if (!dir || !(mark > 0)) return {};
+  const closing = orders.filter((o) => o.coin === position.coin && o.side === -dir);
+  const below = closing.filter((o) => o.triggerPx < mark && o.kind !== (dir > 0 ? 'tp' : 'sl'));
+  const above = closing.filter((o) => o.triggerPx > mark && o.kind !== (dir > 0 ? 'sl' : 'tp'));
+  const nearestBelow = below.sort((a, b) => b.triggerPx - a.triggerPx)[0];
+  const nearestAbove = above.sort((a, b) => a.triggerPx - b.triggerPx)[0];
+  const sl = dir > 0 ? nearestBelow : nearestAbove;
+  const tp = dir > 0 ? nearestAbove : nearestBelow;
+  return {
+    slRatio: sl ? sl.triggerPx / mark : undefined,
+    tpRatio: tp ? tp.triggerPx / mark : undefined,
+  };
+}
+
 export async function hlFills(address, startTime) {
   const body = startTime
     ? { type: 'userFillsByTime', user: address, startTime, aggregateByTime: true }

@@ -39,7 +39,7 @@ export default async function handler(req, res) {
   };
   try {
     const cj = new CronJobClient(req.headers['x-cronjob-key'] || process.env.CRONJOB_API_KEY);
-    const job = await cj.find(url);
+    const { job, duplicates } = await cj.findAll(url);
 
     if (body.action === 'setup') {
       const config = parseConfig(body.config || {});
@@ -56,8 +56,13 @@ export default async function handler(req, res) {
       const def = buildJob({ url, secret: process.env.CRON_SECRET, bypass, config, enabled: true });
       if (def.extendedData.body.length > 60000) throw new Error('Configuration trop volumineuse : réduis le nombre de marchés ou de portefeuilles.');
       const r = await cj.upsert(def, job?.jobId);
+      // une seule tâche doit piloter le copy-trading : les doublons sont mis en pause
+      const paused = [];
+      for (const d of duplicates) {
+        if (await cj.upsert({ enabled: false }, d.jobId).then(() => true, () => false)) paused.push(d.title || d.url);
+      }
       res.status(200).json({
-        ...server, ...r, enabled: true, bypass: Boolean(bypass),
+        ...server, ...r, enabled: true, bypass: Boolean(bypass), pausedDuplicates: paused, passes: config.copy.passes, stopsMode: config.copy.stopsMode,
         mode: config.copy.enabled ? tradingMode(config.copy) : 'désactivé',
         leaders: config.copy.leaders.length, markets: Object.keys(config.copy.markets).length, capUsd: effectiveCap(config.copy), wallets: config.alerts.wallets.length,
       });
@@ -71,11 +76,12 @@ export default async function handler(req, res) {
     }
     // status
     if (!job) {
-      res.status(200).json({ ...server, job: null });
+      res.status(200).json({ ...server, job: null, duplicates: duplicates.map((d) => d.title || d.url) });
       return;
     }
     res.status(200).json({
       ...server,
+      duplicates: duplicates.map((d) => d.title || d.url),
       job: { jobId: job.jobId, enabled: job.enabled, lastStatus: job.lastStatus, lastExecution: (job.lastExecution || 0) * 1000, nextExecution: (job.nextExecution || 0) * 1000 },
       history: await cj.history(job.jobId).catch(() => []),
     });
