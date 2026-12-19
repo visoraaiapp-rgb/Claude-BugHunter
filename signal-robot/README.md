@@ -105,6 +105,20 @@ Ajoute `ANTHROPIC_API_KEY` dans `.env`. L'IA ne déclenche **jamais** un trade s
 Crée un bot avec @BotFather, ajoute-le comme administrateur de ton canal, puis renseigne `TELEGRAM_BOT_TOKEN` et
 `TELEGRAM_CHAT_ID` (`@nom_du_canal` ou l'identifiant numérique). Le bouton « Tester Telegram » vérifie la connexion.
 
+## Résultats du backtest (19/12/2026)
+
+Rapport complet : [`docs/backtest-2026-12-19.md`](docs/backtest-2026-12-19.md). Il porte sur 4 mois en M15 et
+plusieurs années en H1 et H4, pour BTC, ETH, l'or (via PAXG) et l'EUR/USD (via EURUSDT), avec des données Binance et
+des spreads proches de Capital.com.
+
+**Aucune configuration par défaut n'est rentable de façon fiable.** Sans frais, les signaux sont proches du hasard
+(profit factor de 0,87 à 1,11). Une fois le spread payé, toutes les stratégies en M15 perdent nettement, y compris le
+réglage par défaut (scalper M15, TP2). La seule piste légèrement positive est la cassure de range en H1 ou H4, avec un
+profit factor de 1,01 à 1,02 : c'est l'équivalent du point mort, et elle n'est positive que sur 1 ou 2 marchés sur 4.
+**N'active pas le mode automatique sur le compte réel avec ces réglages.**
+
+Pour relancer le backtest : `python3 scripts/fetch-binance.py /tmp/bougies` puis `node scripts/backtest-report.mjs /tmp/bougies rapport.md`.
+
 ## Tests
 
 ```bash
