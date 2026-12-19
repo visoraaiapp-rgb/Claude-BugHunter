@@ -57,6 +57,7 @@ import { cache } from "../../cache.js";
 import { fetcher } from "../../utils/next/fetcher.js";
 import { normalize } from "./normalize.js";
 import { exchangeCodeMapCCXT } from "../../client/constants.js";
+import { createCapitalcom } from "../capitalcom/index.js";
 
 export class CCXTExchange implements IExchange {
   public isPaper = false;
@@ -84,10 +85,15 @@ export class CCXTExchange implements IExchange {
     const ccxtClassName = exchangeCodeMapCCXT[exchangeCode];
 
     // If the exchange is listed in the `pro` object, it does support sockets.
-    this.ccxt =
-      ccxtClassName in pro
-        ? new pro[ccxtClassName as keyof typeof pro](ccxtCredentials)
-        : new exchanges[ccxtClassName](ccxtCredentials);
+    if (ccxtClassName === "capitalcom") {
+      // Capital.com n'est pas dans CCXT : connecteur maison compatible.
+      this.ccxt = createCapitalcom(ccxtCredentials) as unknown as Exchange;
+    } else {
+      this.ccxt =
+        ccxtClassName in pro
+          ? new pro[ccxtClassName as keyof typeof pro](ccxtCredentials)
+          : new exchanges[ccxtClassName](ccxtCredentials);
+    }
 
     this.ccxt.fetchImplementation = fetcher; // #57
     // #88 Fixes: 'e instanceof this.AbortError' is not an object

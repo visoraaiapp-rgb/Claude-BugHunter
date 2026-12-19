@@ -18519,6 +18519,7 @@ const _ee = "changeFormType",
     COINBASE: "COINBASE",
     GATEIO: "GATEIO",
     BITGET: "BITGET",
+    CAPITALCOM: "CAPITALCOM",
   },
   Sf = { Real: "Real", Demo: "Demo", Paper: "Paper" };
 var Vb = ((c) => ((c.Buy = "buy"), (c.Sell = "sell"), c))(Vb || {});
@@ -46775,7 +46776,8 @@ const Oke = (c) => {
                         ],
                       })
                     : null,
-                  n ? P.jsx(zt, { xs: 12, children: P.jsx(EG, {}) }) : null,
+                  g.exchangeCode === bc.CAPITALCOM && !g.isPaperAccount ? P.jsx(zt, { xs: 12, children: P.jsx(Ct, { level: "body-sm", children: "Capital.com : Clé API = clé générée dans Paramètres > Intégrations API ; Clé secrète = e-mail de connexion Capital.com ; Mot de passe = mot de passe personnalisé de la clé API. Le compte doit être en mode netting (hedging désactivé). Testez d'abord avec un compte démo." }) }) : null,
+                  n || (g.exchangeCode === bc.CAPITALCOM && !g.isPaperAccount) ? P.jsx(zt, { xs: 12, children: P.jsx(EG, {}) }) : null,
                   P.jsx(zt, {
                     container: !0,
                     spacing: 2,
@@ -46914,7 +46916,8 @@ const Cke = (c) => {
                         ],
                       })
                     : null,
-                  r ? P.jsx(zt, { xs: 12, children: P.jsx(EG, {}) }) : null,
+                  y.exchangeCode === bc.CAPITALCOM && !y.isPaperAccount ? P.jsx(zt, { xs: 12, children: P.jsx(Ct, { level: "body-sm", children: "Capital.com : Clé API = clé générée dans Paramètres > Intégrations API ; Clé secrète = e-mail de connexion Capital.com ; Mot de passe = mot de passe personnalisé de la clé API. Le compte doit être en mode netting (hedging désactivé). Testez d'abord avec un compte démo." }) }) : null,
+                  r || (y.exchangeCode === bc.CAPITALCOM && !y.isPaperAccount) ? P.jsx(zt, { xs: 12, children: P.jsx(EG, {}) }) : null,
                   P.jsx(zt, {
                     container: !0,
                     spacing: 2,
@@ -235406,6 +235409,11 @@ const oNe = {
 };
 function dNe(c) {
   const e = oNe[c];
+  if (!e || !aT[e])
+    return {
+      setSandboxMode() {},
+      watchOHLCV: () => new Promise(() => {}),
+    };
   return new aT[e]();
 }
 function cNe(c, e) {

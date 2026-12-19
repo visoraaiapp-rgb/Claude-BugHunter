@@ -20,6 +20,7 @@ export const ExchangeCode = {
   COINBASE: "COINBASE",
   GATEIO: "GATEIO",
   BITGET: "BITGET",
+  CAPITALCOM: "CAPITALCOM",
 } as const;
 
 export type ExchangeCode = (typeof ExchangeCode)[keyof typeof ExchangeCode];

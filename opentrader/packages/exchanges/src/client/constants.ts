@@ -11,7 +11,7 @@ import { ExchangeCode } from "@opentrader/types";
 /**
  * Map exchange code to CCXT instance class name
  */
-export const exchangeCodeMapCCXT: Record<ExchangeCode, keyof typeof ccxt> = {
+export const exchangeCodeMapCCXT: Record<ExchangeCode, keyof typeof ccxt | "capitalcom"> = {
   [ExchangeCode.OKX]: "okx",
   [ExchangeCode.BYBIT]: "bybit",
   [ExchangeCode.BITGET]: "bitget",
@@ -19,4 +19,6 @@ export const exchangeCodeMapCCXT: Record<ExchangeCode, keyof typeof ccxt> = {
   [ExchangeCode.KRAKEN]: "kraken",
   [ExchangeCode.COINBASE]: "coinbase",
   [ExchangeCode.GATEIO]: "gateio",
+  // Connecteur maison (CCXT ne gère pas Capital.com) : voir exchanges/capitalcom
+  [ExchangeCode.CAPITALCOM]: "capitalcom",
 };

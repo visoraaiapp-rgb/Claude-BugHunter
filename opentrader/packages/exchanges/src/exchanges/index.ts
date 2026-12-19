@@ -10,6 +10,7 @@ export const exchanges: Record<ExchangeCode, ReturnType<typeof createExchange>> 
   [ExchangeCode.KRAKEN]: createExchange(ExchangeCode.KRAKEN),
   [ExchangeCode.COINBASE]: createExchange(ExchangeCode.COINBASE),
   [ExchangeCode.GATEIO]: createExchange(ExchangeCode.GATEIO),
+  [ExchangeCode.CAPITALCOM]: createExchange(ExchangeCode.CAPITALCOM),
 } as const;
 
 export { exchangeCodeMapCCXT };
