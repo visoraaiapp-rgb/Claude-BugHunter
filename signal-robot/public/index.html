@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signal Robot · Capital.com</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">◆ Signal Robot</div>
+  <div id="envBadge" class="badge">…</div>
+  <div id="botBadge" class="badge">Robot arrêté</div>
+  <div class="spacer"></div>
+  <button id="panicBtn" class="danger" title="Arrête le robot et ferme ses positions">⛔ Arrêt d'urgence</button>
+</header>
+
+<nav id="tabs">
+  <button data-tab="dash" class="active">Tableau de bord</button>
+  <button data-tab="signals">Signaux</button>
+  <button data-tab="chart">Graphique</button>
+  <button data-tab="robot">Robot</button>
+  <button data-tab="backtest">Backtest</button>
+  <button data-tab="journal">Journal</button>
+</nav>
+
+<main>
+  <!-- Tableau de bord -->
+  <section id="tab-dash" class="tab active">
+    <div class="grid kpis" id="kpis"></div>
+    <div class="card">
+      <div class="card-head"><h2>Positions ouvertes sur Capital.com</h2><button id="refreshPos">Actualiser</button></div>
+      <div id="positions" class="table-wrap"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Derniers signaux</h2><button id="scanBtn">Scanner maintenant</button></div>
+      <div id="dashSignals" class="feed"></div>
+    </div>
+  </section>
+
+  <!-- Signaux -->
+  <section id="tab-signals" class="tab">
+    <div class="card"><p class="muted">Flux des signaux émis à la clôture des bougies (aucun repaint). « Simuler » ouvre un trade fictif, « Exécuter » envoie l'ordre à Capital.com après confirmation.</p></div>
+    <div id="signalsFeed" class="feed"></div>
+  </section>
+
+  <!-- Graphique -->
+  <section id="tab-chart" class="tab">
+    <div class="card toolbar">
+      <select id="chartEpic"></select>
+      <select id="chartTf"></select>
+      <select id="chartStrategy"></select>
+      <button id="chartLoad">Afficher</button>
+      <button id="aiBtn">🤖 Analyse IA</button>
+    </div>
+    <div class="card"><div id="chart"></div><div id="chartInfo" class="muted"></div></div>
+    <div class="card" id="aiBox" hidden><h2>Analyse IA</h2><pre id="aiText"></pre></div>
+  </section>
+
+  <!-- Robot -->
+  <section id="tab-robot" class="tab">
+    <div class="card">
+      <h2>Mode de fonctionnement</h2>
+      <div class="modes">
+        <label><input type="radio" name="mode" value="signals"> <b>Signaux seuls</b><br><span class="muted">Alertes à l'écran et sur Telegram, aucun ordre.</span></label>
+        <label><input type="radio" name="mode" value="paper"> <b>Simulation</b><br><span class="muted">Trades fictifs suivis sur les prix réels.</span></label>
+        <label><input type="radio" name="mode" value="auto"> <b>Automatique</b><br><span class="muted">Ordres réellement envoyés à Capital.com.</span></label>
+      </div>
+      <div id="liveBox" class="warn" hidden>
+        <b>Compte RÉEL.</b> En mode automatique, le robot ouvrira des positions avec ton argent, sans te demander.
+        Tape <code>JE CONFIRME</code> pour l'autoriser : <input id="liveConfirm" placeholder="JE CONFIRME">
+      </div>
+      <div class="row">
+        <button id="startBtn" class="primary">▶ Démarrer le robot</button>
+        <button id="stopBtn">■ Arrêter</button>
+        <span id="robotState" class="muted"></span>
+      </div>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <h2>Stratégie</h2>
+        <label>Stratégie <select id="sStrategy"></select></label>
+        <p id="sStrategyDesc" class="muted"></p>
+        <label>Unité de temps <select id="sTf"></select></label>
+        <label>Take-profit envoyé <select id="sTarget"><option value="1">TP1</option><option value="2">TP2</option><option value="3">TP3</option></select></label>
+        <label class="check"><input type="checkbox" id="sBreakeven"> Stop au prix d'entrée quand TP1 est atteint</label>
+        <details><summary>Paramètres avancés</summary><div id="paramsBox" class="params"></div></details>
+      </div>
+      <div class="card">
+        <h2>Gestion du risque</h2>
+        <label>Taille <select id="rSizing"><option value="risk">% du capital risqué</option><option value="fixed">Taille fixe</option></select></label>
+        <label>Risque par trade (%) <input id="rRiskPct" type="number" step="0.1" min="0.01" max="5"></label>
+        <label>Taille fixe <input id="rFixedSize" type="number" step="0.01" min="0"></label>
+        <label>Valeur max. d'une position <input id="rMaxNotional" type="number" step="100" min="0"></label>
+        <label>Positions simultanées max. <input id="rMaxPositions" type="number" min="1" max="20"></label>
+        <label>Perte journalière max. (%) <input id="rMaxDailyLossPct" type="number" step="0.5" min="0.1" max="20"></label>
+        <label>Trades par jour max. <input id="rMaxTradesPerDay" type="number" min="1" max="100"></label>
+        <label>Spread max. (× ATR) <input id="rMaxSpreadAtr" type="number" step="0.05" min="0.01"></label>
+        <label>Pause par marché (min) <input id="rCooldownMin" type="number" min="0"></label>
+        <label>Capital de simulation <input id="sPaperBalance" type="number" min="100"></label>
+      </div>
+    </div>
+
+    <div class="grid two">
+      <div class="card">
+        <h2>Marchés surveillés</h2>
+        <div id="watchlist"></div>
+        <div class="row"><input id="searchInput" placeholder="Rechercher : gold, tesla, eurusd…"><button id="searchBtn">Rechercher</button></div>
+        <div id="searchResults"></div>
+      </div>
+      <div class="card">
+        <h2>IA et notifications</h2>
+        <p id="aiStatus" class="muted"></p>
+        <label class="check"><input type="checkbox" id="sAiReview"> Commentaire IA sur chaque signal</label>
+        <label class="check"><input type="checkbox" id="sAiFilter"> N'exécuter que les signaux validés par l'IA</label>
+        <label>Confiance IA minimale <input id="sAiMinConfidence" type="number" min="0" max="100"></label>
+        <p id="tgStatus" class="muted"></p>
+        <label class="check"><input type="checkbox" id="sTelegram"> Publier les signaux sur Telegram</label>
+        <button id="tgTest">Tester Telegram</button>
+      </div>
+    </div>
+    <div class="row"><button id="saveSettings" class="primary">Enregistrer les réglages</button><span id="saveMsg" class="muted"></span></div>
+  </section>
+
+  <!-- Backtest -->
+  <section id="tab-backtest" class="tab">
+    <div class="card toolbar">
+      <select id="btEpic"></select>
+      <select id="btTf"></select>
+      <select id="btStrategy"></select>
+      <select id="btTarget"><option value="1">TP1</option><option value="2" selected>TP2</option><option value="3">TP3</option></select>
+      <label class="check"><input type="checkbox" id="btBe" checked> Break-even</label>
+      <button id="btRun" class="primary">Lancer le backtest</button>
+    </div>
+    <div class="card"><p class="muted">Sur les 1000 dernières bougies Capital.com. Entrée à l'ouverture suivante, spread médian payé, SL prioritaire si SL et TP sont touchés dans la même bougie. Résultats en R (1 R = la perte au stop).</p></div>
+    <div id="btResult"></div>
+  </section>
+
+  <!-- Journal -->
+  <section id="tab-journal" class="tab">
+    <div class="card"><h2>Trades du robot</h2><div id="tradesTable" class="table-wrap"></div></div>
+    <div class="card"><h2>Activité</h2><div id="logBox" class="log"></div></div>
+  </section>
+</main>
+
+<footer class="muted">Outil d'aide à la décision, pas un conseil en investissement. Les CFD sont des produits à effet de levier : la majorité des comptes de particuliers perdent de l'argent. Aucun signal ne garantit un gain.</footer>
+
+<div id="toast"></div>
+<script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
