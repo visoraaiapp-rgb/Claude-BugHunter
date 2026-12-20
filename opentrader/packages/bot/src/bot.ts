@@ -226,7 +226,11 @@ export class Bot {
     this.setupInterval();
   }
 
-  async stop() {
+  /**
+   * @param options.keepEnabled - arrêt dû à l'extinction du serveur : le bot reste
+   * marqué actif pour être relancé automatiquement au prochain démarrage.
+   */
+  async stop(options: { keepEnabled?: boolean } = {}) {
     logger.info(
       `Stopping bot [${this.bot.id} - ${this.bot.name}]. Running tasks: ${this.queue.running()}, Pending tasks: ${this.queue.length()}`,
     );
@@ -253,7 +257,7 @@ export class Bot {
     // Mark the bot as disabled
     this.bot = await xprisma.bot.custom.update({
       where: { id: this.bot.id },
-      data: { enabled: false, processing: false },
+      data: options.keepEnabled ? { processing: false } : { enabled: false, processing: false },
       include: { exchangeAccount: true },
     });
 

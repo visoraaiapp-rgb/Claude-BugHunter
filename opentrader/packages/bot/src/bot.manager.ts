@@ -65,12 +65,12 @@ export class BotManager {
    * Stop all bots gracefully.
    * Does execute "stop" command on each bot, and then sets the bot status as disabled.
    */
-  async stopAll() {
+  async stopAll(options: { keepEnabled?: boolean } = {}) {
     if (this.bots.length === 0) return;
 
     logger.info(`Stopping ${this.bots.length} bots gracefully…`);
     for (const bot of this.bots) {
-      await bot.stop();
+      await bot.stop(options);
       logger.info(`Bot stopped [id=${bot.bot.id} name=${bot.bot.name}]`);
     }
 

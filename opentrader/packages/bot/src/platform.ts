@@ -16,6 +16,10 @@ import { OrderEvent, OrdersStream } from "./streams/orders.stream.js";
 import { BotManager } from "./bot.manager.js";
 import { TradeManager } from "./trade.manager.js";
 
+function autoRestartEnabled() {
+  return process.env.AUTO_RESTART_BOTS !== "false";
+}
+
 export class Platform {
   private ordersStream: OrdersStream;
   private marketStream: MarketsStream;
@@ -41,16 +45,47 @@ export class Platform {
     if (customStrategiesPath) await this.loadCustomStrategies(customStrategiesPath);
 
     await this.removeDeprecatedExchanges();
+
+    // Bots actifs avant l'arrêt du serveur (veille, mise à jour, plantage) :
+    // ils seront relancés une fois la plateforme prête.
+    const botsToRestart = autoRestartEnabled()
+      ? await xprisma.bot.custom.findMany({ where: { enabled: true }, select: { id: true, name: true } })
+      : [];
+
     await this.cleanOrphanedBots();
     await this.cleanOrphanedTrades();
     await this.ordersStream.create();
     await this.marketStream.create();
 
     this.unsubscribeFromEventBus = this.subscribeToEventBus();
+
+    if (botsToRestart.length > 0) void this.restartBots(botsToRestart);
+  }
+
+  /**
+   * Relance les bots qui tournaient avant le redémarrage du serveur.
+   * Désactivable avec AUTO_RESTART_BOTS=false.
+   */
+  private async restartBots(bots: Array<{ id: number; name: string }>) {
+    logger.info(`[Processor] Restarting ${bots.length} bot(s) that were running before the shutdown…`);
+    for (const { id, name } of bots) {
+      // Jusqu'à 3 tentatives : la plateforme d'échange peut être momentanément injoignable.
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await this.botManager.start(id);
+          logger.info(`[Processor] Bot restarted [id=${id} name=${name}]`);
+          break;
+        } catch (err) {
+          logger.error(err, `[Processor] Unable to restart bot [id=${id} name=${name}] (attempt ${attempt}/3)`);
+          if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 30_000));
+        }
+      }
+    }
   }
 
   async shutdown() {
-    await this.botManager.stopAll();
+    // Les bots restent marqués actifs pour être relancés au prochain démarrage.
+    await this.botManager.stopAll({ keepEnabled: autoRestartEnabled() });
     this.tradeManager.destroy();
 
     await this.ordersStream.destroy();
