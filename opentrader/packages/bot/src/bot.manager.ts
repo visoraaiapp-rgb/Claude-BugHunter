@@ -14,7 +14,11 @@ export class BotManager {
     private tradeManager: TradeManager,
   ) {}
 
-  async start(id: number) {
+  /**
+   * @param options.resume - relance automatique après redémarrage du serveur : en cas
+   *   d'échec, les ordres déjà placés sont conservés et le bot reste actif.
+   */
+  async start(id: number, options: { resume?: boolean } = {}) {
     if (this.bots.some((bot) => bot.bot.id === id)) {
       throw new Error(`Bot with id ${id} is already running`);
     }
@@ -33,11 +37,15 @@ export class BotManager {
       logger.warn(
         `An error occurred while starting the bot [id=${bot.bot.id} name=${bot.bot.name}]. Error: ${err}. Stopping...`,
       );
-      await bot.stop();
+      await bot.stop({ keepEnabled: options.resume });
       logger.info(`Bot [id=${bot.bot.id} name=${bot.bot.name}] has been stopped`);
 
       throw err; // broadcast the error to tRPC
     }
+  }
+
+  isRunning(id: number) {
+    return this.bots.some((bot) => bot.bot.id === id);
   }
 
   async stop(id: number) {

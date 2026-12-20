@@ -451,3 +451,18 @@ describe("capitalcom : stop-loss garanti obligatoire", () => {
     expect(bodies[2]).toMatchObject({ guaranteedStop: true, stopDistance: 30 });
   });
 });
+
+describe("capitalcom : prix d'exécution manquant", () => {
+  it("récupère le prix de la position quand la confirmation ne le donne pas", async () => {
+    const { client } = createClient((call) => {
+      if (call.url.pathname === "/api/v1/positions" && call.method === "POST") return { body: { dealReference: "o_np" } };
+      if (call.url.pathname === "/api/v1/confirms/o_np") {
+        return { body: { dealStatus: "ACCEPTED", dealId: "d-np", affectedDeals: [{ dealId: "pos-np" }] } };
+      }
+      if (call.url.pathname === "/api/v1/positions/pos-np") return { body: { position: { level: 46900.5 } } };
+      return undefined;
+    });
+    const order = await client.createMarketOrder("BTC/USD", "buy", 0.01);
+    expect(order.average).toBe(46900.5);
+  });
+});

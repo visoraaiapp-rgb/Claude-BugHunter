@@ -946,6 +946,7 @@ export class capitalcom {
       );
       const confirm = await this.waitConfirm(dealReference);
       const now = Date.now();
+      const fillPrice = confirm.level || (await this.findFillPrice(market, confirm)) || price;
       const order: TrackedOrder = {
         id: confirm.dealId ?? dealReference,
         epic: market.id,
@@ -953,8 +954,8 @@ export class capitalcom {
         side: direction === "SELL" ? "sell" : "buy",
         type: "market",
         amount: confirm.size ?? amount,
-        price: confirm.level ?? price,
-        average: confirm.level ?? price,
+        price: fillPrice,
+        average: fillPrice,
         timestamp: parseCapitalDate(confirm.date) ?? now,
         lastTradeTimestamp: parseCapitalDate(confirm.date) ?? now,
         status: "closed",
@@ -1065,6 +1066,19 @@ export class capitalcom {
     return { guaranteedStop: true, stopDistance: Number(rounded.toFixed(step ? decimalsOf(step) : 8)) };
   }
 
+  /** Prix d'exécution d'un ordre au marché quand la confirmation ne le donne pas. */
+  private async findFillPrice(market: CapitalMarket, confirm: Confirm): Promise<number | undefined> {
+    for (const deal of confirm.affectedDeals ?? []) {
+      const data = await this.request<{ position?: { level?: number } }>(
+        "GET",
+        `/api/v1/positions/${encodeURIComponent(deal.dealId)}`,
+      ).catch(() => undefined);
+      if (data?.position?.level) return data.position.level;
+    }
+    const ticker = await this.fetchTicker(market.symbol).catch(() => undefined);
+    return confirm.direction === "SELL" ? ticker?.bid : ticker?.ask;
+  }
+
   createMarketOrder(symbol: string, side: string, amount: number, price?: number, params?: Record<string, any>) {
     return this.createOrder(symbol, "market", side, amount, price, params);
   }
@@ -1163,7 +1177,12 @@ export class capitalcom {
     const position = (positions.positions ?? []).find((p) => p.position.workingOrderId === id)?.position;
 
     const executed = activities.find((a) => a.status === "EXECUTED" || a.type === "POSITION");
-    const level = position?.level ?? executed?.details?.level ?? tracked?.price;
+    let level = position?.level || executed?.details?.level || tracked?.average || tracked?.price;
+    if (!level && (executed || tracked)) {
+      // Dernier recours : prix actuel (approximation) plutôt qu'un prix nul.
+      const symbol = tracked?.symbol || (executed?.epic && this.marketsById[executed.epic]?.symbol);
+      if (symbol) level = (await this.fetchTicker(symbol).catch(() => undefined))?.last;
+    }
 
     if (!tracked && level === undefined) {
       throw new OrderNotFound(`Capital.com : ordre ${id} introuvable`);

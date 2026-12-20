@@ -24,6 +24,7 @@ export class Platform {
   private ordersStream: OrdersStream;
   private marketStream: MarketsStream;
   private unsubscribeFromEventBus = () => {};
+  private stopped = false;
   private botManager: BotManager;
   private tradeManager: TradeManager;
 
@@ -52,8 +53,13 @@ export class Platform {
       ? await xprisma.bot.custom.findMany({ where: { enabled: true }, select: { id: true, name: true } })
       : [];
 
-    await this.cleanOrphanedBots();
-    await this.cleanOrphanedTrades();
+    const restartIds = botsToRestart.map((bot: { id: number }) => bot.id);
+    if (restartIds.length > 0) {
+      // Reprise : ni annulation des ordres, ni détachement des trades en cours.
+      await xprisma.bot.updateMany({ where: { id: { in: restartIds } }, data: { processing: false } });
+    }
+    await this.cleanOrphanedBots(restartIds);
+    await this.cleanOrphanedTrades(restartIds);
     await this.ordersStream.create();
     await this.marketStream.create();
 
@@ -68,22 +74,30 @@ export class Platform {
    */
   private async restartBots(bots: Array<{ id: number; name: string }>) {
     logger.info(`[Processor] Restarting ${bots.length} bot(s) that were running before the shutdown…`);
-    for (const { id, name } of bots) {
-      // Jusqu'à 3 tentatives : la plateforme d'échange peut être momentanément injoignable.
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          await this.botManager.start(id);
-          logger.info(`[Processor] Bot restarted [id=${id} name=${name}]`);
-          break;
-        } catch (err) {
-          logger.error(err, `[Processor] Unable to restart bot [id=${id} name=${name}] (attempt ${attempt}/3)`);
-          if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 30_000));
-        }
+    await Promise.all(bots.map((bot) => this.restartBot(bot)));
+  }
+
+  /**
+   * Réessaie jusqu'à ce que la plateforme d'échange réponde (délai croissant, max 5 min).
+   * Abandonne si l'utilisateur a arrêté le bot entre-temps.
+   */
+  private async restartBot({ id, name }: { id: number; name: string }) {
+    for (let attempt = 1; !this.stopped; attempt++) {
+      try {
+        await this.botManager.start(id, { resume: true });
+        logger.info(`[Processor] Bot restarted [id=${id} name=${name}]`);
+        return;
+      } catch (err) {
+        logger.error(err, `[Processor] Unable to restart bot [id=${id} name=${name}] (attempt ${attempt})`);
       }
+      await new Promise((resolve) => setTimeout(resolve, Math.min(30_000 * attempt, 300_000)).unref());
+      const bot = await xprisma.bot.findUnique({ where: { id }, select: { enabled: true } });
+      if (!bot?.enabled || this.botManager.isRunning(id)) return;
     }
   }
 
   async shutdown() {
+    this.stopped = true;
     // Les bots restent marqués actifs pour être relancés au prochain démarrage.
     await this.botManager.stopAll({ keepEnabled: autoRestartEnabled() });
     this.tradeManager.destroy();
@@ -115,9 +129,9 @@ export class Platform {
    * Stops enabled bots gracefully.
    * Does execute "stop" command on each bot, and then sets the bot status as disabled.
    */
-  async stopEnabledBots() {
+  async stopEnabledBots(excludeIds: number[] = []) {
     const bots = await xprisma.bot.custom.findMany({
-      where: { OR: [{ enabled: true }, { processing: true }] },
+      where: { OR: [{ enabled: true }, { processing: true }], id: { notIn: excludeIds } },
       include: { exchangeAccount: true },
     });
     if (bots.length === 0) return;
@@ -161,31 +175,33 @@ export class Platform {
    * This is necessary because the previous process might have been interrupted,
    * and there are open orders that need to be closed on the exchange.
    */
-  async cleanOrphanedBots() {
+  async cleanOrphanedBots(excludeIds: number[] = []) {
     const anyBotEnabled = await xprisma.bot.custom.findFirst({
-      where: { OR: [{ enabled: true }, { processing: true }] },
+      where: { OR: [{ enabled: true }, { processing: true }], id: { notIn: excludeIds } },
     });
 
     if (anyBotEnabled) {
       logger.warn(`[Processor] The previous process was interrupted, there are orphaned bots. Performing cleanup…`);
-      await this.stopEnabledBots();
+      await this.stopEnabledBots(excludeIds);
     }
   }
 
   /**
    * Cleans up trades left in an inconsistent state, e.g. from unexpected bot shutdowns.
    */
-  async cleanOrphanedTrades() {
-    const tradesCount = await xprisma.smartTrade.count({
-      where: { ref: { not: null } },
-    });
+  async cleanOrphanedTrades(excludeBotIds: number[] = []) {
+    const where = {
+      ref: { not: null },
+      OR: [{ botId: null }, { botId: { notIn: excludeBotIds } }],
+    };
+    const tradesCount = await xprisma.smartTrade.count({ where });
 
     if (tradesCount > 0) {
       logger.warn(
         `Found ${tradesCount} orphaned trades. This usually happens if the bot was stopped unexpectedly or crashed.`,
       );
       const result = await xprisma.smartTrade.updateMany({
-        where: { ref: { not: null } },
+        where,
         data: { ref: null },
       });
 

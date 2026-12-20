@@ -261,9 +261,13 @@ export class Bot {
       include: { exchangeAccount: true },
     });
 
-    // Exec "stop" on the strategy fn
-    const botProcessor = new BotProcessing(this.bot);
-    await botProcessor.processStopCommand();
+    // Exec "stop" on the strategy fn.
+    // Arrêt dû à l'extinction du serveur : on laisse les ordres en place sur la
+    // plateforme d'échange, le bot les reprendra au redémarrage.
+    if (!options.keepEnabled) {
+      const botProcessor = new BotProcessing(this.bot);
+      await botProcessor.processStopCommand();
+    }
 
     const t1 = Date.now();
     const duration = Math.round(t1 - t0);
