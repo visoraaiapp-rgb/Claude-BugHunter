@@ -11,6 +11,7 @@ import { BotProcessing } from "./processing/index.js";
 import { eventBus } from "@opentrader/event-bus";
 import { ExchangeCode, MarketEvent } from "@opentrader/types";
 import { EventEmitter } from "node:events";
+import { OrderNotFound } from "ccxt";
 import { MarketsStream } from "./streams/markets.stream.js";
 import { OrderEvent, OrdersStream } from "./streams/orders.stream.js";
 import { BotManager } from "./bot.manager.js";
@@ -25,6 +26,7 @@ export class Platform {
   private marketStream: MarketsStream;
   private unsubscribeFromEventBus = () => {};
   private stopped = false;
+  private orphanedOrdersTimer?: NodeJS.Timeout;
   private botManager: BotManager;
   private tradeManager: TradeManager;
 
@@ -66,6 +68,53 @@ export class Platform {
     this.unsubscribeFromEventBus = this.subscribeToEventBus();
 
     if (botsToRestart.length > 0) void this.restartBots(botsToRestart);
+
+    // Ordres restés ouverts sur la plateforme alors qu'aucun bot ne les suit plus.
+    void this.cancelOrphanedOrders();
+    this.orphanedOrdersTimer = setInterval(() => void this.cancelOrphanedOrders(), 30 * 60_000);
+    this.orphanedOrdersTimer.unref();
+  }
+
+  /**
+   * Annule chez l'échange les ordres « Placed » des trades de bots détachés (ref = null).
+   * Ces trades ne sont plus suivis par aucun bot : leurs ordres ne seraient jamais gérés.
+   * Les trades manuels (sans bot) ne sont pas concernés. Les positions ne sont pas fermées.
+   * En cas d'échec (marché fermé, réseau…), l'ordre reste « Placed » et sera réessayé.
+   */
+  private async cancelOrphanedOrders() {
+    try {
+      const orders = await xprisma.order.findMany({
+        where: {
+          status: "Placed",
+          exchangeOrderId: { not: null },
+          smartTrade: { ref: null, botId: { not: null } },
+        },
+        include: { smartTrade: { include: { exchangeAccount: true } } },
+      });
+      if (orders.length === 0) return;
+
+      logger.warn(`[Processor] Cancelling ${orders.length} orphaned order(s) left open on the exchange…`);
+      for (const order of orders) {
+        if (this.stopped) return;
+        const { symbol, exchangeAccount } = order.smartTrade;
+        const label = `Order { id: ${order.id}, ${order.side} ${order.quantity} ${symbol} @ ${order.price} }`;
+        try {
+          const exchange = exchangeProvider.fromAccount(exchangeAccount as ExchangeAccountWithCredentials);
+          await exchange.cancelLimitOrder({ orderId: order.exchangeOrderId!, symbol });
+          await xprisma.order.update({ where: { id: order.id }, data: { status: "Canceled" } });
+          logger.info(`[Processor] Orphaned order canceled: ${label}`);
+        } catch (err) {
+          if (err instanceof OrderNotFound) {
+            await xprisma.order.update({ where: { id: order.id }, data: { status: "Deleted" } });
+            logger.info(`[Processor] Orphaned order already gone from the exchange: ${label}`);
+          } else {
+            logger.error(err, `[Processor] Unable to cancel orphaned order, will retry later: ${label}`);
+          }
+        }
+      }
+    } catch (err) {
+      logger.error(err, "[Processor] Orphaned orders cleanup failed");
+    }
   }
 
   /**
@@ -98,6 +147,7 @@ export class Platform {
 
   async shutdown() {
     this.stopped = true;
+    clearInterval(this.orphanedOrdersTimer);
     // Les bots restent marqués actifs pour être relancés au prochain démarrage.
     await this.botManager.stopAll({ keepEnabled: autoRestartEnabled() });
     this.tradeManager.destroy();
