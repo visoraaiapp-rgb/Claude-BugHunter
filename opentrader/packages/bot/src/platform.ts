@@ -27,6 +27,7 @@ export class Platform {
   private unsubscribeFromEventBus = () => {};
   private stopped = false;
   private orphanedOrdersTimer?: NodeJS.Timeout;
+  private positionsTimer?: NodeJS.Timeout;
   private botManager: BotManager;
   private tradeManager: TradeManager;
 
@@ -73,6 +74,34 @@ export class Platform {
     void this.cancelOrphanedOrders();
     this.orphanedOrdersTimer = setInterval(() => void this.cancelOrphanedOrders(), 30 * 60_000);
     this.orphanedOrdersTimer.unref();
+
+    setTimeout(() => void this.logPositions(), 60_000).unref(); // après la relance des bots
+    this.positionsTimer = setInterval(() => void this.logPositions(), 60 * 60_000);
+    this.positionsTimer.unref();
+  }
+
+  /** Relevé (lecture seule) des positions ouvertes sur les comptes Capital.com réels. */
+  private async logPositions() {
+    try {
+      const accounts = await xprisma.exchangeAccount.findMany({
+        where: { exchangeCode: ExchangeCode.CAPITALCOM, isPaperAccount: false },
+      });
+      for (const account of accounts) {
+        const exchange = exchangeProvider.fromAccount(account as ExchangeAccountWithCredentials) as unknown as {
+          ccxt: { fetchBalance(): Promise<{ info: { positions: { positions?: any[] } } }> };
+        };
+        const balance = await exchange.ccxt.fetchBalance();
+        const positions = balance.info.positions.positions ?? [];
+        const lines = positions.map(({ position: p, market: m }) =>
+          `${m.epic} ${p.direction} ${p.size} @ ${p.level} (P/L ${p.upl ?? "?"} ${p.currency ?? ""}, ouverte ${p.createdDateUTC ?? "?"}, dealId ${p.dealId})`,
+        );
+        logger.info(
+          `[Positions] [${account.name}] ${positions.length} position(s) ouverte(s)${lines.length ? ":\n  " + lines.join("\n  ") : ""}`,
+        );
+      }
+    } catch (err) {
+      logger.error(err, "[Positions] Relevé des positions impossible");
+    }
   }
 
   /**
@@ -148,6 +177,7 @@ export class Platform {
   async shutdown() {
     this.stopped = true;
     clearInterval(this.orphanedOrdersTimer);
+    clearInterval(this.positionsTimer);
     // Les bots restent marqués actifs pour être relancés au prochain démarrage.
     await this.botManager.stopAll({ keepEnabled: autoRestartEnabled() });
     this.tradeManager.destroy();
