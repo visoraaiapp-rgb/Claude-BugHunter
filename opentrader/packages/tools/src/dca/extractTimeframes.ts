@@ -3,8 +3,9 @@ import type { RuleGroupType } from "react-querybuilder";
 import { BarSize, isIndicatorValue } from "@opentrader/types";
 import { isGroup } from "./utils.js";
 
-export function extractTimeframes(entryConditions: RuleGroupType) {
+export function extractTimeframes(entryConditions: RuleGroupType | undefined) {
   const timeframes: BarSize[] = [];
+  if (!entryConditions?.rules) return timeframes;
 
   for (const rule of entryConditions.rules) {
     if (isGroup(rule)) {

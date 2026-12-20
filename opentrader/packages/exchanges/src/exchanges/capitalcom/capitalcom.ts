@@ -177,6 +177,13 @@ export function parseCapitalDate(value?: string): number | undefined {
 }
 
 /** Nombre de décimales d'un pas (0.001 → 3). */
+/** Arrondit au pas de cotation (prix) ou de taille (quantité) de l'instrument. */
+export function roundToStep(value: number, step?: number): number {
+  if (!step || !Number.isFinite(step) || step <= 0) return value;
+  const decimals = decimalsOf(step);
+  return Number((Math.round(value / step + 1e-9) * step).toFixed(decimals));
+}
+
 function decimalsOf(step: number): number {
   if (!Number.isFinite(step) || step <= 0) return 0;
   const text = step.toString();
@@ -689,14 +696,43 @@ export class capitalcom {
     }
     const epic = await this.epicOf(symbol);
     const max = Math.min(Math.max(limit ?? 100, 1), 1000);
+    const now = Date.now();
 
-    const query: Record<string, unknown> = { resolution: tf.resolution, max };
-    if (since !== undefined) {
-      const to = Math.min(since + max * tf.ms, Date.now());
-      query.from = toCapitalDate(since);
-      if (to > since) query.to = toCapitalDate(to);
+    if (since === undefined) {
+      return this.fetchPrices(epic, { resolution: tf.resolution, max });
     }
 
+    // Rien à récupérer dans le futur (bougie pas encore ouverte).
+    if (since > now - tf.ms) return [];
+
+    // Capital.com refuse les plages trop courtes ou dépassant l'instant présent
+    // (error.invalid.daterange) et renvoie error.prices.not-found si la plage
+    // ne contient aucune bougie (marché fermé). On borne donc la plage, et en
+    // cas de refus on se rabat sur les dernières bougies, filtrées localement.
+    const from = Math.floor(since / 1000) * 1000;
+    const to = Math.min(from + max * tf.ms, Math.floor(now / 1000) * 1000);
+
+    try {
+      const candles = await this.fetchPrices(epic, {
+        resolution: tf.resolution,
+        max,
+        from: toCapitalDate(from),
+        to: toCapitalDate(to),
+      });
+      return candles.filter((c) => c[0]! >= from).slice(0, max);
+    } catch (err) {
+      if (!(err instanceof Error) || !/prices\.not-found|invalid\.daterange|invalid\.from|invalid\.to/.test(err.message)) {
+        throw err;
+      }
+      const latest = await this.fetchPrices(epic, { resolution: tf.resolution, max: 1000 }).catch((fallbackErr) => {
+        if (fallbackErr instanceof Error && /prices\.not-found/.test(fallbackErr.message)) return [] as OHLCV[];
+        throw fallbackErr;
+      });
+      return latest.filter((c) => c[0]! >= from).slice(0, max);
+    }
+  }
+
+  private async fetchPrices(epic: string, query: Record<string, unknown>): Promise<OHLCV[]> {
     type Price = { bid?: number; ask?: number };
     const data = await this.request<{
       prices?: Array<{
@@ -893,7 +929,7 @@ export class capitalcom {
 
     if (type === "market" && stopPrice === undefined) {
       const { dealReference } = await this.request<{ dealReference: string }>("POST", "/api/v1/positions", {
-        body: { epic: market.id, direction, size: amount },
+        body: { epic: market.id, direction, size: roundToStep(amount, market.precision.amount) },
         context: "order",
       });
       const confirm = await this.waitConfirm(dealReference);
@@ -933,7 +969,13 @@ export class capitalcom {
     if (level === undefined) throw new InvalidOrder("Capital.com : prix requis pour un ordre limite / stop");
 
     const { dealReference } = await this.request<{ dealReference: string }>("POST", "/api/v1/workingorders", {
-      body: { epic: market.id, direction, size: amount, level, type: orderType },
+      body: {
+        epic: market.id,
+        direction,
+        size: roundToStep(amount, market.precision.amount),
+        level: roundToStep(level, market.precision.price),
+        type: orderType,
+      },
       context: "order",
     });
     const confirm = await this.waitConfirm(dealReference);

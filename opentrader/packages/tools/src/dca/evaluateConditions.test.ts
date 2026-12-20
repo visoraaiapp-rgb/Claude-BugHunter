@@ -169,3 +169,14 @@ describe("shouldEntry function", () => {
     expect(() => evaluateConditions(invalidConditions, INDICATORS)).toThrowError("Unsupported operator");
   });
 });
+
+describe("evaluateConditions sans condition", () => {
+  it("entre immédiatement quand aucune condition n'est définie", async () => {
+    const { evaluateConditions } = await import("./evaluateConditions.js");
+    const { extractIndicators } = await import("./extractIndicators.js");
+    const { extractTimeframes } = await import("./extractTimeframes.js");
+    expect(evaluateConditions(undefined, {})).toBe(true);
+    expect(extractIndicators(undefined)).toEqual([]);
+    expect(extractTimeframes(undefined)).toEqual([]);
+  });
+});

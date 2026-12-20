@@ -8,7 +8,10 @@ export type IndicatorsValues = Partial<Record<TIndicatorName, Partial<Record<Bar
 /**
  * Decide if Entry Order should be placed based on Entry Conditions.
  */
-export function evaluateConditions(entryConditions: RuleGroupType, indicators: IndicatorsValues) {
+export function evaluateConditions(entryConditions: RuleGroupType | undefined, indicators: IndicatorsValues) {
+  // Aucune condition d'entrée : on entre immédiatement.
+  if (!entryConditions?.rules) return true;
+
   const expressions: boolean[] = [];
 
   for (const rule of entryConditions.rules) {

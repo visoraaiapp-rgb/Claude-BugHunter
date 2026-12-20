@@ -371,3 +371,54 @@ describe("capitalcom close()", () => {
     expect(ticker.last).toBe(11);
   });
 });
+
+describe("capitalcom fetchOHLCV : plages refusées", () => {
+  const candle = (iso: string, v: number) => ({
+    snapshotTimeUTC: iso,
+    openPrice: { bid: v, ask: v },
+    highPrice: { bid: v, ask: v },
+    lowPrice: { bid: v, ask: v },
+    closePrice: { bid: v, ask: v },
+  });
+
+  it("se rabat sur les dernières bougies si la plage est refusée", async () => {
+    const since = Date.now() - 3 * 60_000;
+    const iso = (t: number) => new Date(t).toISOString().slice(0, 19);
+    const { client, calls } = createClient((call) => {
+      if (call.url.pathname !== "/api/v1/prices/BTCUSD") return undefined;
+      if (call.url.searchParams.get("from")) return { status: 400, body: { errorCode: "error.invalid.daterange" } };
+      return {
+        body: {
+          prices: [candle(iso(since - 60_000), 1), candle(iso(since), 2), candle(iso(since + 60_000), 3)],
+        },
+      };
+    });
+    const candles = await client.fetchOHLCV("BTC/USD", "1m", Math.floor(since / 1000) * 1000);
+    expect(candles.map((c) => c[1])).toEqual([2, 3]);
+    expect(calls.filter((c) => c.url.pathname === "/api/v1/prices/BTCUSD")).toHaveLength(2);
+  });
+
+  it("renvoie une liste vide quand aucun prix n'existe", async () => {
+    const { client } = createClient((call) =>
+      call.url.pathname === "/api/v1/prices/BTCUSD"
+        ? { status: 404, body: { errorCode: "error.prices.not-found" } }
+        : undefined,
+    );
+    expect(await client.fetchOHLCV("BTC/USD", "1m", Date.now() - 10 * 60_000)).toEqual([]);
+  });
+
+  it("ne demande rien pour une bougie future", async () => {
+    const { client, calls } = createClient(() => undefined);
+    expect(await client.fetchOHLCV("BTC/USD", "1m", Date.now() + 60_000)).toEqual([]);
+    expect(calls.some((c) => c.url.pathname.startsWith("/api/v1/prices"))).toBe(false);
+  });
+});
+
+describe("roundToStep", () => {
+  it("arrondit au pas de cotation", async () => {
+    const { roundToStep } = await import("./capitalcom.js");
+    expect(roundToStep(46906.57275 * 1.025, 0.01)).toBe(48079.24);
+    expect(roundToStep(0.00225, 0.0001)).toBe(0.0023);
+    expect(roundToStep(3572.444, undefined)).toBe(3572.444);
+  });
+});

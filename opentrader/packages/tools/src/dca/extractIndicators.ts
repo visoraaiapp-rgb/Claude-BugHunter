@@ -4,8 +4,9 @@ import { BarSize, isIndicatorValue, TIndicatorName, TIndicatorOptions } from "@o
 import { isGroup } from "./utils.js";
 
 
-export function extractIndicators(entryConditions: RuleGroupType) {
+export function extractIndicators(entryConditions: RuleGroupType | undefined) {
   const result: Array<[name: TIndicatorName, timeframe: BarSize, options: TIndicatorOptions<any>]> = [];
+  if (!entryConditions?.rules) return result;
 
   for (const rule of entryConditions.rules) {
     if (isGroup(rule)) {
