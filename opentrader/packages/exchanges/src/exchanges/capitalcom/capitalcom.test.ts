@@ -358,3 +358,16 @@ describe("capitalcom", () => {
     expect(balance.BTC).toEqual({ free: 0.5, used: 0, total: 0.5 });
   });
 });
+
+describe("capitalcom close()", () => {
+  it("reste utilisable après close(), comme CCXT", async () => {
+    const { client } = createClient((call) =>
+      call.url.pathname === "/api/v1/markets/GOLD"
+        ? { body: { instrument: { epic: "GOLD" }, snapshot: { bid: 10, offer: 12 } } }
+        : undefined,
+    );
+    await client.close();
+    const ticker = await client.fetchTicker("GOLD/USD");
+    expect(ticker.last).toBe(11);
+  });
+});

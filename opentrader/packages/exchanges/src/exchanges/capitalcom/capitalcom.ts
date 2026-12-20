@@ -262,7 +262,11 @@ export class capitalcom {
   symbols: string[] = [];
 
   private demo = false;
-  private closed = false;
+  /**
+   * Incrémenté à chaque close() : comme CCXT, close() n'interrompt que les
+   * boucles watch* en cours ; l'instance reste utilisable pour les requêtes REST.
+   */
+  private closeGeneration = 0;
   private credentialsResolver?: CredentialsResolver;
   private resolvedCredentials?: ResolvedCredentials;
 
@@ -307,18 +311,13 @@ export class capitalcom {
   }
 
   async close() {
-    this.closed = true;
-    this.resetSession();
+    this.closeGeneration++;
   }
 
   private resetSession() {
     this.cst = undefined;
     this.securityToken = undefined;
     this.loginPromise = undefined;
-  }
-
-  private assertOpen() {
-    if (this.closed) throw new ExchangeClosedByUser("Capital.com : connexion fermée");
   }
 
   // ---------------------------------------------------------------------------
@@ -441,8 +440,6 @@ export class capitalcom {
     path: string,
     options: { body?: unknown; query?: Record<string, unknown>; context?: string } = {},
   ): Promise<T> {
-    this.assertOpen();
-
     for (let attempt = 0; attempt < 2; attempt++) {
       await this.ensureSession();
       const credentials = await this.getCredentials();
@@ -788,9 +785,11 @@ export class capitalcom {
   }
 
   private async waitForNextPoll() {
-    this.assertOpen();
+    const generation = this.closeGeneration;
     await sleep(WATCH_INTERVAL);
-    this.assertOpen();
+    if (generation !== this.closeGeneration) {
+      throw new ExchangeClosedByUser("Capital.com : surveillance arrêtée");
+    }
   }
 
   // ---------------------------------------------------------------------------
