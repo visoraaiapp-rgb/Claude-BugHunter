@@ -422,3 +422,32 @@ describe("roundToStep", () => {
     expect(roundToStep(3572.444, undefined)).toBe(3572.444);
   });
 });
+
+describe("capitalcom : stop-loss garanti obligatoire", () => {
+  it("ajoute un stop garanti quand le compte l'exige", async () => {
+    const bodies: any[] = [];
+    const { client } = createClient((call) => {
+      if (call.url.pathname === "/api/v1/workingorders" && call.method === "POST") {
+        bodies.push(call.body);
+        if (!call.body.guaranteedStop) {
+          return { status: 400, body: { errorCode: "error.vallidation.guaranteed-stop-loss.required" } };
+        }
+        return { body: { dealReference: "o_gsl" } };
+      }
+      if (call.url.pathname === "/api/v1/confirms/o_gsl" || call.url.pathname === "/api/v1/confirms/o_gsl2") {
+        return { body: { dealStatus: "ACCEPTED", dealId: "wo-gsl" } };
+      }
+      return undefined;
+    });
+
+    const order = await client.createLimitOrder("BTC/USD", "buy", 0.01, 100);
+    expect(order.status).toBe("open");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toMatchObject({ guaranteedStop: true, stopDistance: 15 });
+
+    // Ensuite, le stop est ajouté d'office (pas de nouvel échec).
+    await client.createLimitOrder("BTC/USD", "buy", 0.01, 200);
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2]).toMatchObject({ guaranteedStop: true, stopDistance: 30 });
+  });
+});

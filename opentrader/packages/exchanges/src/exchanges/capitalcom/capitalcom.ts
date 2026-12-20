@@ -58,6 +58,12 @@ const TIMEFRAMES: Record<string, { resolution: string; ms: number }> = {
 const MIN_REQUEST_INTERVAL = 120;
 /** Intervalle d'interrogation pour les méthodes watch* (pas de WebSocket ici). */
 const WATCH_INTERVAL = 5_000;
+/**
+ * Distance du stop-loss garanti ajouté quand le compte l'exige
+ * (error.vallidation.guaranteed-stop-loss.required) : 15 % du prix, ou la
+ * distance minimale imposée par l'instrument si elle est plus grande.
+ */
+const GUARANTEED_STOP_PERCENT = 15;
 
 export type CapitalcomCredentials = {
   apiKey?: string;
@@ -114,6 +120,8 @@ type CapitalMarketDetails = {
     maxDealSize?: { value?: number };
     minSizeIncrement?: { value?: number };
     minStepDistance?: { value?: number };
+    minGuaranteedStopDistance?: { unit?: string; value?: number };
+    maxStopOrProfitDistance?: { unit?: string; value?: number };
   };
   snapshot?: {
     marketStatus?: string;
@@ -287,6 +295,8 @@ export class capitalcom {
 
   private marketsPromise?: Promise<Record<string, CapitalMarket>>;
   private hedgingChecked = false;
+  /** Le compte exige un stop-loss garanti sur chaque ordre. */
+  private requiresGuaranteedStop = false;
 
   private orders: Record<string, TrackedOrder> = {};
 
@@ -928,10 +938,12 @@ export class capitalcom {
     await this.assertNettingMode();
 
     if (type === "market" && stopPrice === undefined) {
-      const { dealReference } = await this.request<{ dealReference: string }>("POST", "/api/v1/positions", {
-        body: { epic: market.id, direction, size: roundToStep(amount, market.precision.amount) },
-        context: "order",
-      });
+      const dealReference = await this.submitOrder(
+        "/api/v1/positions",
+        { epic: market.id, direction, size: roundToStep(amount, market.precision.amount) },
+        market,
+        price,
+      );
       const confirm = await this.waitConfirm(dealReference);
       const now = Date.now();
       const order: TrackedOrder = {
@@ -968,16 +980,18 @@ export class capitalcom {
     }
     if (level === undefined) throw new InvalidOrder("Capital.com : prix requis pour un ordre limite / stop");
 
-    const { dealReference } = await this.request<{ dealReference: string }>("POST", "/api/v1/workingorders", {
-      body: {
+    const dealReference = await this.submitOrder(
+      "/api/v1/workingorders",
+      {
         epic: market.id,
         direction,
         size: roundToStep(amount, market.precision.amount),
         level: roundToStep(level, market.precision.price),
         type: orderType,
       },
-      context: "order",
-    });
+      market,
+      level,
+    );
     const confirm = await this.waitConfirm(dealReference);
     const order: TrackedOrder = {
       id: confirm.dealId ?? dealReference,
@@ -993,6 +1007,62 @@ export class capitalcom {
     };
     this.orders[order.id] = order;
     return this.toOrder(order);
+  }
+
+  /**
+   * Envoie l'ordre ; si le compte exige un stop-loss garanti, l'ajoute
+   * (une seule fois refusé, ensuite ajouté d'office).
+   */
+  private async submitOrder(
+    path: string,
+    body: Record<string, unknown>,
+    market: CapitalMarket,
+    referencePrice?: number,
+  ): Promise<string> {
+    const send = async (withStop: boolean) => {
+      const payload = withStop ? { ...body, ...(await this.guaranteedStop(market, referencePrice)) } : body;
+      const { dealReference } = await this.request<{ dealReference: string }>("POST", path, {
+        body: payload,
+        context: "order",
+      });
+      return dealReference;
+    };
+
+    if (this.requiresGuaranteedStop) return send(true);
+    try {
+      return await send(false);
+    } catch (err) {
+      if (!(err instanceof Error) || !/guaranteed-stop/i.test(err.message)) throw err;
+      this.requiresGuaranteedStop = true;
+      return send(true);
+    }
+  }
+
+  private async guaranteedStop(market: CapitalMarket, referencePrice?: number) {
+    let price = referencePrice;
+    if (!price) {
+      const ticker = await this.fetchTicker(market.symbol);
+      price = ticker.last ?? ticker.bid ?? ticker.ask;
+    }
+    if (!price) throw new InvalidOrder("Capital.com : prix inconnu, impossible de calculer le stop garanti");
+
+    const rules = (market.info as { detail?: CapitalMarketDetails })?.detail?.dealingRules;
+    let distance = (price * GUARANTEED_STOP_PERCENT) / 100;
+
+    const min = rules?.minGuaranteedStopDistance;
+    if (min?.value) {
+      const minDistance = min.unit === "PERCENTAGE" ? (price * min.value) / 100 : min.value;
+      distance = Math.max(distance, minDistance * 1.05);
+    }
+    const max = rules?.maxStopOrProfitDistance;
+    if (max?.value) {
+      const maxDistance = max.unit === "PERCENTAGE" ? (price * max.value) / 100 : max.value;
+      distance = Math.min(distance, maxDistance * 0.95);
+    }
+
+    const step = market.precision.price;
+    const rounded = step ? Math.ceil(distance / step) * step : distance;
+    return { guaranteedStop: true, stopDistance: Number(rounded.toFixed(step ? decimalsOf(step) : 8)) };
   }
 
   createMarketOrder(symbol: string, side: string, amount: number, price?: number, params?: Record<string, any>) {
