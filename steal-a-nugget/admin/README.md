@@ -74,6 +74,8 @@ Le même serveur sert une **version web multijoueur** de Steal a Nugget, install
 - Connecté à la console admin, le bouton 🛠️ en jeu ouvre les outils de test (argent, événement, nugget, bots, reset). Les événements, annonces et multiplicateurs lancés depuis *Live ops* s'appliquent aussi aux parties web.
 - Page **🎮 Jouer** de la console : lancer le jeu, copier/partager le lien, créer une salle privée, voir qui joue.
 
+Icônes : un admin connecté installe l'appli « SaN Admin » (icône avec écusson et bandeau ADMIN), les amis installent « Steal a Nugget » (icône classique). Le serveur choisit selon le cookie de session (`Vary: Cookie`).
+
 Installer l'appli : Android/Chrome → « Installer l'appli » ; iPhone/Safari → Partager → « Sur l'écran d'accueil ».
 
 ## Tests

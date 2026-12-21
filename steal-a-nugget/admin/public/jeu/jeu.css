@@ -31,7 +31,7 @@ canvas#world { position: fixed; inset: 0; width: 100%; height: 100%; display: bl
   background: radial-gradient(900px 600px at 50% 30%, #7b3cff 0%, #2a1450 60%, #150828 100%);
 }
 .menu-card { width: 100%; max-width: 420px; text-align: center; }
-.menu-logo { width: 150px; height: 150px; border-radius: 34px; border: 5px solid var(--ink); box-shadow: 0 8px 0 var(--ink), 0 0 60px #ffcf3f66; animation: bob 2.4s ease-in-out infinite; }
+.menu-logo { width: min(330px, 74vw); height: auto; filter: drop-shadow(0 0 40px #ffcf3f55); animation: bob 2.4s ease-in-out infinite; }
 @keyframes bob { 50% { transform: translateY(-8px) rotate(-2deg); } }
 .menu h1 { font-family: 'Luckiest Guy'; font-weight: 400; font-size: 46px; margin: 14px 0 0; color: var(--gold); text-shadow: 0 4px 0 var(--ink), 0 0 2px var(--ink); -webkit-text-stroke: 2px var(--ink); line-height: 1; }
 .menu .tag { color: #e2d4ff; margin: 8px 0 18px; }

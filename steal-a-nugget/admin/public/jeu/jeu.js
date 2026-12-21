@@ -298,8 +298,7 @@ function showMenu() {
   const privBox = el('div', { class: 'room-box hidden' });
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.navigator.standalone;
   ui.append(el('div', { class: 'menu' }, el('div', { class: 'menu-card' },
-    el('img', { class: 'menu-logo', src: '/jeu/icon-512.png', alt: '' }),
-    el('h1', null, 'STEAL A NUGGET'),
+    el('img', { class: 'menu-logo', src: '/jeu/logo.png', alt: 'Steal a Nugget' }),
     el('div', { class: 'tag' }, T().tag),
     room ? el('div', { class: 'room-box' }, `👥 ${T().joinFriends} « ${room} »`) : null,
     name,

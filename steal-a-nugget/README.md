@@ -107,6 +107,19 @@ Les nuggets procéduraux sont propres, mais **des modèles faits dans Blender** 
 
 Les nuggets qui n'ont pas de modèle personnalisé restent générés par le code.
 
+## Logo et icônes (`marketing/logo/`)
+
+Mascotte : le **Nugget Roi-Voleur** (nugget doré, bandeau de ninja, couronne, sac de butin). Régénérer : `cd marketing && node render-brand.js`.
+
+Le serveur choisit l'icône tout seul : si tu es connecté à la console admin dans ce navigateur, `/jeu/` propose l'appli **« SaN Admin »** avec l'icône Admin ; sinon (tes amis) l'appli **« Steal a Nugget »** avec l'icône classique. Les deux peuvent être installées côte à côte.
+
+| Fichier | Usage |
+|---|---|
+| `icone-roblox-512.png` | **Icône du jeu Roblox** : Creator Hub → ton expérience → Paramètres de base → Icône (512×512) |
+| `logo-steal-a-nugget.png`, `logo-horizontal.png` | Logos sur fond transparent (miniatures, réseaux, TikTok, page de groupe) |
+| `icone-app-512.png`, `icone-app-192.png`, `icone-app-maskable-512.png`, `apple-touch-icon.png`, `favicon.ico` | Appli web `/jeu/` pour les amis (icône classique, déjà en place) |
+| `icone-admin-512.png`, `icone-admin-192.png`, `icone-admin-maskable-512.png`, `apple-touch-icon-admin.png` | Appli web côté admin : même mascotte + écusson 🔧 et bandeau « ADMIN » |
+
 ## Fichiers
 ```
 src/shared/Config.luau          ← tout l'équilibrage (prix, raretés, events, Robux)

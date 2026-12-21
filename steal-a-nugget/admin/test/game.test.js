@@ -120,3 +120,23 @@ test('commandes admin diffusées aux parties web', async () => {
   assert.ok(webGame.stats().players >= 1);
   a.ws.close();
 });
+
+test('icône classique pour les amis, icône Admin pour l\'admin connecté', async () => {
+  const http = `http://127.0.0.1:${server.address().port}`;
+  const friend = await (await fetch(http + '/jeu/manifest.webmanifest')).json();
+  assert.equal(friend.name, 'Steal a Nugget');
+  assert.ok(friend.icons.every((i) => !i.src.includes('admin')));
+  const login = await fetch(http + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-san-admin': '1', origin: http }, body: JSON.stringify({ username: 'admin', password: 'nugget-demo' }) });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const res = await fetch(http + '/jeu/manifest.webmanifest', { headers: { cookie } });
+  assert.equal(res.headers.get('vary'), 'Cookie');
+  const admin = await res.json();
+  assert.equal(admin.short_name, 'SaN Admin');
+  assert.ok(admin.icons.every((i) => i.src.includes('/jeu/admin-icon')));
+  const page = await (await fetch(http + '/jeu/', { headers: { cookie } })).text();
+  assert.ok(page.includes('admin-apple-touch-icon.png') && page.includes('content="SaN Admin"'));
+  const pub = await (await fetch(http + '/jeu/')).text();
+  assert.ok(!pub.includes('admin-'));
+  for (const f of ['admin-icon-192.png', 'admin-icon-512.png', 'admin-icon-maskable.png', 'admin-apple-touch-icon.png']) assert.equal((await fetch(http + '/jeu/' + f)).status, 200, f);
+});

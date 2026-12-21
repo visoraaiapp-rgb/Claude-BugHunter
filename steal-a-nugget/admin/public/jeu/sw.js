@@ -1,7 +1,7 @@
 // Service worker : rend le jeu installable et charge l'interface même avec un réseau lent.
 // Le jeu lui-même reste en ligne (multijoueur).
-const CACHE = 'san-v1';
-const SHELL = ['/jeu/', '/jeu/jeu.css', '/jeu/jeu.js', '/jeu/art.js', '/jeu/boot.js', '/jeu/icon-192.png', '/jeu/icon-512.png', '/fonts/LuckiestGuy.ttf'];
+const CACHE = 'san-v3';
+const SHELL = ['/jeu/', '/jeu/jeu.css', '/jeu/jeu.js', '/jeu/art.js', '/jeu/boot.js', '/jeu/icon-192.png', '/jeu/icon-512.png', '/jeu/logo.png', '/fonts/LuckiestGuy.ttf'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
