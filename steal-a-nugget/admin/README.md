@@ -78,6 +78,10 @@ Icônes : un admin connecté installe l'appli « SaN Admin » (icône avec écus
 
 Installer l'appli : Android/Chrome → « Installer l'appli » ; iPhone/Safari → Partager → « Sur l'écran d'accueil ».
 
+### Nuggets en 3D
+Les nuggets du jeu web (pour tes amis comme en admin) utilisent les **mêmes modèles 3D que le jeu Roblox** (`assets/3d/NuggetKit.glb`) : même visage, teinte, matière et accessoires que dans `Config.luau`, et chaque mutation (Ketchup, Mayo, Barbecue, Doré, Arc-en-ciel, Glitch, Givré). Ce sont des images pré-rendues (`public/jeu/nuggets3d/*.webp`, 231 images, ~3 Mo, chargées seulement quand elles apparaissent), le jeu reste léger sur téléphone. Si une image manque, le nugget dessiné d'avant s'affiche.
+Après une modification du kit 3D ou d'une apparence : `node marketing/render-game-sprites.js` (dans le zip du projet).
+
 ## Sur téléphone et en appli
 
 La console s'adapte au téléphone : barre du haut fixe, onglets défilants, tableaux affichés en fiches, champs tactiles, encoche de l'iPhone prise en compte. Elle s'installe comme une appli (« SaN Console », `public/console.webmanifest`) : Android/Chrome → « Installer l'appli » ; iPhone/Safari → Partager → « Sur l'écran d'accueil ».

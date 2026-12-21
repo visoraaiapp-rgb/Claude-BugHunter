@@ -96,9 +96,22 @@ const LOOK = {
 };
 const sprites = new Map();
 function seedOf(s) { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 97; }
-function nuggetSprite(id, mut = 'None', extra) {
+// Nuggets en vraie 3D : images rendues depuis les modèles du jeu Roblox (assets/3d/NuggetKit.glb)
+// par marketing/render-game-sprites.js -> /jeu/nuggets3d/<Id>-<Mutation>.webp (et avatar-<n>.webp).
+// Image 320×320, centre du corps en (160, 190) : on la cale sur l'ancien cadrage (256, centre en 128, 137,6).
+// Si une image manque, on retombe sur le nugget dessiné.
+const S3D = { size: 320 / 256 * (62 / 97) / 0.64, cy: 190 / 320 };
+function nuggetSprite(id, mut = 'None', extra, noRetry) {
   const key = id + '|' + mut + '|' + (extra || '');
   if (sprites.has(key)) return sprites.get(key);
+  if (!noRetry && (LOOK[id] || id.startsWith('avatar-'))) {
+    const entry = { ready: false, is3d: true, img: new Image() };
+    entry.img.onload = () => { entry.ready = true; };
+    entry.img.onerror = () => { sprites.delete(key); const flat = id.startsWith('avatar-') ? avatarFlat(Number(id.slice(7))) : nuggetSprite(id, mut, extra, true); sprites.set(key, flat); };
+    entry.img.src = id.startsWith('avatar-') ? `/jeu/nuggets3d/${id}.webp` : `/jeu/nuggets3d/${id}-${mut || 'None'}.webp`;
+    sprites.set(key, entry);
+    return entry;
+  }
   const look = LOOK[id] || { face: 'happy' };
   const opts = { x: 0, y: 0, s: 1, seed: extra ? Number(extra.split(':')[0]) : seedOf(id), face: look.face, acc: look.acc || [], skin: look.skin, glow: look.glow };
   if (extra) { const [, acc, face] = extra.split(':'); opts.acc = acc ? acc.split(',') : []; opts.face = face || 'happy'; opts.skin = undefined; opts.glow = undefined; }
@@ -135,9 +148,12 @@ function nuggetSprite(id, mut = 'None', extra) {
 }
 const AVATAR_ACC = [[], ['shades'], ['ninja'], ['wizard'], ['crown'], ['halo'], ['shades', 'crown']];
 const AVATAR_FACE = ['happy', 'cool', 'smirk', 'happy', 'cool', 'happy', 'cool'];
-function avatarSprite(seed) {
+function avatarFlat(seed) {
   const i = seed % AVATAR_ACC.length;
-  return nuggetSprite('avatar', 'None', `${seed % 90}:${AVATAR_ACC[i].join(',')}:${AVATAR_FACE[i]}`);
+  return nuggetSprite('avatar', 'None', `${seed % 90}:${AVATAR_ACC[i].join(',')}:${AVATAR_FACE[i]}`, true);
+}
+function avatarSprite(seed) {
+  return nuggetSprite('avatar-' + (seed % AVATAR_ACC.length), 'None');
 }
 const BASE_COLORS = ['#ff5f8f', '#3be07a', '#4fb2ff', '#ffb02e', '#b45aff', '#ff6a3d', '#2fd3c9', '#ffd34d'];
 
@@ -701,6 +717,11 @@ function label(text, x, y, size, color = '#fff') {
 }
 function sprite(entry, x, y, size, alpha) {
   if (!entry.ready) return;
+  if (entry.is3d) { // la transparence (Fantôme…) est déjà dans l'image 3D
+    const s2 = size * S3D.size, by = y + size * (137.6 / 256 - 0.5); // centre du corps, comme l'ancien dessin
+    ctx.drawImage(entry.img, x - s2 / 2, by - s2 * S3D.cy, s2, s2);
+    return;
+  }
   if (alpha) ctx.globalAlpha = alpha;
   ctx.drawImage(entry.canvas, x - size / 2, y - size / 2, size, size);
   ctx.globalAlpha = 1;
