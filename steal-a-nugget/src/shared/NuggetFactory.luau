@@ -1,6 +1,9 @@
 --!nonstrict
--- Construit les nuggets en 3D (procédural, aucun asset à importer) :
--- corps croustillant, visage, accessoires, mutations, effets de rareté, étiquette.
+-- Construit les nuggets en 3D : corps croustillant, visage, accessoires, mutations,
+-- effets de rareté, étiquette.
+-- Si ReplicatedStorage.NuggetKit existe (import de assets/3d/NuggetKit.glb, voir README),
+-- le corps, la bouche et les accessoires utilisent ces vrais modèles 3D (MeshParts).
+-- Sinon, tout est construit en pièces simples (aucun asset requis).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
@@ -8,6 +11,7 @@ local CollectionService = game:GetService("CollectionService")
 local Config = require(script.Parent.Config)
 local Util = require(script.Parent.Util)
 local Locale = require(script.Parent.Locale)
+local KitData = require(script.Parent.NuggetKitData)
 
 local NuggetFactory = {}
 
@@ -27,8 +31,8 @@ local TEX_FIRE = "rbxasset://textures/particles/fire_main.dds"
 local Builder = {}
 Builder.__index = Builder
 
-local function newBuilder(model, root, s, look)
-	return setmetatable({ Model = model, Root = root, S = s, R = 1.1 * s, Look = look }, Builder)
+local function newBuilder(model, root, s, look, kit)
+	return setmetatable({ Model = model, Root = root, S = s, R = 1.1 * s, Look = look, Kit = kit }, Builder)
 end
 
 function Builder:Add(props, offset: CFrame)
@@ -90,7 +94,95 @@ end
 
 -- Position Z de la surface avant de la tête (avant = -Z)
 function Builder:SurfaceZ(x, y)
+	if self.Kit then -- corps 3D : ellipsoïde de base du maillage (le visage y est lissé)
+		local e = KitData.Ellipsoid * self.S
+		return -e.Z * math.sqrt(math.max(1 - (x / e.X) ^ 2 - (y / e.Y) ^ 2, 0))
+	end
 	return -math.sqrt(math.max(self.R * self.R - x * x - y * y, 0))
+end
+
+--------------------------------------------------------------------------------
+-- Kit 3D (ReplicatedStorage.NuggetKit) : MeshParts nommés « <Pièce>__<Rôle> »
+--------------------------------------------------------------------------------
+local kitCache = nil
+
+local function loadKit()
+	if kitCache then
+		return kitCache
+	end
+	local folder = ReplicatedStorage:FindFirstChild("NuggetKit")
+	if not folder then
+		return nil
+	end
+	local found = {}
+	for _, d in folder:GetDescendants() do
+		if d:IsA("MeshPart") then
+			local acc, role = string.match(d.Name, "^(.-)__(.+)$")
+			if acc then
+				table.insert(found, { Acc = acc, Role = role, Template = d })
+			end
+		end
+	end
+	local body, smile
+	for _, e in found do
+		if e.Acc == "Body" then
+			body = e.Template
+		elseif e.Acc == "Smile" then
+			smile = e.Template
+		end
+	end
+	if not body or body.Size.Y <= 0 then
+		warn("NuggetKit : pièce Body__Skin introuvable, modèles procéduraux utilisés")
+		return nil
+	end
+	-- l'import peut changer l'échelle (unités) et l'orientation (avant ±Z) : on recale
+	local k = KitData.BodySize.Y / body.Size.Y
+	local flip = CFrame.new()
+	if smile and body.CFrame:PointToObjectSpace(smile.Position).Z > 0 then
+		flip = CFrame.Angles(0, math.pi, 0) -- l'avant du nugget est -Z
+	end
+	local kit = { Parts = {} }
+	for _, e in found do
+		local rel = body.CFrame:ToObjectSpace(e.Template.CFrame)
+		local off = CFrame.new(KitData.BodyCenter) * flip * (CFrame.new(rel.Position * k) * rel.Rotation)
+		e.Offset = off
+		e.Size = e.Template.Size * k
+		kit.Parts[e.Acc] = kit.Parts[e.Acc] or {}
+		table.insert(kit.Parts[e.Acc], e)
+	end
+	kitCache = kit
+	return kit
+end
+
+function Builder:KitPart(entry, props)
+	local p = entry.Template:Clone()
+	for _, c in p:GetChildren() do -- couleur/matière pilotées par le script
+		if c:IsA("SurfaceAppearance") then
+			c:Destroy()
+		end
+	end
+	p.TextureID = ""
+	p.Anchored = false
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.Massless = true
+	p.CastShadow = true
+	p.Material = Enum.Material.SmoothPlastic
+	p.Reflectance = 0
+	p.Transparency = 0
+	for k, v in props do
+		p[k] = v
+	end
+	p.Size = entry.Size * self.S
+	local off = entry.Offset
+	p.CFrame = self.Root.CFrame * CFrame.new(off.Position * self.S) * off.Rotation
+	local w = Instance.new("WeldConstraint")
+	w.Part0 = self.Root
+	w.Part1 = p
+	w.Parent = p
+	p.Parent = self.Model
+	return p
 end
 
 function Builder:Attachment(pos: Vector3)
@@ -150,6 +242,11 @@ local function buildBody(b)
 		Reflectance = look.Reflectance or 0,
 	}
 	local color = look.Tint or SKIN
+	if b.Kit then
+		skin.Color = color
+		b:KitPart(b.Kit.Parts.Body[1], skin)
+		return
+	end
 	b:Ball(2.2 * s, color, CFrame.new(0, 0, 0), skin)
 	b:Ball(1.6 * s, color, CFrame.new(0.75 * s, -0.3 * s, 0.35 * s), skin)
 	b:Ball(1.6 * s, color, CFrame.new(-0.75 * s, -0.25 * s, 0.2 * s), skin)
@@ -191,6 +288,8 @@ local function buildFace(b)
 			CFrame.new(0, mouthY, b:SurfaceZ(0, mouthY) - 0.01 * s),
 			{ Material = NEON }
 		)
+	elseif b.Kit and b.Kit.Parts.Smile then
+		b:KitPart(b.Kit.Parts.Smile[1], { Name = "Mouth", Color = BLACK })
 	else
 		for i = -2, 2 do
 			local x = i * 0.09 * s
@@ -468,6 +567,75 @@ function Accessories.BlackHole(b)
 	light(b.Root, c, 2, 12)
 end
 
+-- Version 3D (kit) des accessoires : couleur et matière par rôle
+local ACCENT_DEFAULT = {
+	Nightcap = Color3.fromRGB(70, 110, 220),
+	WizardHat = Color3.fromRGB(110, 60, 200),
+	Horns = Color3.fromRGB(120, 20, 20),
+	Wings = WHITE,
+	Cape = Color3.fromRGB(200, 20, 40),
+	Headband = Color3.fromRGB(230, 40, 50),
+}
+local ACCENT_FIXED = { -- comme la version procédurale : couleur imposée
+	NinjaBand = Color3.fromRGB(25, 25, 30),
+	Bandana = Color3.fromRGB(200, 30, 40),
+}
+local FABRIC = { Nightcap = true, WizardHat = true, Cape = true, Headband = true, NinjaBand = true, Bandana = true }
+
+local function roleProps(b, acc, role)
+	local look = b.Look
+	if role == "Gold" then
+		return { Color = GOLD, Material = Enum.Material.Foil, Reflectance = 0.25 }
+	elseif role == "GemRed" then
+		return { Color = Color3.fromRGB(255, 40, 70), Material = NEON }
+	elseif role == "GemBlue" then
+		return { Color = Color3.fromRGB(40, 150, 255), Material = NEON }
+	elseif role == "GemGreen" then
+		return { Color = Color3.fromRGB(60, 230, 120), Material = NEON }
+	elseif role == "Accent" then
+		local c = ACCENT_FIXED[acc] or look.AccessoryColor or ACCENT_DEFAULT[acc] or WHITE
+		return { Color = c, Material = FABRIC[acc] and Enum.Material.Fabric or Enum.Material.SmoothPlastic }
+	elseif role == "Dark" then
+		if acc == "Sunglasses" then
+			return { Color = Color3.fromRGB(15, 15, 20), Reflectance = 0.5 }
+		end
+		return { Color = Color3.fromRGB(30, 30, 36) }
+	elseif role == "White" then
+		return { Color = WHITE, Material = Enum.Material.Fabric }
+	elseif role == "Metal" then
+		return { Color = Color3.fromRGB(175, 180, 190), Material = Enum.Material.Metal, Reflectance = 0.2 }
+	elseif role == "Glow" then
+		local c = Color3.fromRGB(255, 235, 130)
+		if acc == "Headphones" then
+			c = look.AccessoryColor or Color3.fromRGB(0, 220, 255)
+		elseif acc == "WizardHat" then
+			c = Color3.fromRGB(255, 230, 80)
+		end
+		return { Color = c, Material = NEON }
+	elseif role == "Plume" then
+		return { Color = Color3.fromRGB(210, 30, 40), Material = Enum.Material.Fabric }
+	elseif role == "Bone" then
+		return { Color = Color3.fromRGB(240, 230, 210) }
+	elseif role == "Cheese" then
+		return { Color = Color3.fromRGB(255, 205, 50), Reflectance = 0.08 }
+	end
+	return { Color = WHITE }
+end
+
+local function buildKitAccessory(b, name)
+	for _, entry in b.Kit.Parts[name] do
+		local props = roleProps(b, name, entry.Role)
+		props.Name = name
+		local p = b:KitPart(entry, props)
+		if name == "WizardHat" and entry.Role == "Glow" then
+			light(p, Color3.fromRGB(255, 220, 120), 1, 6)
+		end
+	end
+	if name == "Halo" then
+		light(b.Root, Color3.fromRGB(255, 235, 130), 1.2, 10)
+	end
+end
+
 --------------------------------------------------------------------------------
 -- Mutations
 --------------------------------------------------------------------------------
@@ -629,7 +797,11 @@ function NuggetFactory.Build(nuggetId: string, mutationId: string?): Model
 	model:SetAttribute("NuggetId", def.Id)
 	model:SetAttribute("Rarity", def.Rarity)
 	model:SetAttribute("Mutation", mutation.Id)
-	model:SetAttribute("HalfHeight", 1.1 * s)
+	local folder = ReplicatedStorage:FindFirstChild("NuggetModels")
+	local template = folder and folder:FindFirstChild(def.Id)
+	local custom = template and template:IsA("Model")
+	local kit = not custom and loadKit() or nil
+	model:SetAttribute("HalfHeight", (kit and KitData.HalfHeight or 1.1) * s)
 
 	local root = Instance.new("Part")
 	root.Name = "Root"
@@ -642,17 +814,17 @@ function NuggetFactory.Build(nuggetId: string, mutationId: string?): Model
 	root.Parent = model
 	model.PrimaryPart = root
 
-	local b = newBuilder(model, root, s, look)
-	local folder = ReplicatedStorage:FindFirstChild("NuggetModels")
-	local template = folder and folder:FindFirstChild(def.Id)
-	if template and template:IsA("Model") then
+	local b = newBuilder(model, root, s, look, kit)
+	if custom then
 		buildCustom(b, template)
 	else
 		buildBody(b)
 		buildFace(b)
 		for _, name in look.Accessories or {} do
 			local fn = Accessories[name]
-			if fn then
+			if kit and kit.Parts[name] then
+				buildKitAccessory(b, name)
+			elseif fn then
 				fn(b)
 			else
 				warn("Accessoire inconnu :", name)

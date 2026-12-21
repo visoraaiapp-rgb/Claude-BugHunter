@@ -99,6 +99,20 @@ La console sert aussi une **version web jouable** du jeu sur `/jeu/` (multijoueu
 
 Tout est expliqué dans `admin/README.md` (clé Open Cloud, mot de passe, sécurité, jeu web). Côté jeu, ce sont `StatsService`, `AdminService` et `SubscriptionService` qui font le lien.
 
+## Vrais modèles 3D des nuggets (`assets/3d/NuggetKit.glb`)
+Le kit contient **26 maillages** (102 000 triangles au total, aucun au-dessus de la limite Roblox de 20 000 par MeshPart) : un corps de nugget pané et bosselé, une vraie bouche en relief, et 14 accessoires sculptés : couronne à joyaux, chapeau de sorcier, bonnet de nuit, casque de chevalier à plumet, cornes, ailes à plumes, auréole, cape à col doré, lunettes de soleil, casque audio, fromage fondu, bandeau, bandeau ninja et bandana.
+
+**Import dans Studio (une seule fois, ~2 minutes) :**
+1. Onglet **Accueil → Importer 3D** (*Import 3D*), choisis `assets/3d/NuggetKit.glb`.
+2. Dans la fenêtre d'import, laisse les réglages par défaut (l'échelle et l'orientation sont recalées par le code), puis **Importer**.
+3. Glisse le **Model** importé dans **ReplicatedStorage** et renomme-le exactement `NuggetKit`. Les pièces doivent garder leurs noms (`Body__Skin`, `Crown__Gold`, `Wings__Accent`…).
+4. Sélectionne toutes ses MeshParts et règle `CollisionFidelity` sur **Box** (les nuggets ne collisionnent pas : ça allège le jeu).
+5. Publie. Rojo ne touche pas à `ReplicatedStorage.NuggetKit` : il reste en place à chaque synchronisation.
+
+Avec le kit, `NuggetFactory` construit chaque nugget avec ces maillages : taille selon la rareté, teinte de chaque nugget, couleurs des accessoires (`AccessoryColor`), et les mutations (Doré, Givré, Glitch…) recolorent toujours le corps. Les yeux, joues, sauces et effets restent générés par le code. Les accessoires absents du kit (cache-œil, antenne, casque spatial, crocs, flammes…) restent en version procédurale. **Sans le kit, le jeu marche exactement comme avant.**
+
+Pour modifier les formes : édite `tools/nugget3d/generate.py` (Python 3 + numpy) puis lance `python3 tools/nugget3d/generate.py` : ça régénère le `.glb` et `src/shared/NuggetKitData.luau` (mesures utilisées par le code), à ré-importer ensuite.
+
 ## Aller encore plus loin en graphismes : tes propres modèles 3D
 Les nuggets procéduraux sont propres, mais **des modèles faits dans Blender** (MeshPart + SurfaceAppearance PBR) donnent le vrai niveau « top jeu ». Le code les prend en charge automatiquement :
 1. Crée un dossier `NuggetModels` dans **ReplicatedStorage**.
