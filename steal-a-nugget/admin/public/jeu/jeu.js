@@ -727,7 +727,7 @@ function sprite(entry, x, y, size, alpha) {
   ctx.globalAlpha = 1;
 }
 // ---------- effets animés des nuggets (comme dans Roblox) : flammes (Fire) et étoiles (AuraStars) ----------
-const NUG_FX = { Dragon: 'flame', Phoenix: 'flame', Cosmic: 'stars', Emperor: 'stars', Original: 'stars', Supreme: 'stars' };
+const NUG_FX = { Dragon: 'flame', Phoenix: 'flame', Cosmic: 'stars', Emperor: 'stars', Original: 'stars', Supreme: 'stars', Spicy: 'steam' };
 const hash01 = (n) => { const v = Math.sin(n * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
 function flameShape(cx, base, w, h, sway) {
   ctx.beginPath(); ctx.moveTo(cx - w, base);
@@ -779,11 +779,24 @@ function auraStars(x, by, k, t, layer) { // étoiles scintillantes en orbite, mo
   }
   ctx.restore();
 }
+function steam(x, by, k, t, layer) { // volutes de vapeur qui s'échappent du haut de la tête
+  if (layer !== 'front') return;
+  ctx.save();
+  for (let i = 0; i < 9; i++) {
+    const life = 1500 + hash01(i + 20) * 500, ph = ((t + hash01(i + 21) * life) % life) / life;
+    const lane = (i % 3) - 1;
+    const sx = x + lane * 14 * k + Math.sin(ph * 5 + i) * 7 * k * ph, sy = by - 30 * k - ph * 50 * k;
+    const r = (4 + ph * 11) * k, a = 0.55 * Math.sin(Math.PI * Math.min(1, ph * 1.3));
+    ctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
 function nuggetFx(id, x, y, size, layer) {
   const kind = NUG_FX[id];
   if (!kind) return;
   const t = performance.now(), k = size / 84, by = y + size * (137.6 / 256 - 0.5); // centre du corps
-  if (kind === 'flame') flames(x, by, k, t, layer); else auraStars(x, by, k, t, layer);
+  if (kind === 'flame') flames(x, by, k, t, layer); else if (kind === 'steam') steam(x, by, k, t, layer); else auraStars(x, by, k, t, layer);
 }
 function drawNugget(id, mut, x, y, size, alpha) {
   nuggetFx(id, x, y, size, 'back');
