@@ -100,6 +100,23 @@ async function boot() {
 }
 window.addEventListener('hashchange', () => render());
 
+// Mobile : chaque cellule connaît le titre de sa colonne (fiches empilées en CSS),
+// et l'onglet actif du menu est ramené à l'écran.
+function labelTables(root) {
+  for (const table of root.querySelectorAll('table')) {
+    const heads = [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    const cols = heads.length || (table.querySelector('tbody tr') || { children: [] }).children.length;
+    table.classList.toggle('stack', cols >= 3);
+    table.classList.toggle('nohead', !heads.length);
+    for (const tr of table.querySelectorAll('tbody tr')) [...tr.children].forEach((td, i) => { td.dataset.label = heads[i] || ''; });
+  }
+}
+new MutationObserver(() => labelTables(document)).observe(document.getElementById('app'), { childList: true, subtree: true });
+function centerActiveTab() {
+  const nav = document.querySelector('.nav'), a = nav && nav.querySelector('a.active');
+  if (a && nav.scrollWidth > nav.clientWidth) nav.scrollLeft += a.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - a.offsetWidth) / 2;
+}
+
 function render() {
   const app = document.getElementById('app');
   app.replaceChildren();
@@ -116,6 +133,7 @@ function render() {
       h('div', { class: 'who' }, '👤 ', state.user),
       h('button', { class: 'btn ghost small', onclick: logout }, 'Se déconnecter')),
     main));
+  centerActiveTab();
   VIEWS[page[0]](main);
 }
 

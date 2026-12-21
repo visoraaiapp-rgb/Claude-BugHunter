@@ -118,6 +118,7 @@ Sur le lien du jeu `/jeu/`, **toi seul** (connecté à la console admin dans ce 
 | `icone-roblox-512.png` | **Icône du jeu Roblox** : Creator Hub → ton expérience → Paramètres de base → Icône (512×512) |
 | `logo-steal-a-nugget.png`, `logo-horizontal.png` | Logos sur fond transparent (miniatures, réseaux, TikTok, page de groupe) |
 | `icone-app-512.png`, `icone-app-192.png`, `icone-app-maskable-512.png`, `apple-touch-icon.png`, `favicon.ico` | Appli web `/jeu/` pour les amis (icône classique, déjà en place) |
+| `icone-console-512.png`, `icone-console-192.png`, `icone-console-maskable-512.png`, `apple-touch-icon-console.png` | Console d'administration installée en appli (« SaN Console », fond sombre + bandeau CONSOLE) |
 | `icone-admin-512.png`, `icone-admin-192.png`, `icone-admin-maskable-512.png`, `apple-touch-icon-admin.png` | Appli web côté admin : même mascotte + écusson 🔧 et bandeau « ADMIN » |
 
 ## Fichiers

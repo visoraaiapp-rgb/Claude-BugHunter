@@ -78,6 +78,10 @@ Icônes : un admin connecté installe l'appli « SaN Admin » (icône avec écus
 
 Installer l'appli : Android/Chrome → « Installer l'appli » ; iPhone/Safari → Partager → « Sur l'écran d'accueil ».
 
+## Sur téléphone et en appli
+
+La console s'adapte au téléphone : barre du haut fixe, onglets défilants, tableaux affichés en fiches, champs tactiles, encoche de l'iPhone prise en compte. Elle s'installe comme une appli (« SaN Console », `public/console.webmanifest`) : Android/Chrome → « Installer l'appli » ; iPhone/Safari → Partager → « Sur l'écran d'accueil ».
+
 ## Tests
 
 ```bash
