@@ -397,14 +397,9 @@ function adminGamePage(buf) {
   return buf.toString('utf8')
     .replace('<title>Steal a Nugget</title>', '<title>Steal a Nugget · Admin</title>')
     .replace('content="Steal a Nugget">\n  <meta property', 'content="SaN Admin">\n  <meta property')
+    .replace('href="/jeu/manifest.webmanifest"', 'href="/jeu/admin.webmanifest"')
     .replace('<link rel="icon" href="/jeu/icon-192.png">', '<link rel="icon" href="/jeu/admin-icon-192.png">')
     .replace('<link rel="apple-touch-icon" href="/jeu/apple-touch-icon.png">', '<link rel="apple-touch-icon" href="/jeu/admin-apple-touch-icon.png">');
-}
-function adminManifest(buf) {
-  const m = JSON.parse(buf.toString('utf8'));
-  Object.assign(m, { name: 'Steal a Nugget Admin', short_name: 'SaN Admin', id: '/jeu/?app=admin', start_url: '/jeu/?app=admin' });
-  m.icons = m.icons.map((i) => ({ ...i, src: i.src.replace('/jeu/icon', '/jeu/admin-icon') }));
-  return JSON.stringify(m, null, 2);
 }
 
 function serveStatic(req, res, pathname) {
@@ -421,9 +416,8 @@ function serveStatic(req, res, pathname) {
     }
     const ext = path.extname(file);
     // Icône « Admin » pour l'administrateur connecté, icône classique pour tout le monde
-    if (rel === 'jeu/index.html' || rel === 'jeu/manifest.webmanifest') {
-      const admin = !!auth.read(req);
-      if (admin) data = rel === 'jeu/index.html' ? adminGamePage(data) : adminManifest(data);
+    if (rel === 'jeu/index.html') {
+      if (auth.read(req)) data = adminGamePage(data);
       return send(res, 200, data, { 'Content-Type': TYPES[ext], 'Cache-Control': 'private, no-cache', Vary: 'Cookie' });
     }
     send(res, 200, data, {

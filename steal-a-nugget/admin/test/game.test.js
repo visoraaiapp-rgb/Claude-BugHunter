@@ -129,9 +129,12 @@ test('icône classique pour les amis, icône Admin pour l\'admin connecté', asy
   const login = await fetch(http + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-san-admin': '1', origin: http }, body: JSON.stringify({ username: 'admin', password: 'nugget-demo' }) });
   assert.equal(login.status, 200);
   const cookie = login.headers.get('set-cookie').split(';')[0];
-  const res = await fetch(http + '/jeu/manifest.webmanifest', { headers: { cookie } });
+  // le manifeste classique ne dépend pas de la session (le navigateur le charge souvent sans cookie)
+  assert.equal((await (await fetch(http + '/jeu/manifest.webmanifest', { headers: { cookie } })).json()).name, 'Steal a Nugget');
+  const res = await fetch(http + '/jeu/', { headers: { cookie } });
   assert.equal(res.headers.get('vary'), 'Cookie');
-  const admin = await res.json();
+  assert.ok((await res.text()).includes('href="/jeu/admin.webmanifest"'));
+  const admin = await (await fetch(http + '/jeu/admin.webmanifest')).json();
   assert.equal(admin.short_name, 'SaN Admin');
   assert.ok(admin.icons.every((i) => i.src.includes('/jeu/admin-icon')));
   const page = await (await fetch(http + '/jeu/', { headers: { cookie } })).text();
