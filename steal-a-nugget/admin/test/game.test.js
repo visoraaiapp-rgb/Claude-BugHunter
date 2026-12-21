@@ -131,13 +131,18 @@ test('icône classique pour les amis, icône Admin pour l\'admin connecté', asy
   const cookie = login.headers.get('set-cookie').split(';')[0];
   // le manifeste classique ne dépend pas de la session (le navigateur le charge souvent sans cookie)
   assert.equal((await (await fetch(http + '/jeu/manifest.webmanifest', { headers: { cookie } })).json()).name, 'Steal a Nugget');
-  const res = await fetch(http + '/jeu/', { headers: { cookie } });
+  // le lien des amis reste classique, même ouvert par l'admin connecté
+  assert.ok(!(await (await fetch(http + '/jeu/', { headers: { cookie } })).text()).includes('admin-'));
+  assert.ok(!(await (await fetch(http + '/jeu/?salle=potes', { headers: { cookie } })).text()).includes('admin-'));
+  // le lien admin sans session reste classique
+  assert.ok(!(await (await fetch(http + '/jeu/?app=admin')).text()).includes('admin-'));
+  const res = await fetch(http + '/jeu/?app=admin', { headers: { cookie } });
   assert.equal(res.headers.get('vary'), 'Cookie');
   assert.ok((await res.text()).includes('href="/jeu/admin.webmanifest"'));
   const admin = await (await fetch(http + '/jeu/admin.webmanifest')).json();
   assert.equal(admin.short_name, 'SaN Admin');
   assert.ok(admin.icons.every((i) => i.src.includes('/jeu/admin-icon')));
-  const page = await (await fetch(http + '/jeu/', { headers: { cookie } })).text();
+  const page = await (await fetch(http + '/jeu/?app=admin', { headers: { cookie } })).text();
   assert.ok(page.includes('admin-apple-touch-icon.png') && page.includes('content="SaN Admin"'));
   const pub = await (await fetch(http + '/jeu/')).text();
   assert.ok(!pub.includes('admin-'));

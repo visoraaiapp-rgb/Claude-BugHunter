@@ -111,7 +111,7 @@ Les nuggets qui n'ont pas de modèle personnalisé restent générés par le cod
 
 Mascotte : le **Nugget Roi-Voleur** (nugget doré, bandeau de ninja, couronne, sac de butin). Régénérer : `cd marketing && node render-brand.js`.
 
-Le serveur choisit l'icône tout seul : si tu es connecté à la console admin dans ce navigateur, `/jeu/` propose l'appli **« SaN Admin »** avec l'icône Admin ; sinon (tes amis) l'appli **« Steal a Nugget »** avec l'icône classique. Les deux peuvent être installées côte à côte.
+Le lien choisit l’icône : `/jeu/?app=admin` (bouton « Lancer le jeu » de la console, session admin requise) propose l'appli **« SaN Admin »** avec l'icône Admin ; le lien des amis `/jeu/` donne toujours l’appli **« Steal a Nugget »** avec l’icône classique, même chez toi. Les deux peuvent être installées côte à côte.
 
 | Fichier | Usage |
 |---|---|

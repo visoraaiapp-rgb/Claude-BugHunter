@@ -417,7 +417,10 @@ function serveStatic(req, res, pathname) {
     const ext = path.extname(file);
     // Icône « Admin » pour l'administrateur connecté, icône classique pour tout le monde
     if (rel === 'jeu/index.html') {
-      if (auth.read(req)) data = adminGamePage(data);
+      // icône Admin seulement via le lien admin (/jeu/?app=admin) ET avec une session admin ;
+      // le lien des amis (/jeu/) reste toujours classique, même ouvert par l'admin
+      const wantsAdmin = new URL(req.url, 'http://x').searchParams.get('app') === 'admin';
+      if (wantsAdmin && auth.read(req)) data = adminGamePage(data);
       return send(res, 200, data, { 'Content-Type': TYPES[ext], 'Cache-Control': 'private, no-cache', Vary: 'Cookie' });
     }
     send(res, 200, data, {
