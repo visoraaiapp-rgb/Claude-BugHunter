@@ -11,6 +11,8 @@ const { createRobloxClient } = require('./lib/roblox');
 const { createMockClient } = require('./lib/mock');
 const { createAudit } = require('./lib/audit');
 const { loadGameConfig } = require('./lib/gameconfig');
+const { attachWebSocket } = require('./lib/ws');
+const { createWebGame } = require('./lib/game/engine');
 
 const env = process.env;
 const PORT = Number(env.PORT) || 8080;
@@ -32,12 +34,15 @@ if (!DEMO && (!env.ADMIN_PASSWORD_HASH || !env.SESSION_SECRET || env.SESSION_SEC
   console.error('ERREUR : en mode réel, ADMIN_PASSWORD_HASH et SESSION_SECRET (32 caractères min.) sont obligatoires. Voir .env.example');
   process.exit(1);
 }
+const SECRET = env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const auth = createAuth({
   username: env.ADMIN_USERNAME || 'admin',
   passwordHash: env.ADMIN_PASSWORD_HASH || hashPassword(DEMO_PASSWORD),
-  secret: env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
+  secret: SECRET,
   secure: env.COOKIE_SECURE === '1',
 });
+// version web jouable du jeu (multijoueur) ; l'admin connecté a des outils de test
+const webGame = createWebGame({ game, secret: SECRET, isAdmin: (req) => !!auth.read(req) });
 
 const roblox = DEMO
   ? createMockClient({ dataStore: DATASTORE, adminDataStore: ADMIN_DS, gameConfig: game })
@@ -54,7 +59,7 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https://*.rbxcdn.com; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https://*.rbxcdn.com; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self' ws: wss:; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
 function send(res, status, body, headers = {}) {
@@ -340,6 +345,7 @@ route('POST', '/api/players/:id/kick', async (req, res, { params, body, session 
 route('POST', '/api/live/event', async (req, res, { body, session }) => {
   if (!eventById[body.id]) throw bad('Événement inconnu');
   await roblox.publish({ cmd: 'event', id: body.id });
+  webGame.command({ cmd: 'event', id: body.id });
   audit.log(session.user, 'événement lancé', { id: body.id });
   send(res, 200, { ok: true });
 });
@@ -349,6 +355,7 @@ route('POST', '/api/live/announce', async (req, res, { body, session }) => {
   const en = text(body.en, 180) || fr;
   if (!fr) throw bad('Écris au moins le message en français');
   await roblox.publish({ cmd: 'announce', fr, en });
+  webGame.command({ cmd: 'announce', fr, en });
   audit.log(session.user, 'annonce', { fr, en });
   send(res, 200, { ok: true });
 });
@@ -360,6 +367,7 @@ route('POST', '/api/live/multiplier', async (req, res, { body, session }) => {
   const untilTs = value === 1 ? 0 : Math.floor(Date.now() / 1000) + minutes * 60;
   await roblox.setEntry(ADMIN_DS, 'live', { mult: value, untilTs });
   await roblox.publish({ cmd: 'mult', value, untilTs });
+  webGame.command({ cmd: 'mult', value, untilTs });
   cache.delete('overview');
   audit.log(session.user, value === 1 ? 'multiplicateur arrêté' : 'multiplicateur global', { value, minutes });
   send(res, 200, { ok: true, untilTs });
@@ -370,32 +378,38 @@ route('POST', '/api/live/shutdown', async (req, res, { body, session }) => {
   const fr = text(body.fr || 'Mise à jour en cours, reviens dans une minute !', 180);
   const en = text(body.en || 'Update in progress, come back in a minute!', 180);
   await roblox.publish({ cmd: 'shutdown', fr, en });
+  webGame.command({ cmd: 'shutdown', fr, en });
   audit.log(session.user, 'fermeture des serveurs', { fr, en });
   send(res, 200, { ok: true });
 });
 
 route('GET', '/api/club', async (req, res) => send(res, 200, await cached('club', 60_000, clubMembers)));
 
+route('GET', '/api/webgame', async (req, res) => send(res, 200, webGame.stats()));
+
 route('GET', '/api/audit', async (req, res) => send(res, 200, { entries: audit.list(300) }));
 
 // ---- Fichiers statiques ------------------------------------------------------------------
 const PUBLIC = path.join(__dirname, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const TYPES = { '.webmanifest': 'application/manifest+json', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.json': 'application/json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 
 function serveStatic(req, res, pathname) {
-  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  if (pathname === '/jeu') { res.writeHead(301, { Location: '/jeu/' }); return res.end(); }
+  let rel = decodeURIComponent(pathname).replace(/^\/+/, '');
+  if (rel === '' || rel.endsWith('/')) rel += 'index.html';
   const file = path.resolve(PUBLIC, rel);
   if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'Interdit');
   fs.readFile(file, (err, data) => {
     if (err) {
       // SPA : toute route inconnue sans extension renvoie index.html
-      if (!path.extname(rel)) return serveStatic(req, res, '/');
+      if (!path.extname(rel)) return serveStatic(req, res, rel.startsWith('jeu/') ? '/jeu/' : '/');
       return send(res, 404, 'Introuvable');
     }
     const ext = path.extname(file);
     send(res, 200, data, {
       'Content-Type': TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600',
+      'Cache-Control': ext === '.html' || ext === '.js' || ext === '.css' || ext === '.webmanifest' ? 'no-cache' : 'public, max-age=86400',
+      ...(rel === 'jeu/sw.js' ? { 'Service-Worker-Allowed': '/jeu/' } : {}),
     });
   });
 }
@@ -434,6 +448,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+attachWebSocket(server, '/jeu/ws', webGame.connect);
+
 if (require.main === module) {
   server.listen(PORT, () => {
     console.log(`Steal a Nugget Admin → http://localhost:${PORT}`);
@@ -442,4 +458,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server, roblox };
+module.exports = { server, roblox, webGame };

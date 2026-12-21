@@ -23,10 +23,45 @@ local function passById(id)
 	return nil
 end
 
+-- Tag doré « 👑 VIP » au-dessus de la tête (avantage du Game Pass VIP)
+local function addVipTag(player)
+	if player:GetAttribute("VIPTagHooked") then
+		return
+	end
+	player:SetAttribute("VIPTagHooked", true)
+	local function apply(character)
+		local head = character:WaitForChild("Head", 10)
+		if not head or head:FindFirstChild("VIPTag") then
+			return
+		end
+		local gui = Instance.new("BillboardGui")
+		gui.Name = "VIPTag"
+		gui.Size = UDim2.fromOffset(110, 34)
+		gui.StudsOffset = Vector3.new(0, 2.8, 0)
+		gui.MaxDistance = 90
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.FredokaOne
+		label.Text = "👑 VIP"
+		label.TextScaled = true
+		label.TextColor3 = Color3.fromRGB(255, 214, 60)
+		label.TextStrokeColor3 = Color3.fromRGB(90, 40, 0)
+		label.TextStrokeTransparency = 0
+		label.Parent = gui
+		gui.Parent = head
+	end
+	if player.Character then
+		task.spawn(apply, player.Character)
+	end
+	player.CharacterAdded:Connect(apply)
+end
+
 local function grantPass(player, pass)
 	player:SetAttribute(pass.Attribute, true)
 	if pass.Key == "VIP" then
 		BaseService.RefreshPlot(player)
+		addVipTag(player)
 	end
 end
 

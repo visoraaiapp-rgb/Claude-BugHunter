@@ -62,10 +62,24 @@ Jeu ── StatsService.luau ──► DataStore admin (toutes les 60 s)
 - En ligne : sers-la **uniquement en HTTPS** et mets `COOKIE_SECURE=1` (et `TRUST_PROXY=1` derrière un proxy comme Render).
 - La clé API ne quitte jamais le serveur. Ne commite jamais `.env`.
 
+## Jeu web jouable (`/jeu/`)
+
+Le même serveur sert une **version web multijoueur** de Steal a Nugget, installable comme une appli (PWA avec l'icône du jeu) :
+
+- Lien à partager : `https://<ton-service>.onrender.com/jeu/` — aucun compte nécessaire.
+- Salle privée : `/jeu/?salle=potes` (8 joueurs max, des bots complètent les parties).
+- Même contenu que `Config.luau` : 28 nuggets, raretés, mutations, événements, verrou, vol, batte, renaissances.
+- Serveur autoritaire (`lib/game/engine.js`) en WebSocket (`lib/ws.js`, sans dépendance) : l'argent et les nuggets sont calculés côté serveur.
+- Sauvegarde dans le navigateur, **signée HMAC** (`SESSION_SECRET`) : impossible de la modifier pour tricher. Changer `SESSION_SECRET` efface les sauvegardes web.
+- Connecté à la console admin, le bouton 🛠️ en jeu ouvre les outils de test (argent, événement, nugget, bots, reset). Les événements, annonces et multiplicateurs lancés depuis *Live ops* s'appliquent aussi aux parties web.
+- Page **🎮 Jouer** de la console : lancer le jeu, copier/partager le lien, créer une salle privée, voir qui joue.
+
+Installer l'appli : Android/Chrome → « Installer l'appli » ; iPhone/Safari → Partager → « Sur l'écran d'accueil ».
+
 ## Tests
 
 ```bash
 npm test
 ```
 
-10 tests en mode démo : connexion, sessions falsifiées, CSRF, modification de sauvegarde, bannissement, multiplicateur, validation des entrées, fichiers statiques.
+13 tests en mode démo : connexion, sessions falsifiées, CSRF, modification de sauvegarde, bannissement, multiplicateur, validation des entrées, fichiers statiques, et le jeu web en WebSocket réel (achat, vol, batte, verrou, sauvegarde signée, commandes admin).

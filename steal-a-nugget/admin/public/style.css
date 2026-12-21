@@ -186,3 +186,4 @@ ol.steps li { margin: 6px 0; }
   main { padding: 18px 14px 40px; }
   .g2, .g3 { grid-template-columns: 1fr; }
 }
+a.btn { text-decoration: none; display: inline-block; }

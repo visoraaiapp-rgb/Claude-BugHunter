@@ -1,0 +1,104 @@
+@font-face { font-family: 'Luckiest Guy'; src: url('/fonts/LuckiestGuy.ttf') format('truetype'); font-display: block; }
+
+:root { --orange: #ff9a1f; --gold: #ffcf3f; --purple: #2a1450; --ink: #3d1d08; --green: #3be07a; --red: #ff4d6d; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--purple); color: #fff; font: 600 15px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; overscroll-behavior: none; }
+canvas#world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#ui { position: fixed; inset: 0; pointer-events: none; }
+#ui > * { pointer-events: auto; }
+.lg { font-family: 'Luckiest Guy', system-ui, sans-serif; font-weight: 400; letter-spacing: .5px; }
+.hidden { display: none !important; }
+
+/* ---------- boutons ---------- */
+.btn {
+  font-family: 'Luckiest Guy', system-ui, sans-serif; font-size: 20px; letter-spacing: .5px; color: #fff;
+  border: 4px solid var(--ink); border-radius: 18px; padding: 10px 18px; cursor: pointer;
+  background: linear-gradient(180deg, #ffb347, #ff7a1a); box-shadow: 0 5px 0 var(--ink), inset 0 3px 0 #ffffff55;
+  text-shadow: 0 2px 0 var(--ink); transition: transform .08s;
+}
+.btn:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--ink), inset 0 3px 0 #ffffff55; }
+.btn.green { background: linear-gradient(180deg, #6cf29a, #19b65a); }
+.btn.purple { background: linear-gradient(180deg, #b48cff, #6a32e0); }
+.btn.blue { background: linear-gradient(180deg, #6cc4ff, #2a7de0); }
+.btn.red { background: linear-gradient(180deg, #ff7a8e, #d6203f); }
+.btn.gray { background: linear-gradient(180deg, #9b93b5, #5e5678); }
+.btn.small { font-size: 15px; padding: 6px 12px; border-width: 3px; border-radius: 13px; box-shadow: 0 3px 0 var(--ink), inset 0 2px 0 #ffffff55; }
+.btn:disabled { filter: grayscale(.8) brightness(.8); }
+
+/* ---------- menu ---------- */
+.menu {
+  position: fixed; inset: 0; display: grid; place-items: center; padding: 20px; overflow: auto;
+  background: radial-gradient(900px 600px at 50% 30%, #7b3cff 0%, #2a1450 60%, #150828 100%);
+}
+.menu-card { width: 100%; max-width: 420px; text-align: center; }
+.menu-logo { width: 150px; height: 150px; border-radius: 34px; border: 5px solid var(--ink); box-shadow: 0 8px 0 var(--ink), 0 0 60px #ffcf3f66; animation: bob 2.4s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-8px) rotate(-2deg); } }
+.menu h1 { font-family: 'Luckiest Guy'; font-weight: 400; font-size: 46px; margin: 14px 0 0; color: var(--gold); text-shadow: 0 4px 0 var(--ink), 0 0 2px var(--ink); -webkit-text-stroke: 2px var(--ink); line-height: 1; }
+.menu .tag { color: #e2d4ff; margin: 8px 0 18px; }
+.menu input {
+  width: 100%; font: 700 20px system-ui; text-align: center; padding: 12px; border-radius: 16px; border: 4px solid var(--ink);
+  background: #fff; color: #2a1450; outline: none; margin-bottom: 12px;
+}
+.menu .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+.menu .play { width: 100%; font-size: 30px; padding: 14px; }
+.menu .hint { font-size: 13px; color: #cbb8f0; margin-top: 14px; }
+.room-box { background: #00000033; border: 2px dashed #ffffff44; border-radius: 16px; padding: 12px; margin-top: 14px; font-size: 14px; }
+.room-box code { display: block; font: 700 14px ui-monospace, monospace; background: #0005; padding: 8px; border-radius: 10px; margin: 8px 0; word-break: break-all; user-select: all; -webkit-user-select: all; }
+
+/* ---------- HUD ---------- */
+.hud-top { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+.hud-top > * { pointer-events: auto; }
+.money { background: #1e0d03cc; border: 3px solid var(--ink); border-radius: 16px; padding: 6px 14px; min-width: 150px; }
+.money .cash { font-family: 'Luckiest Guy'; font-size: 28px; color: #7dff9e; text-shadow: 0 2px 0 var(--ink); line-height: 1.1; }
+.money .ips { font-size: 13px; color: #ffe8a3; }
+.money .reb { font-size: 12px; color: #d9c6ff; }
+.hud-right { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.hud-right .row { display: flex; gap: 6px; }
+.event-banner { position: fixed; top: max(10px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); background: linear-gradient(90deg, #ff9a1f, #ff4d6d); border: 3px solid var(--ink); border-radius: 14px; padding: 6px 14px; text-align: center; font-family: 'Luckiest Guy'; font-size: 18px; text-shadow: 0 2px 0 var(--ink); pointer-events: none; max-width: 46vw; }
+.event-banner small { display: block; font: 600 12px system-ui; text-shadow: none; }
+
+/* commandes tactiles */
+.touch { position: fixed; bottom: max(18px, env(safe-area-inset-bottom)); }
+.joy { left: 18px; width: 140px; height: 140px; border-radius: 50%; background: #ffffff1c; border: 3px solid #ffffff40; touch-action: none; }
+.joy .knob { position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px; border-radius: 50%; background: #ffffffcc; border: 4px solid var(--ink); }
+.actions { right: 18px; display: flex; gap: 12px; align-items: flex-end; }
+.act { width: 82px; height: 82px; border-radius: 50%; font-size: 30px; padding: 0; display: grid; place-items: center; }
+.act.big { width: 98px; height: 98px; font-size: 36px; }
+.act small { display: block; font-size: 11px; margin-top: -6px; }
+
+.prompt { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); background: #1e0d03dd; border: 3px solid var(--ink); border-radius: 16px; padding: 8px 16px; text-align: center; pointer-events: none; white-space: nowrap; }
+.prompt b { font-family: 'Luckiest Guy'; font-weight: 400; font-size: 20px; color: var(--gold); }
+.prompt .key { display: inline-block; background: #fff; color: #1e0d03; border-radius: 8px; padding: 1px 8px; margin-left: 6px; font-weight: 800; }
+.prompt .bar { height: 8px; background: #ffffff33; border-radius: 4px; margin-top: 6px; overflow: hidden; }
+.prompt .bar i { display: block; height: 100%; background: linear-gradient(90deg, #ffcf3f, #ff7a1a); width: 0; }
+
+/* fenêtres */
+.modal-bg { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; padding: 16px; z-index: 20; }
+.modal { width: 100%; max-width: 420px; max-height: 88vh; overflow: auto; background: linear-gradient(180deg, #4b1ca8, #2a1450); border: 4px solid var(--ink); border-radius: 22px; padding: 18px; box-shadow: 0 8px 0 var(--ink); text-align: center; }
+.modal h2 { font-family: 'Luckiest Guy'; font-weight: 400; font-size: 28px; margin: 0 0 8px; color: var(--gold); text-shadow: 0 3px 0 var(--ink); }
+.modal p { color: #e8dcff; }
+.modal .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+.modal select { font: 700 15px system-ui; padding: 8px; border-radius: 10px; border: 3px solid var(--ink); }
+.req { text-align: left; background: #0003; border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.req div { margin: 3px 0; }
+.ok { color: #7dff9e; } .ko { color: #ff8a9b; }
+
+/* toasts */
+#toasts { position: fixed; left: 50%; top: 80px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; z-index: 30; width: min(92vw, 520px); }
+.toast { background: #1e0d03e6; border: 3px solid var(--ink); border-left: 8px solid var(--green); border-radius: 14px; padding: 7px 14px; font-weight: 700; text-align: center; animation: pop .25s cubic-bezier(.2, 1.6, .4, 1); }
+.toast.error { border-left-color: var(--red); }
+.toast.epic { border-left-color: var(--gold); background: linear-gradient(90deg, #4b1ca8ee, #1e0d03ee); font-size: 16px; }
+@keyframes pop { from { transform: scale(.6); opacity: 0; } }
+
+.conn { position: fixed; inset: 0; display: grid; place-items: center; background: #150828cc; z-index: 40; font-family: 'Luckiest Guy'; font-size: 26px; text-align: center; }
+
+@media (max-width: 600px) {
+  .money { min-width: 0; padding: 4px 10px; }
+  .money .cash { font-size: 22px; }
+  .event-banner { top: 74px; font-size: 15px; max-width: 80vw; }
+  .btn { font-size: 16px; }
+  .prompt { bottom: 175px; }
+  #toasts { top: auto; bottom: 230px; }
+  .prompt b { font-size: 16px; }
+}
+@media (hover: hover) and (pointer: fine) { .touch { display: none; } }

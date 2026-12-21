@@ -95,7 +95,9 @@ Le dossier `admin/` contient une application web pour piloter le jeu : statistiq
 cd admin && npm start     # http://localhost:8080 — admin / nugget-demo en mode démo
 ```
 
-Tout est expliqué dans `admin/README.md` (clé Open Cloud, mot de passe, sécurité). Côté jeu, ce sont `StatsService`, `AdminService` et `SubscriptionService` qui font le lien.
+La console sert aussi une **version web jouable** du jeu sur `/jeu/` (multijoueur, salles privées, installable avec l'icône) : page « 🎮 Jouer » de la console.
+
+Tout est expliqué dans `admin/README.md` (clé Open Cloud, mot de passe, sécurité, jeu web). Côté jeu, ce sont `StatsService`, `AdminService` et `SubscriptionService` qui font le lien.
 
 ## Aller encore plus loin en graphismes : tes propres modèles 3D
 Les nuggets procéduraux sont propres, mais **des modèles faits dans Blender** (MeshPart + SurfaceAppearance PBR) donnent le vrai niveau « top jeu ». Le code les prend en charge automatiquement :

@@ -48,7 +48,37 @@ function loadGameConfig(file = path.join(__dirname, '..', '..', 'src', 'shared',
   const events = rows(block(src, 'Events')).map((l) => ({
     id: str(l, 'Id'), name: str(l, 'Name'), description: str(l, 'Description'), duration: num(l, 'Duration'),
   }));
-  const rarities = rows(block(src, 'Rarities')).map((l) => str(l, 'Id'));
+  const rarityDefs = rows(block(src, 'Rarities')).map((l) => ({
+    id: str(l, 'Id'), name: str(l, 'Name'), nameEn: str(l, 'NameEn'), order: num(l, 'Order'), weight: num(l, 'Weight'),
+  }));
+  const rarities = rarityDefs.map((r) => r.id);
+  // champs supplémentaires utilisés par la version web du jeu
+  mutations.forEach((m, i) => {
+    const l = rows(block(src, 'Mutations'))[i];
+    m.nameEn = str(l, 'NameEn') || '';
+    m.weight = num(l, 'Weight') || 0;
+    m.seasonal = str(l, 'Seasonal') || null;
+  });
+  events.forEach((e, i) => {
+    const l = rows(block(src, 'Events'))[i];
+    Object.assign(e, {
+      nameEn: str(l, 'NameEn'), descriptionEn: str(l, 'DescriptionEn'),
+      luck: num(l, 'Luck') || 1, mutationMult: num(l, 'MutationMult') || 1,
+      spawnRarity: str(l, 'SpawnRarity') || null,
+      forceMutation: /ForceMutation/.test(l) ? { id: (l.match(/ForceMutation\s*=\s*\{\s*Id\s*=\s*"(\w+)"/) || [])[1], chance: num(l.split('ForceMutation')[1], 'Chance') } : null,
+    });
+  });
+  const seasonal = {};
+  for (const m of block(src, 'Seasonal').matchAll(/(\w+)\s*=\s*(true|false)/g)) seasonal[m[1]] = m[2] === 'true';
+  const baseB = block(src, 'Base');
+  const base = {};
+  for (const m of baseB.matchAll(/(\w+)\s*=\s*([0-9.]+)/g)) base[m[1]] = Number(m[2]);
+  const conveyor = {};
+  for (const m of block(src, 'Conveyor').matchAll(/(\w+)\s*=\s*([0-9.]+)/g)) conveyor[m[1]] = Number(m[2]);
+  const rebirths = block(src, 'Rebirths').split('\n').filter((l) => /Cost\s*=/.test(l)).map((l) => ({
+    cost: Number((l.match(/Cost\s*=\s*([0-9.e]+)/) || [])[1]), rarity: str(l, 'Rarity'), count: num(l, 'Count'),
+    totalBonus: num(l, 'TotalBonus'), slots: num(l, 'Slots'),
+  }));
   const sub = block(src, 'Subscription');
   const subscription = {
     id: str(sub, 'Id') || '',
@@ -58,7 +88,7 @@ function loadGameConfig(file = path.join(__dirname, '..', '..', 'src', 'shared',
   };
   const startingCash = Number((src.match(/Config\.StartingCash\s*=\s*(\d+)/) || [])[1]) || 50;
   if (!nuggets.length) return { ...FALLBACK, source: 'fallback' };
-  return { startingCash, rarities, nuggets, mutations, events, subscription, source: 'Config.luau' };
+  return { startingCash, rarities, rarityDefs, seasonal, base, conveyor, rebirths, nuggets, mutations, events, subscription, source: 'Config.luau' };
 }
 
 module.exports = { loadGameConfig };

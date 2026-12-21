@@ -84,6 +84,7 @@ const state = { user: null, demo: false, demoHint: null, config: null };
 const PAGES = [
   ['dashboard', '📊', 'Tableau de bord'],
   ['players', '🧑‍🚀', 'Joueurs'],
+  ['jeu', '🎮', 'Jouer'],
   ['live', '⚡', 'Live ops'],
   ['club', '⭐', 'Nugget Club'],
   ['audit', '📜', 'Journal'],
@@ -400,6 +401,55 @@ VIEWS.live = (main) => {
     h('div', { class: 'card', style: 'margin-top:16px;border-color:#ff546855' }, h('h3', null, '🛑 Fermer tous les serveurs'),
       h('p', { class: 'muted small' }, 'Expulse tout le monde avec un message (utile après une mise à jour). Les progrès sont sauvegardés à la sortie.'),
       h('div', { class: 'row' }, confirmBox, h('button', { class: 'btn danger', onclick: (e) => action(e.currentTarget, () => api('/api/live/shutdown', { confirm: confirmBox.value }), 'Fermeture envoyée à tous les serveurs') }, 'Fermer les serveurs'))));
+};
+
+VIEWS.jeu = (main) => {
+  const link = location.origin + '/jeu/';
+  const share = async (url, okMsg) => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Steal a Nugget', text: 'Viens jouer à Steal a Nugget avec moi ! 🍗', url });
+      else { await navigator.clipboard.writeText(url); toast(okMsg || 'Lien copié'); }
+    } catch { /* partage annulé */ }
+  };
+  const copy = async (url) => { try { await navigator.clipboard.writeText(url); toast('Lien copié'); } catch { toast('Copie impossible : sélectionne le lien à la main', 'error'); } };
+  const linkBox = (url) => h('input', { value: url, readonly: true, 'aria-label': 'Lien', onfocus: (e) => e.currentTarget.select() });
+  const roomInput = h('input', { placeholder: 'ex. : potes', maxlength: 12, 'aria-label': 'Nom de la salle' });
+  const roomOut = h('div', { class: 'row', style: 'margin-top:10px' });
+  const makeRoom = () => {
+    const code = (roomInput.value.toLowerCase().replace(/[^a-z0-9-]/g, '') || Math.random().toString(36).slice(2, 8)).slice(0, 12);
+    roomInput.value = code;
+    const url = `${link}?salle=${code}`;
+    roomOut.fill(linkBox(url), h('button', { class: 'btn', onclick: () => copy(url) }, 'Copier'),
+      h('button', { class: 'btn', onclick: () => share(url) }, 'Partager'),
+      h('a', { class: 'btn primary', href: url, target: '_blank', rel: 'noopener' }, 'Ouvrir'));
+  };
+  const live = h('div');
+  main.append(
+    h('div', { class: 'page-head' }, h('div', null, h('h1', null, '🎮 Jouer à Steal a Nugget'),
+      h('div', { class: 'muted' }, 'Version web multijoueur du jeu, installable comme une appli. Tu es connecté en admin : le bouton 🛠️ en jeu ouvre les outils de test.'))),
+    h('div', { class: 'grid g2' },
+      h('div', { class: 'card' }, h('h3', null, '▶️ Tester le jeu'),
+        h('p', { class: 'muted small' }, 'Ouvre le jeu dans un nouvel onglet. Outils admin en jeu : argent, lancer un événement, faire apparaître un nugget, ajouter des bots, réinitialiser.'),
+        h('a', { class: 'btn primary', href: '/jeu/', target: '_blank', rel: 'noopener' }, 'Lancer le jeu')),
+      h('div', { class: 'card' }, h('h3', null, '📲 Lien à partager aux amis'),
+        h('p', { class: 'muted small' }, 'Tes amis ouvrent ce lien et jouent tout de suite, sans compte. Pour l’installer avec l’icône : Android/Chrome → « Installer l’appli » ; iPhone/Safari → Partager → « Sur l’écran d’accueil ».'),
+        h('div', { class: 'row' }, linkBox(link), h('button', { class: 'btn', onclick: () => copy(link) }, 'Copier'), h('button', { class: 'btn primary', onclick: () => share(link) }, 'Partager')))),
+    h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', null, '🔒 Salle privée'),
+      h('p', { class: 'muted small' }, 'Seuls ceux qui ont ce lien rejoignent la même partie (8 joueurs max, des bots complètent jusqu’à 4).'),
+      h('div', { class: 'row' }, roomInput, h('button', { class: 'btn primary', onclick: makeRoom }, 'Créer le lien')), roomOut),
+    h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', null, '👥 En ce moment sur la version web'), live));
+  const refresh = async () => {
+    if (!live.isConnected) return clearInterval(timer);
+    try {
+      const r = await api('/api/webgame');
+      live.fill(h('div', { class: 'tiles' }, tile('Joueurs connectés', n(r.players), null, 'accent'), tile('Parties ouvertes', n(r.rooms.length)), tile('Bots en jeu', n(r.bots))),
+        r.rooms.length ? h('div', { class: 'table-wrap' }, h('table', null,
+          h('thead', null, h('tr', null, h('th', null, 'Salle'), h('th', { class: 'num' }, 'Joueurs'), h('th', null, 'Pseudos'))),
+          h('tbody', null, r.rooms.map((rm) => h('tr', null, h('td', null, h('code', null, rm.code)), h('td', { class: 'num' }, n(rm.players)), h('td', null, rm.names.join(', '))))))) : h('p', { class: 'muted small' }, 'Personne pour l’instant.'));
+    } catch (e) { live.fill(h('div', { class: 'callout warn' }, '⚠️ ', e.message)); }
+  };
+  const timer = setInterval(refresh, 5000);
+  refresh();
 };
 
 VIEWS.club = async (main) => {
