@@ -431,7 +431,7 @@ VIEWS.jeu = (main) => {
       h('div', { class: 'card' }, h('h3', null, '▶️ Tester le jeu'),
         h('p', { class: 'muted small' }, 'Ouvre le jeu dans un nouvel onglet. Outils admin en jeu : argent, lancer un événement, faire apparaître un nugget, ajouter des bots, réinitialiser.'),
         h('a', { class: 'btn primary', href: '/jeu/?app=admin', target: '_blank', rel: 'noopener' }, 'Lancer le jeu (version admin)'),
-        h('p', { class: 'muted small', style: 'margin-top:10px' }, 'Pour installer l’appli « SaN Admin » avec l’icône Admin, installe-la depuis ce bouton. Le lien des amis donne toujours l’icône classique, même chez toi.')),
+        h('p', { class: 'muted small', style: 'margin-top:10px' }, 'Connecté ici, tu as l’icône Admin (« SaN Admin ») sur tous les liens du jeu, y compris celui des amis. Tes amis ont toujours l’icône classique. Pour voir leur version : ajoute ?app=ami au lien.')),
       h('div', { class: 'card' }, h('h3', null, '📲 Lien à partager aux amis'),
         h('p', { class: 'muted small' }, 'Tes amis ouvrent ce lien et jouent tout de suite, sans compte. Pour l’installer avec l’icône : Android/Chrome → « Installer l’appli » ; iPhone/Safari → Partager → « Sur l’écran d’accueil ».'),
         h('div', { class: 'row' }, linkBox(link), h('button', { class: 'btn', onclick: () => copy(link) }, 'Copier'), h('button', { class: 'btn primary', onclick: () => share(link) }, 'Partager')))),

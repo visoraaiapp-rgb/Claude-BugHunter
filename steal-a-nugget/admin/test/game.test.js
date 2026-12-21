@@ -131,9 +131,10 @@ test('icône classique pour les amis, icône Admin pour l\'admin connecté', asy
   const cookie = login.headers.get('set-cookie').split(';')[0];
   // le manifeste classique ne dépend pas de la session (le navigateur le charge souvent sans cookie)
   assert.equal((await (await fetch(http + '/jeu/manifest.webmanifest', { headers: { cookie } })).json()).name, 'Steal a Nugget');
-  // le lien des amis reste classique, même ouvert par l'admin connecté
-  assert.ok(!(await (await fetch(http + '/jeu/', { headers: { cookie } })).text()).includes('admin-'));
-  assert.ok(!(await (await fetch(http + '/jeu/?salle=potes', { headers: { cookie } })).text()).includes('admin-'));
+  // l'admin connecté a l'icône Admin sur le lien des amis ; ?app=ami force la version classique
+  assert.ok((await (await fetch(http + '/jeu/', { headers: { cookie } })).text()).includes('admin-apple-touch-icon.png'));
+  assert.ok((await (await fetch(http + '/jeu/?salle=potes', { headers: { cookie } })).text()).includes('admin-apple-touch-icon.png'));
+  assert.ok(!(await (await fetch(http + '/jeu/?app=ami', { headers: { cookie } })).text()).includes('admin-'));
   // le lien admin sans session reste classique
   assert.ok(!(await (await fetch(http + '/jeu/?app=admin')).text()).includes('admin-'));
   const res = await fetch(http + '/jeu/?app=admin', { headers: { cookie } });

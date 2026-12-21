@@ -74,7 +74,7 @@ Le même serveur sert une **version web multijoueur** de Steal a Nugget, install
 - Connecté à la console admin, le bouton 🛠️ en jeu ouvre les outils de test (argent, événement, nugget, bots, reset). Les événements, annonces et multiplicateurs lancés depuis *Live ops* s'appliquent aussi aux parties web.
 - Page **🎮 Jouer** de la console : lancer le jeu, copier/partager le lien, créer une salle privée, voir qui joue.
 
-Icônes : un admin connecté installe l'appli « SaN Admin » (icône avec écusson et bandeau ADMIN), les amis installent « Steal a Nugget » (icône classique). Le lien des amis `/jeu/` donne toujours l’icône classique (même ouvert par l’admin). Le lien admin `/jeu/?app=admin` (bouton « Lancer le jeu » de la console), ouvert avec une session admin, pointe vers `jeu/admin.webmanifest` (icône Admin).
+Icônes : un admin connecté installe l'appli « SaN Admin » (icône avec écusson et bandeau ADMIN), les amis installent « Steal a Nugget » (icône classique). Sur le lien du jeu (`/jeu/`, salles privées comprises), l’admin connecté à la console reçoit l’appli « SaN Admin » avec l’icône Admin (`jeu/admin.webmanifest`) ; les amis reçoivent toujours l’icône classique. `/jeu/?app=ami` force la version classique pour l’admin.
 
 Installer l'appli : Android/Chrome → « Installer l'appli » ; iPhone/Safari → Partager → « Sur l'écran d'accueil ».
 
