@@ -1,0 +1,13 @@
+{
+  "name": "steal-a-nugget-admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Application web d'administration de Steal a Nugget (Roblox Open Cloud)",
+  "type": "commonjs",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "hash-password": "node scripts/hash-password.js",
+    "test": "node --test test/*.test.js"
+  }
+}
