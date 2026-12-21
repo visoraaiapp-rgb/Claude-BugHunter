@@ -668,7 +668,7 @@ function draw(t) {
     const r = S.nug[it.n] ? S.nug[it.n].rarity : 'Common';
     const bob = Math.sin(t / 220 + it.id) * 3;
     ring(x, B.y, 40, RAR_COLOR[r], S.rar[r]?.order >= 5);
-    sprite(nuggetSprite(it.n, it.m), x, B.y - 6 + bob, 84 * ((LOOK[it.n] || {}).scale || 1), (LOOK[it.n] || {}).alpha);
+    drawNugget(it.n, it.m, x, B.y - 6 + bob, 84 * ((LOOK[it.n] || {}).scale || 1), (LOOK[it.n] || {}).alpha);
     label(money(priceOf(it.n, it.m)), x, B.y + 50, 17, S.stats && S.stats.cash >= priceOf(it.n, it.m) ? '#7dff9e' : '#ffffff');
     if (it.m !== 'None') label(mutName(it.m), x, B.y - 56, 14, MUT_COLOR[it.m] || '#fff');
   }
@@ -726,6 +726,71 @@ function sprite(entry, x, y, size, alpha) {
   ctx.drawImage(entry.canvas, x - size / 2, y - size / 2, size, size);
   ctx.globalAlpha = 1;
 }
+// ---------- effets animés des nuggets (comme dans Roblox) : flammes (Fire) et étoiles (AuraStars) ----------
+const NUG_FX = { Dragon: 'flame', Phoenix: 'flame', Cosmic: 'stars', Emperor: 'stars', Original: 'stars', Supreme: 'stars' };
+const hash01 = (n) => { const v = Math.sin(n * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+function flameShape(cx, base, w, h, sway) {
+  ctx.beginPath(); ctx.moveTo(cx - w, base);
+  ctx.quadraticCurveTo(cx - w * 1.1, base - h * 0.55, cx + sway, base - h);
+  ctx.quadraticCurveTo(cx + w * 1.1, base - h * 0.55, cx + w, base);
+  ctx.quadraticCurveTo(cx, base + w * 0.7, cx - w, base); ctx.fill();
+}
+function flames(x, by, k, t, layer) {
+  ctx.save();
+  if (layer === 'back') { // grandes langues de feu derrière le nugget
+    const n = 7;
+    for (let i = 0; i < n; i++) {
+      const off = (i - (n - 1) / 2) / ((n - 1) / 2);
+      const flick = 0.78 + 0.22 * Math.sin(t / 90 + i * 1.7) + 0.1 * Math.sin(t / 37 + i * 3.1);
+      const h = (52 + 28 * (1 - Math.abs(off))) * k * flick;
+      const base = by - 10 * k + Math.abs(off) * 18 * k, cx = x + off * 32 * k;
+      const g = ctx.createLinearGradient(0, base, 0, base - h);
+      g.addColorStop(0, 'rgba(255,80,20,.95)'); g.addColorStop(0.55, 'rgba(255,165,40,.9)'); g.addColorStop(1, 'rgba(255,240,120,0)');
+      ctx.fillStyle = g; flameShape(cx, base, 11 * k, h, Math.sin(t / 120 + i) * 7 * k);
+    }
+  } else { // braises qui montent devant
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 7; i++) {
+      const life = 850 + hash01(i) * 300, ph = ((t + hash01(i + 1) * life) % life) / life;
+      const ex = x + (hash01(i + 10) - 0.5) * 64 * k + Math.sin(t / 200 + i) * 6 * k, ey = by - 14 * k - ph * 72 * k;
+      ctx.fillStyle = `rgba(255,${(150 + (1 - ph) * 90) | 0},40,${((1 - ph) * 0.9).toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(ex, ey, (3.6 * (1 - ph) + 1) * k, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+function star4(cx, cy, r, rot) {
+  ctx.beginPath();
+  for (let j = 0; j < 8; j++) { const a = rot + j * Math.PI / 4, rr = j % 2 ? r * 0.3 : r; ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fill();
+}
+function auraStars(x, by, k, t, layer) { // étoiles scintillantes en orbite, moitié devant, moitié derrière
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 11; i++) {
+    const life = 1300 + hash01(i) * 600, ph = ((t + hash01(i + 3) * life) % life) / life;
+    const a = hash01(i + 7) * Math.PI * 2 + ph * 0.7;
+    if ((layer === 'front') !== (Math.sin(a) > 0)) continue;
+    const rad = (36 + ph * 30 + hash01(i + 5) * 10) * k;
+    const sx = x + Math.cos(a) * rad, sy = by - 6 * k + Math.sin(a) * rad * 0.55 - ph * 16 * k;
+    const fade = Math.sin(Math.PI * ph);
+    const c = hash01(i + 11) < 0.5 ? '255,240,180' : '190,150,255';
+    ctx.fillStyle = `rgba(${c},${(0.95 * fade).toFixed(2)})`;
+    star4(sx, sy, 10 * fade * k * (0.7 + hash01(i + 9) * 0.6), t / 400 + i);
+  }
+  ctx.restore();
+}
+function nuggetFx(id, x, y, size, layer) {
+  const kind = NUG_FX[id];
+  if (!kind) return;
+  const t = performance.now(), k = size / 84, by = y + size * (137.6 / 256 - 0.5); // centre du corps
+  if (kind === 'flame') flames(x, by, k, t, layer); else auraStars(x, by, k, t, layer);
+}
+function drawNugget(id, mut, x, y, size, alpha) {
+  nuggetFx(id, x, y, size, 'back');
+  sprite(nuggetSprite(id, mut), x, y, size, alpha);
+  nuggetFx(id, x, y, size, 'front');
+}
+
 function ring(x, y, r, color, glow) {
   if (glow) { ctx.fillStyle = color + '55'; ctx.beginPath(); ctx.arc(x, y, r + 14, 0, Math.PI * 2); ctx.fill(); }
   ctx.strokeStyle = color; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
@@ -760,7 +825,7 @@ function drawBase(i, b, now, t) {
     const x = b && b.s[si];
     if (x) {
       const bob = Math.sin(t / 300 + si) * 2.5;
-      sprite(nuggetSprite(x[0], x[1]), sp.x, sp.y - 14 + bob, 72 * ((LOOK[x[0]] || {}).scale || 1), (LOOK[x[0]] || {}).alpha);
+      drawNugget(x[0], x[1], sp.x, sp.y - 14 + bob, 72 * ((LOOK[x[0]] || {}).scale || 1), (LOOK[x[0]] || {}).alpha);
       if (x[1] !== 'None') { ctx.fillStyle = MUT_COLOR[x[1]] || '#fff'; ctx.beginPath(); ctx.arc(sp.x + 30, sp.y - 34, 7, 0, Math.PI * 2); ctx.fill(); }
       if (x[2] > now) label('🛡️', sp.x - 30, sp.y - 30, 18);
       if (mine || Math.hypot(sp.x - S.x, sp.y - S.y) < 260) label('+' + money(incomeOf(x[0], x[1])) + '/s', sp.x, sp.y + 46, 13, '#ffe8a3');
@@ -797,7 +862,7 @@ function drawPlayer(p, t) {
   sprite(avatarSprite(p.seed || 1), 0, -4, 66);
   ctx.restore();
   if (p.carry) {
-    sprite(nuggetSprite(p.carry, p.carryM), x, y - 58, 56);
+    drawNugget(p.carry, p.carryM, x, y - 58, 56);
     label('🏃', x + 30, y - 70, 18);
   }
   if (p.hold > 0) {
