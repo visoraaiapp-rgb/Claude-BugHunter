@@ -100,7 +100,7 @@ La console sert aussi une **version web jouable** du jeu sur `/jeu/` (multijoueu
 Tout est expliqué dans `admin/README.md` (clé Open Cloud, mot de passe, sécurité, jeu web). Côté jeu, ce sont `StatsService`, `AdminService` et `SubscriptionService` qui font le lien.
 
 ## Vrais modèles 3D des nuggets (`assets/3d/NuggetKit.glb`)
-Le kit contient **26 maillages** (102 000 triangles au total, aucun au-dessus de la limite Roblox de 20 000 par MeshPart) : un corps de nugget pané et bosselé, une vraie bouche en relief, et 14 accessoires sculptés : couronne à joyaux, chapeau de sorcier, bonnet de nuit, casque de chevalier à plumet, cornes, ailes à plumes, auréole, cape à col doré, lunettes de soleil, casque audio, fromage fondu, bandeau, bandeau ninja et bandana.
+Le kit contient **26 maillages** (108 000 triangles au total, aucun au-dessus de la limite Roblox de 20 000 par MeshPart) : un corps de nugget pané et bosselé, une vraie bouche en relief, et 14 accessoires sculptés : couronne à joyaux, chapeau de sorcier, bonnet de nuit, casque de chevalier à plumet, cornes, ailes à plumes, auréole, cape à col doré, lunettes de soleil, casque audio, fromage fondu, bandeau, bandeau ninja et bandana.
 
 **Import dans Studio (une seule fois, ~2 minutes) :**
 1. Onglet **Accueil → Importer 3D** (*Import 3D*), choisis `assets/3d/NuggetKit.glb`.

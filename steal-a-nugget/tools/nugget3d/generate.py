@@ -533,28 +533,33 @@ def make_cheese():
     return {'Cheese': slab + join(drips)}
 
 
-def make_band(y0=0.6, h=0.26, tails=False):
+def make_band(y0=0.6, h=0.26, tails=False, tilt=0.1):
+    """Bandeau épais qui suit la tête : plus haut devant (au-dessus des yeux), plus bas derrière."""
     n = 160
     th = np.linspace(0, 2 * math.pi, n, endpoint=False)
-    nv = 6
+    nv = 9
     outer = np.zeros((n, nv, 3)); inner = np.zeros((n, nv, 3))
     for i, a in enumerate(th):
+        yc = y0 - tilt * math.sin(a)          # sin(a) < 0 devant (-Z) : bandeau plus haut devant
         for j in range(nv):
-            y = y0 - h / 2 + h * j / (nv - 1)
+            u = j / (nv - 1)
+            y = yc - h / 2 + h * u
             r = radius_at(a, y)
-            bul = 0.035 * math.sin(math.pi * j / (nv - 1))
-            outer[i, j] = (math.cos(a) * (r + 0.11 + bul), y, math.sin(a) * (r + 0.11 + bul))
-            inner[i, j] = (math.cos(a) * (r - 0.02), y, math.sin(a) * (r - 0.02))
+            bul = 0.13 + 0.06 * math.sin(math.pi * u) ** 0.6   # épaisseur + bords arrondis
+            outer[i, j] = (math.cos(a) * (r + bul), y, math.sin(a) * (r + bul))
+            inner[i, j] = (math.cos(a) * (r - 0.05), y, math.sin(a) * (r - 0.05))
     outer = np.concatenate([outer, outer[:1]], 0); inner = np.concatenate([inner, inner[:1]], 0)
-    out = {'Accent': shell_from_grid(outer, inner)}
+    # ordre des lignes inversé : normales du bandeau vers l'extérieur
+    out = {'Accent': shell_from_grid(outer[:, ::-1], inner[:, ::-1])}
     if tails:
-        rb = radius_at(math.pi / 2, y0)
-        knot = lumpy_ball(0.16, seed=5).tf(np.diag([1, 0.8, 0.7]), (0.0, y0, rb + 0.1))
+        yb = y0 - tilt
+        rb = radius_at(math.pi / 2, yb)
+        knot = lumpy_ball(0.22, seed=5).tf(np.diag([1, 0.85, 0.75]), (0.0, yb, rb + 0.2))
         rib = []
         for s in (-1, 1):
             t = np.linspace(0, 1, 18)
-            path = np.stack([s * (0.08 + 0.35 * t), y0 - 0.05 - 0.75 * t, rb + 0.14 + 0.25 * t + 0.06 * np.sin(t * 7)], -1)
-            rib.append(tube(path, 0.1 * (1 - 0.3 * t), seg=10, squash=0.3))
+            path = np.stack([s * (0.1 + 0.38 * t), yb - 0.08 - 0.75 * t, rb + 0.24 + 0.25 * t + 0.06 * np.sin(t * 7)], -1)
+            rib.append(tube(path, 0.15 * (1 - 0.25 * t), seg=12, squash=0.4))
         out['Accent'] = out['Accent'] + knot + join(rib)
     return out
 
@@ -641,7 +646,7 @@ def main():
         'Crown': make_crown(), 'WizardHat': make_wizard_hat(), 'Nightcap': make_nightcap(),
         'KnightHelmet': make_helmet(), 'Horns': make_horns(), 'Wings': make_wings(), 'Halo': make_halo(),
         'Cape': make_cape(), 'Sunglasses': make_sunglasses(), 'Headphones': make_headphones(), 'Cheese': make_cheese(),
-        'Headband': make_band(0.68, 0.22), 'NinjaBand': make_band(0.66, 0.24, tails=True), 'Bandana': make_band(0.72, 0.26, tails=True),
+        'Headband': make_band(0.7, 0.3), 'NinjaBand': make_band(0.77, 0.32, tails=True), 'Bandana': make_band(0.74, 0.36, tails=True),
     }
     for acc, roles in groups.items():
         for role, m in roles.items():

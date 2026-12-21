@@ -314,7 +314,7 @@ local Accessories = {}
 local function band(b, color, y, tails)
 	local s = b.S
 	local hr = math.sqrt(math.max(b.R * b.R - y * y, 0))
-	b:Cyl(0.28 * s, hr * 2 + 0.12 * s, color, CFrame.new(0, y, 0), { Material = Enum.Material.Fabric })
+	b:Cyl(0.36 * s, hr * 2 + 0.22 * s, color, CFrame.new(0, y, 0), { Material = Enum.Material.Fabric })
 	if tails then
 		for _, side in { -1, 1 } do
 			b:Block(
