@@ -20,7 +20,7 @@ export function upsellModal(reason = 'quality') {
     const m = modal(`<div class="upsell"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="btns"><a class="btn" href="#/parametres" data-close>Ouvrir les paramètres</a></div></div>`, { label: title });
     return m;
   }
-  return modal(`<div class="upsell"><img src="/assets/emblem.svg" alt="" width="84" height="82"><span class="pill">Premium</span><h2>${esc(title)}</h2><p>${esc(text)}</p>
+  return modal(`<div class="upsell"><img src="/assets/emblem.svg" alt="" width="84" height="64"><span class="pill">Premium</span><h2>${esc(title)}</h2><p>${esc(text)}</p>
     <ul class="ticks">${FEATURES.filter((f) => f.premium && f.free !== true).slice(0, 5).map((f) => `<li>${icon('check')} ${esc(f.label)}${typeof f.premium === 'string' ? ` : ${esc(f.premium)}` : ''}</li>`).join('')}</ul>
     <div class="btns"><a class="btn" href="#/premium" data-close>Voir les packs dès 2,99 €</a><button class="btn ghost" data-close>Plus tard</button></div></div>`, { cls: 'upsell-modal', label: title });
 }
@@ -32,7 +32,7 @@ export async function premiumView({ main, query }) {
   main.innerHTML = `<section class="prem">
     <div class="prem-hero">
       <div class="prem-glow" aria-hidden="true"></div>
-      <img src="/assets/emblem.svg" alt="" width="120" height="116">
+      <img src="/assets/emblem.svg" alt="" width="120" height="91">
       <h1>STREAMIX Premium</h1>
       <p class="lead">Qualité maximale, zéro annonce, téléchargements et jusqu'à 5 profils.<br>Un paiement unique : <strong>sans abonnement, sans renouvellement automatique.</strong></p>
       ${active ? `<p class="chip-premium">${icon('crown')} Votre accès Premium est actif · <a href="#/compte">voir mon compte</a></p>` : ''}

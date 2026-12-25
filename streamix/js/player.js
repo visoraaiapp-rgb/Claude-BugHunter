@@ -256,7 +256,7 @@ class Player {
     ad.hidden = false;
     let n = 5;
     ad.innerHTML = `<div class="pl-ad-box"><span class="pill">Annonce</span>
-      <img src="/assets/emblem.svg" alt="" width="72" height="70">
+      <img src="/assets/emblem.svg" alt="" width="84" height="64">
       <h3>Regardez sans annonce, en qualité maximale</h3>
       <p>Les packs Premium STREAMIX commencent à 2,99 €, sans abonnement ni renouvellement automatique.</p>
       <div class="btns"><a class="btn" href="#/premium" data-a="ad-premium">Voir les packs</a><button class="btn ghost" data-a="ad-skip" disabled>Passer dans <b>${n}</b> s</button></div></div>`;
