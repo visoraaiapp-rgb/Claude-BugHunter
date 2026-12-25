@@ -1,0 +1,75 @@
+{
+  "_doc": "Catalogue maison STREAMIX. N'ajoutez que des vidéos dont vous détenez les droits, du domaine public ou sous licence libre. Champs : voir README, section « Ajouter vos vidéos ».",
+  "titles": [
+    {
+      "id": "sintel",
+      "kind": "film",
+      "title": "Sintel",
+      "year": 2010,
+      "duration": 888,
+      "genres": ["Fantastique", "Aventure", "Animation"],
+      "tagline": "Film libre en HD",
+      "synopsis": "Sintel, une jeune guerrière solitaire, traverse des terres glacées à la recherche du bébé dragon qu'elle avait recueilli et soigné, et qu'on lui a enlevé. Sa quête la mènera bien plus loin qu'elle ne l'imaginait, jusqu'à une vérité qu'elle n'était pas prête à affronter.",
+      "credits": { "Réalisation": "Colin Levy", "Production": "Blender Foundation" },
+      "license": { "name": "CC BY 3.0", "url": "https://creativecommons.org/licenses/by/3.0/", "attribution": "© Blender Foundation · durian.blender.org" },
+      "palette": ["#14283c", "#e0782c"],
+      "featured": true,
+      "sources": [
+        { "type": "hls", "src": "https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8" }
+      ]
+    },
+    {
+      "id": "tears-of-steel",
+      "kind": "film",
+      "title": "Tears of Steel",
+      "year": 2012,
+      "duration": 734,
+      "genres": ["Science-fiction", "Action"],
+      "tagline": "Film libre en HD",
+      "synopsis": "Amsterdam, dans un futur proche dévasté par des robots. Un groupe de scientifiques et de combattants se retrouve dans une vieille église pour rejouer un moment décisif du passé, une rupture amoureuse, dans l'espoir désespéré de sauver le monde.",
+      "credits": { "Réalisation": "Ian Hubert", "Production": "Blender Foundation" },
+      "license": { "name": "CC BY 3.0", "url": "https://creativecommons.org/licenses/by/3.0/", "attribution": "© Blender Foundation · mango.blender.org" },
+      "palette": ["#0b1e2a", "#3fc0d0"],
+      "featured": true,
+      "sources": [
+        { "type": "hls", "src": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8" }
+      ]
+    },
+    {
+      "id": "big-buck-bunny",
+      "kind": "film",
+      "title": "Big Buck Bunny",
+      "year": 2008,
+      "duration": 596,
+      "genres": ["Comédie", "Animation", "Famille"],
+      "tagline": "Film libre en HD",
+      "synopsis": "Un lapin géant au grand cœur voit sa paisible journée en forêt gâchée par trois rongeurs farceurs qui s'en prennent aux plus petits que lui. Il décide de leur rendre la monnaie de leur pièce, à sa manière. Une comédie animée pour toute la famille.",
+      "credits": { "Réalisation": "Sacha Goedegebure", "Production": "Blender Foundation" },
+      "license": { "name": "CC BY 3.0", "url": "https://creativecommons.org/licenses/by/3.0/", "attribution": "© 2008 Blender Foundation · bigbuckbunny.org" },
+      "palette": ["#1d3a12", "#9ed24c"],
+      "featured": true,
+      "kids": true,
+      "ia": "BigBuckBunny_124",
+      "sources": [
+        { "type": "hls", "src": "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" },
+        { "type": "mp4", "src": "https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4", "height": 720 }
+      ]
+    },
+    {
+      "id": "elephants-dream",
+      "kind": "film",
+      "title": "Elephants Dream",
+      "year": 2006,
+      "duration": 654,
+      "genres": ["Science-fiction", "Animation"],
+      "tagline": "Le premier film ouvert",
+      "synopsis": "Dans une machine sans fin aux mécanismes étranges, le vieux Proog guide le jeune Emo à travers un monde qui semble obéir à sa propre logique. Mais les deux hommes ne voient pas du tout la même réalité. Le tout premier « film ouvert » réalisé avec des logiciels libres.",
+      "credits": { "Réalisation": "Bassam Kurdali", "Production": "Blender Foundation, Netherlands Media Art Institute" },
+      "license": { "name": "CC BY 2.5", "url": "https://creativecommons.org/licenses/by/2.5/", "attribution": "© 2006 Blender Foundation, Netherlands Media Art Institute · elephantsdream.org" },
+      "palette": ["#2a1a0e", "#cf8a3e"],
+      "featured": true,
+      "ia": "ElephantsDream",
+      "sources": []
+    }
+  ]
+}

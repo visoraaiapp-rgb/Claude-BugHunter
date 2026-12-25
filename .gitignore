@@ -77,3 +77,7 @@ research/reports/raw/
 research/reports/drafts/
 research/reports/gaps.md
 research/reports/processed.json
+
+# STREAMIX : icônes et images de marque
+!streamix/icons/*.png
+!streamix/assets/*.png
