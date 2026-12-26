@@ -1,17 +1,17 @@
 // Rubrique « Nouveautés Netflix et Prime Video » : fiches TMDB, bandes-annonces officielles
 // et liens vers la plateforme qui diffuse le titre. Aucune vidéo de ces plateformes n'est lue ici.
 
-import { $, esc, icon, toast, modal, fmtDuration, safeUrl, artFor } from '../ui.js';
+import { $, esc, icon, toast, modal, fmtDuration, safeUrl, artFor, tmdbLogo } from '../ui.js';
 import { store } from '../store.js';
 import { go } from '../app.js';
 import { infinite } from './browse.js';
 import { tmdbList, tmdbTitle } from '../tmdb.js';
 import { CATEGORIES, PROVIDER_FILTERS, SORTS, PROVIDERS } from '../tmdb-core.js';
 
-const ATTRIBUTION = `<p class="tmdb-attr">Fiches, images et bandes-annonces : <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a>.
+const ATTRIBUTION = `<div class="tmdb-attr">${tmdbLogo()}<p>Fiches, images et bandes-annonces : <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a>.
   Disponibilités par plateforme : <a href="https://www.justwatch.com/fr" target="_blank" rel="noopener">JustWatch</a>.
   Ce site utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB. STREAMIX n'est affilié ni à Netflix ni à Amazon :
-  les titres de cette rubrique se regardent sur la plateforme qui les diffuse.</p>`;
+  les titres de cette rubrique se regardent sur la plateforme qui les diffuse.</p></div>`;
 
 const unconfigured = `<div class="panel soon">${icon('sparkle')}<div><h2>Bientôt disponible</h2>
   <p class="muted">Les nouveautés de Netflix et Prime Video arrivent très vite sur STREAMIX. En attendant, profitez de notre catalogue en streaming.</p>
