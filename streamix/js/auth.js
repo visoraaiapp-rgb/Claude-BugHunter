@@ -49,6 +49,8 @@ export const auth = {
 
   get premium() { return isPremium(this.entitlement); },
   get paymentsLive() { return this.mode === 'supabase' && !!this.config?.payments; },
+  /** Comptes réels (Supabase) mais Stripe pas encore configuré : achats fermés, pas de simulation. */
+  get paymentsSoon() { return this.mode === 'supabase' && !this.config?.payments; },
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
   emit(evt) { for (const fn of this.listeners) fn(evt); },
@@ -200,6 +202,7 @@ export const auth = {
   /** Lance l'achat d'un pack. En production : redirection vers Stripe Checkout. */
   async checkout(planId, { waiver } = {}) {
     if (!this.user) throw new Error('Connectez-vous pour acheter un pack.');
+    if (this.paymentsSoon) throw new Error('Les paiements ouvrent bientôt : les packs ne sont pas encore en vente.');
     if (this.paymentsLive) {
       const token = await this.accessToken();
       const r = await fetch('/api/checkout', {

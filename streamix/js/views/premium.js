@@ -94,6 +94,7 @@ export async function checkoutModal(planId) {
     if (!ok) return;
   }
   const live = auth.paymentsLive;
+  const soon = auth.paymentsSoon;
   const m = modal(`<div class="checkout"><span class="pill">Premium</span><h2>Pack ${esc(plan.label)}</h2>
     <p class="price">${formatPrice(plan.price)} <span class="muted">TTC, paiement unique</span></p>
     <ul class="ticks"><li>${icon('check')} ${plan.lifetime ? 'Accès Premium à vie' : `Accès Premium pendant ${esc(plan.label)}`}</li><li>${icon('check')} Sans renouvellement automatique</li><li>${icon('check')} Compte : ${esc(auth.user.email)}</li></ul>
@@ -101,9 +102,9 @@ export async function checkoutModal(planId) {
       <label class="check"><input type="checkbox" name="waiver" required> Je demande l'accès immédiat au service et reconnais perdre mon droit de rétractation une fois l'accès ouvert.</label>
       <label class="check"><input type="checkbox" name="cgv" required> J'accepte les <a href="#/legal#cgv" data-close>conditions générales de vente</a>.</label>
       <p class="err" hidden></p>
-      <button class="btn block" type="submit">${live ? `Payer ${formatPrice(plan.price)}` : `Simuler le paiement de ${formatPrice(plan.price)}`}</button>
+      <button class="btn block" type="submit" ${soon ? 'disabled' : ''}>${live ? `Payer ${formatPrice(plan.price)}` : soon ? 'Paiements bientôt disponibles' : `Simuler le paiement de ${formatPrice(plan.price)}`}</button>
     </form>
-    ${live ? '<p class="small muted">Vous allez être redirigé vers la page de paiement sécurisée Stripe.</p>' : '<p class="demo-note">Mode démo : aucun paiement réel n\'est effectué. Configurez Stripe pour encaisser (voir le README).</p>'}
+    ${live ? '<p class="small muted">Vous allez être redirigé vers la page de paiement sécurisée Stripe.</p>' : soon ? '<p class="small muted">Les packs Premium seront bientôt en vente. Votre compte gratuit est déjà actif.</p>' : '<p class="demo-note">Mode démo : aucun paiement réel n\'est effectué. Configurez Stripe pour encaisser (voir le README).</p>'}
   </div>`, { label: `Paiement du pack ${plan.label}` });
   $('form', m.el).addEventListener('submit', async (e) => {
     e.preventDefault();
