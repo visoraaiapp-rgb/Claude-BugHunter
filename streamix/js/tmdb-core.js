@@ -18,11 +18,11 @@ export const PROVIDER_FILTERS = {
   prime: { label: 'Prime Video', ids: [119] },
 };
 
-// Genres TMDB : 16 animation, 99 documentaire, 10763 actualités, 10767 talk-shows.
+// Genres TMDB : 16 animation, 99 documentaire, 10763 actualités, 10766 feuilletons quotidiens, 10767 talk-shows.
 export const CATEGORIES = {
-  tout: { label: 'Tout', queries: [{ type: 'movie' }, { type: 'tv', without: '10763,10767' }] },
+  tout: { label: 'Tout', queries: [{ type: 'movie' }, { type: 'tv', without: '10763,10766,10767' }] },
   films: { label: 'Films', queries: [{ type: 'movie', without: '16,99' }] },
-  series: { label: 'Séries', queries: [{ type: 'tv', without: '16,99,10763,10767' }] },
+  series: { label: 'Séries', queries: [{ type: 'tv', without: '16,99,10763,10766,10767' }] },
   animation: { label: 'Animation', queries: [{ type: 'movie', with: '16' }, { type: 'tv', with: '16' }] },
   documentaires: { label: 'Documentaires', queries: [{ type: 'movie', with: '99' }, { type: 'tv', with: '99' }] },
 };
@@ -33,7 +33,8 @@ const isoDay = (d) => d.toISOString().slice(0, 10);
 
 /**
  * Requêtes « discover » pour une page de la rubrique.
- * Films sortis depuis un an ; séries dont un épisode est sorti depuis quatre mois.
+ * Films sortis depuis un an ; séries dont un épisode est sorti depuis quatre mois
+ * et lancées depuis moins de cinq ans (écarte les séries au long cours comme les feuilletons ou le catch).
  */
 export function buildDiscover({ cat = 'tout', provider = 'all', sort = 'popular', page = 1, today = new Date() } = {}) {
   const C = CATEGORIES[cat], P = PROVIDER_FILTERS[provider];
@@ -56,6 +57,7 @@ export function buildDiscover({ cat = 'tout', provider = 'all', sort = 'popular'
     } else {
       params.set('air_date.gte', isoDay(new Date(today - 120 * DAY)));
       params.set('air_date.lte', end);
+      params.set('first_air_date.gte', isoDay(new Date(today - 5 * 365 * DAY)));
       params.set('sort_by', sort === 'recent' ? 'first_air_date.desc' : 'popularity.desc');
     }
     if (sort === 'recent') params.set('vote_count.gte', '10'); // écarte les fiches vides

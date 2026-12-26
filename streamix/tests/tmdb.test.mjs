@@ -17,7 +17,8 @@ test('requêtes discover : plateformes, région, dates et genres', () => {
   assert.equal(m.get('primary_release_date.lte'), '2026-12-26');
   assert.equal(m.get('sort_by'), 'popularity.desc');
   assert.equal(t.get('air_date.gte'), '2026-08-28');
-  assert.equal(t.get('without_genres'), '10763,10767');
+  assert.equal(t.get('first_air_date.gte'), '2021-12-27');
+  assert.equal(t.get('without_genres'), '10763,10766,10767');
 
   const [nf] = buildDiscover({ cat: 'films', provider: 'netflix', sort: 'recent', page: 3, today: TODAY });
   const n = new URL(nf.url).searchParams;
