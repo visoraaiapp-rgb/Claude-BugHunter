@@ -145,7 +145,7 @@ Les données passent par la fonction serveur `api/tmdb.js`. La clé n'est donc j
 
 **Conditions d'utilisation des données**
 
-- **TMDB :** l'API est gratuite pour un usage non commercial. Un service payant doit signer une licence commerciale avec TMDB. Leurs règles demandent aussi d'afficher le logo TMDB : téléchargez-le depuis leur page de marque et ajoutez-le près des mentions.
+- **TMDB :** l'API est gratuite pour un usage non commercial. Un service payant doit signer une licence commerciale avec TMDB. Le logo officiel TMDB (`assets/tmdb.png`) est affiché près des mentions, comme leurs règles le demandent.
 - **JustWatch :** les disponibilités par plateforme viennent de JustWatch, via TMDB, et doivent lui être attribuées. Pour un usage commercial, voyez leur offre partenaire.
 - **Mentions :** elles figurent sur la page Nouveautés, sur chaque fiche, en pied de page et dans *Sources et licences*. Netflix et Prime Video sont des marques de leurs propriétaires ; le site précise que STREAMIX ne leur est pas affilié.
 

@@ -56,7 +56,7 @@ export const googleIcon = () => `<svg class="ico g" viewBox="0 0 48 48" aria-hid
 
 /** Icône SVG en ligne (trait). */
 /** Logo officiel TMDB (attribution demandée par TMDB), lien vers leur site. */
-export const tmdbLogo = () => `<a class="tmdb-logo" href="https://www.themoviedb.org/" target="_blank" rel="noopener" title="The Movie Database (TMDB)"><img src="/assets/tmdb.svg" alt="TMDB" width="110" height="14" loading="lazy" data-hide-on-error></a>`;
+export const tmdbLogo = () => `<a class="tmdb-logo" href="https://www.themoviedb.org/" target="_blank" rel="noopener" title="The Movie Database (TMDB)"><img src="/assets/tmdb.png" alt="TMDB" width="65" height="28" loading="lazy" data-hide-on-error></a>`;
 
 export const icon = (name, cls = '') =>
   `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || ''}</svg>`;

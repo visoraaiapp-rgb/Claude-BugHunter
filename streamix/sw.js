@@ -1,11 +1,11 @@
 // Service worker STREAMIX : l'interface reste disponible hors ligne (pour lire les téléchargements).
 // Les vidéos et le catalogue en ligne ne passent pas par le cache.
-const VERSION = 'streamix-v2';
+const VERSION = 'streamix-v3';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/js/app.js', '/js/ui.js', '/js/store.js', '/js/auth.js', '/js/plans.js',
   '/js/catalog.js', '/js/player.js', '/js/downloads.js', '/js/views/home.js', '/js/views/browse.js', '/js/views/title.js',
   '/js/views/library.js', '/js/views/account.js', '/js/views/premium.js', '/js/views/legal.js', '/data/catalog.json',
-  '/vendor/hls.min.js', '/vendor/supabase.js', '/assets/logo.svg', '/assets/emblem.svg', '/icons/favicon.svg',
+  '/vendor/hls.min.js', '/vendor/supabase.js', '/assets/logo.svg', '/assets/emblem.svg', '/assets/tmdb.png', '/icons/favicon.svg',
   '/icons/icon-192.png', '/manifest.webmanifest',
 ];
 
