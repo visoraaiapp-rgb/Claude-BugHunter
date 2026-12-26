@@ -98,3 +98,18 @@ export function daysLeft(ent, now = new Date()) {
   if (!ent.expires_at) return 0;
   return Math.max(0, Math.ceil((new Date(ent.expires_at) - now) / 86400000));
 }
+
+/**
+ * Plafond de qualité réellement appliqué à une vidéo pour un plafond d'offre donné.
+ * Jusqu'à maxHeight ; mais si la source n'a rien entre le SD (480p) et ce plafond
+ * (ex. 872p et 240p seulement), on prend la plus petite version au-dessus plutôt
+ * que de tomber en basse définition.
+ */
+export function capFor(maxHeight, heights) {
+  if (!Number.isFinite(maxHeight)) return Infinity;
+  const hs = (heights || []).filter((h) => h > 0);
+  const under = hs.filter((h) => h <= maxHeight);
+  if (!hs.length || (under.length && Math.max(...under) >= 480)) return maxHeight;
+  const over = hs.filter((h) => h > maxHeight).sort((a, b) => a - b);
+  return over.length ? over[0] : maxHeight;
+}

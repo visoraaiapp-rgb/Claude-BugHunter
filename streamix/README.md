@@ -16,7 +16,7 @@ Application web de streaming de **films, séries, dessins animés et documentair
 | | Gratuit (compte Google ou e-mail) | Premium (packs) |
 |---|---|---|
 | Catalogue complet en streaming | ✓ | ✓ |
-| Qualité d'image | jusqu'à 720p | maximale (1080p et plus quand la source le permet) |
+| Qualité d'image | jusqu'à 720p (ou la version HD la plus proche si la source n'a pas de 720p) | maximale (1080p et plus quand la source le permet) |
 | Annonce avant la lecture | annonce STREAMIX de 5 s | aucune |
 | Ma liste | 30 titres | illimitée |
 | Profils | 1 | jusqu'à 5, dont des profils enfants |

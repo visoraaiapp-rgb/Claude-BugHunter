@@ -5,7 +5,7 @@
 import { esc, icon, fmtClock, $, $$, toast } from './ui.js';
 import { store } from './store.js';
 import { auth } from './auth.js';
-import { limits } from './plans.js';
+import { limits, capFor } from './plans.js';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const qLabel = (h) => (h >= 2160 ? '4K' : h >= 1440 ? '1440p' : `${h}p`);
@@ -36,7 +36,9 @@ class Player {
     this.offlineEp = this.ep;
     this.onClose = onClose;
     this.lim = limits(auth.premium);
-    this.cap = Math.min(this.lim.maxHeight, store.settings.dataSaver ? 480 : Infinity);
+    this.saver = store.settings.dataSaver ? 480 : Infinity;
+    this.planCap = this.lim.maxHeight;
+    this.cap = Math.min(this.planCap, this.saver);
     this.hls = null;
     this.mode = '';
     this.mp4 = [];
@@ -156,6 +158,7 @@ class Player {
       this.startHls(step.src);
     } else {
       this.mode = 'mp4';
+      this.setCap(this.mp4.map((s) => s.height || 0));
       const allowed = this.mp4.filter((s) => (s.height || 0) <= this.cap);
       const pool = allowed.length ? allowed : [this.mp4[this.mp4.length - 1]];
       const want = store.settings.quality === '480' ? pool.find((s) => s.height <= 480) || pool[pool.length - 1] : pool[0];
@@ -209,8 +212,15 @@ class Player {
     }
   }
 
+  /** Plafond pour la vidéo en cours : offre (avec plancher SD) puis économiseur de données. */
+  setCap(heights) {
+    this.planCap = capFor(this.lim.maxHeight, heights);
+    this.cap = Math.min(this.planCap, this.saver);
+  }
+
   applyHlsCap() {
     const levels = this.hls?.levels || [];
+    this.setCap(levels.map((l) => l.height || 0));
     let maxIdx = -1;
     levels.forEach((l, i) => { if ((l.height || 0) <= this.cap && (maxIdx < 0 || l.height >= levels[maxIdx].height)) maxIdx = i; });
     if (maxIdx < 0 && levels.length) maxIdx = levels.reduce((m, l, i) => (l.height < levels[m].height ? i : m), 0);
@@ -393,7 +403,7 @@ class Player {
   }
   setQuality(q) {
     if (q.h > this.cap) {
-      upsell(this.lim.maxHeight < Infinity ? 'quality' : 'datasaver');
+      upsell(q.h > this.planCap ? 'quality' : 'datasaver');
       return;
     }
     if (this.mode === 'hls') {

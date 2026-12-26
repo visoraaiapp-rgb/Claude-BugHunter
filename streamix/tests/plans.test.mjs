@@ -55,3 +55,14 @@ test('limites gratuit / premium', () => {
   assert.equal(limits(false).profiles, 1);
   assert.equal(limits(true).downloads, true);
 });
+
+test('plafond gratuit : 720p, sans tomber en basse définition', async () => {
+  const { capFor } = await import('../js/plans.js');
+  assert.equal(capFor(720, [1080, 720, 480]), 720);
+  assert.equal(capFor(720, [1080, 480]), 720, 'le 480p suffit');
+  assert.equal(capFor(720, [872, 240]), 872, 'Sintel : pas de 240p imposé');
+  assert.equal(capFor(720, [750, 350, 200]), 750);
+  assert.equal(capFor(720, [360]), 720);
+  assert.equal(capFor(720, []), 720);
+  assert.equal(capFor(Infinity, [2160]), Infinity);
+});
