@@ -123,6 +123,32 @@ Le fichier `data/catalog.json` contient le catalogue maison. Chaque entrée acce
 - Les sources HLS ou MP4 doivent autoriser les requêtes d'une autre origine (en-tête CORS `Access-Control-Allow-Origin`) pour le HLS et les téléchargements.
 - Les titres marqués `featured` apparaissent dans la bannière d'accueil.
 
+## Rubrique Nouveautés (Netflix et Prime Video)
+
+La page **Nouveautés** présente les films, séries, animations et documentaires du moment sur Netflix et Prime Video en France. On y filtre par plateforme et par catégorie, et on trie par popularité ou par date. Une rangée lui est aussi consacrée sur l'accueil. Chaque fiche affiche :
+
+- le résumé, le casting, la note, l'âge conseillé et la durée ;
+- la bande-annonce officielle (YouTube) ;
+- un bouton **« Regarder sur Netflix »** ou **« Regarder sur Prime Video »**, qui renvoie vers la plateforme qui diffuse le titre.
+
+STREAMIX ne lit **aucune vidéo** de ces plateformes : leurs films restent à regarder chez elles.
+
+**Mise en route**
+
+1. Créez un compte gratuit sur themoviedb.org.
+2. Dans *Paramètres > API*, demandez une clé API, puis copiez la clé ou le jeton de lecture (*API Read Access Token*, qui commence par `eyJ`).
+3. Dans Vercel, ajoutez la variable `TMDB_API_KEY` (type *Sensitive*), puis redéployez.
+
+Tant que la clé manque, la page affiche « Bientôt disponible » et la rangée de l'accueil reste masquée.
+
+Les données passent par la fonction serveur `api/tmdb.js`. La clé n'est donc jamais visible dans le navigateur, et les réponses sont gardées une heure dans le cache de Vercel.
+
+**Conditions d'utilisation des données**
+
+- **TMDB :** l'API est gratuite pour un usage non commercial. Un service payant doit signer une licence commerciale avec TMDB. Leurs règles demandent aussi d'afficher le logo TMDB : téléchargez-le depuis leur page de marque et ajoutez-le près des mentions.
+- **JustWatch :** les disponibilités par plateforme viennent de JustWatch, via TMDB, et doivent lui être attribuées. Pour un usage commercial, voyez leur offre partenaire.
+- **Mentions :** elles figurent sur la page Nouveautés, sur chaque fiche, en pied de page et dans *Sources et licences*. Netflix et Prime Video sont des marques de leurs propriétaires ; le site précise que STREAMIX ne leur est pas affilié.
+
 ## Logo et icônes
 
 | Fichier | Usage |
@@ -151,8 +177,10 @@ streamix/
 │   ├── plans.js        packs, prix, durées, limites gratuit / Premium (partagé avec l'API)
 │   ├── store.js        Ma liste, progression, historique, profils, réglages
 │   ├── downloads.js    téléchargements hors ligne (IndexedDB)
-│   └── views/          pages : accueil, rubriques, fiche, bibliothèque, compte, premium, légal
-├── api/                fonctions Vercel : config, checkout (Stripe), stripe-webhook
+│   ├── tmdb-core.js    Nouveautés : requêtes TMDB et mise en forme (partagé avec l'API)
+│   ├── tmdb.js         Nouveautés : client du relais /api/tmdb
+│   └── views/          pages : accueil, rubriques, fiche, nouveautés, bibliothèque, compte, premium, légal
+├── api/                fonctions Vercel : config, checkout (Stripe), stripe-webhook, tmdb (Nouveautés)
 ├── data/catalog.json   catalogue maison
 ├── supabase/schema.sql
 ├── vendor/             hls.js 1.7.5 (Apache-2.0), supabase-js 2.121.0 (MIT)

@@ -1,6 +1,6 @@
 // Service worker STREAMIX : l'interface reste disponible hors ligne (pour lire les téléchargements).
 // Les vidéos et le catalogue en ligne ne passent pas par le cache.
-const VERSION = 'streamix-v1';
+const VERSION = 'streamix-v2';
 const SHELL = [
   '/', '/index.html', '/css/app.css', '/js/app.js', '/js/ui.js', '/js/store.js', '/js/auth.js', '/js/plans.js',
   '/js/catalog.js', '/js/player.js', '/js/downloads.js', '/js/views/home.js', '/js/views/browse.js', '/js/views/title.js',

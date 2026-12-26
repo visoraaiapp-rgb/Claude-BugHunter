@@ -13,7 +13,7 @@ const INTRO = {
 };
 
 /** Grille paginée par défilement infini. */
-function infinite(main, isCurrent, fetchPage, firstItems = []) {
+export function infinite(main, isCurrent, fetchPage, firstItems = []) {
   const grid = $('.grid', main), sentinel = $('.sentinel', main), status = $('.status', main);
   let page = 1, loading = false, done = false, count = 0;
   const load = async () => {

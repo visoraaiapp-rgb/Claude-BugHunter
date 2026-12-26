@@ -95,9 +95,10 @@ export function card(item, opts = {}) {
   const progress = opts.progress ? `<div class="bar"><i style="width:${Math.min(100, Math.round(opts.progress * 100))}%"></i></div>` : '';
   const rank = opts.rank ? `<b class="rank">${opts.rank}</b>` : '';
   const meta = [item.year, item.kindLabel].filter(Boolean).map(esc).join(' · ');
-  return `<a class="card${opts.rank ? ' ranked' : ''}" href="#/title/${encodeURIComponent(item.id)}" data-id="${esc(item.id)}" data-title="${esc(item.title)}">
+  const href = /^#\/[\w/-]+$/.test(item.href || '') ? item.href : `#/title/${encodeURIComponent(item.id)}`;
+  return `<a class="card${opts.rank ? ' ranked' : ''}" href="${esc(href)}" data-id="${esc(item.id)}" data-title="${esc(item.title)}">
     ${rank}<div class="poster">${img ? `<img loading="lazy" decoding="async" src="${esc(img)}" alt="" data-fallback>` : artFor(item)}
-    ${item.hd ? '<span class="tag hd">HD</span>' : ''}${progress}</div>
+    ${item.hd ? '<span class="tag hd">HD</span>' : ''}${item.tag ? `<span class="tag prov">${esc(item.tag)}</span>` : ''}${progress}</div>
     <div class="card-meta"><strong>${esc(item.title)}</strong><span>${meta}</span></div></a>`;
 }
 

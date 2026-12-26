@@ -32,5 +32,7 @@ export async function legalView({ main }) {
     <ul>${titles.map((t) => `<li><strong>${esc(t.title)}</strong>${t.year ? ` (${t.year})` : ''} — ${esc(t.license?.attribution || '')}${t.license?.url ? ` · <a href="${esc(t.license.url)}" target="_blank" rel="noopener">${esc(t.license.name)}</a>` : ''}</li>`).join('')}</ul>
     <h3>Domaine public</h3>
     <p>Les films, séries, dessins animés et documentaires des rubriques du catalogue proviennent des collections du domaine public d'Internet Archive (feature_films, classic_tv, classic_cartoons, Prelinger Archives). La fiche de chaque titre renvoie vers sa page source. Avant une exploitation commerciale à grande échelle, vérifiez le statut de chaque œuvre dans votre pays et hébergez les fichiers sur votre propre stockage (voir le README).</p>
+    <h3>Rubrique Nouveautés</h3>
+    <p>La rubrique Nouveautés présente des films et séries proposés par Netflix et Prime Video. STREAMIX n'en diffuse aucune vidéo : chaque fiche montre la bande-annonce officielle (YouTube) et renvoie vers la plateforme qui diffuse le titre. STREAMIX n'est affilié ni à Netflix ni à Amazon ; ces noms sont des marques de leurs propriétaires. Fiches, affiches et bandes-annonces : <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">TMDB</a> (ce site utilise l'API TMDB mais n'est ni approuvé ni certifié par TMDB). Disponibilités par plateforme : <a href="https://www.justwatch.com/fr" target="_blank" rel="noopener">JustWatch</a>.</p>
   </section>`;
 }

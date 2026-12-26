@@ -11,6 +11,8 @@ const routes = [
   [/^\/?$/, () => import('./views/home.js').then((m) => m.home)],
   [/^\/(films|series|animation|documentaires)$/, () => import('./views/browse.js').then((m) => m.browseView)],
   [/^\/recherche$/, () => import('./views/browse.js').then((m) => m.searchView)],
+  [/^\/nouveautes$/, () => import('./views/nouveautes.js').then((m) => m.nouveautesView)],
+  [/^\/nouveautes\/(movie|tv)\/(\d+)$/, () => import('./views/nouveautes.js').then((m) => m.sortieView)],
   [/^\/title\/(.+)$/, () => import('./views/title.js').then((m) => m.titleView)],
   [/^\/watch\/(.+)$/, () => import('./views/title.js').then((m) => m.watchView)],
   [/^\/ma-liste$/, () => import('./views/library.js').then((m) => m.myListView)],

@@ -5,6 +5,7 @@ import { store } from '../store.js';
 import { auth } from '../auth.js';
 import { limits } from '../plans.js';
 import { curated, browse } from '../catalog.js';
+import { tmdbList } from '../tmdb.js';
 
 export async function home({ main, isCurrent }) {
   const kids = store.profile.kids;
@@ -20,6 +21,7 @@ export async function home({ main, isCurrent }) {
     { title: 'Pour toute la famille', load: () => browse({ section: 'animation', sort: 'rating' }) },
     { title: 'Nouveautés animation', load: () => browse({ section: 'animation', sort: 'added' }) },
   ] : [
+    { title: 'Nouveautés Netflix et Prime Video', load: () => tmdbList().catch((e) => (e.code === 'unconfigured' ? [] : Promise.reject(e))), href: '#/nouveautes', hideEmpty: true },
     { title: 'Top 10 de la semaine', load: () => browse({ section: 'films', sort: 'week', rows: 10 }), ranked: true },
     { title: 'Films populaires', load: () => browse({ section: 'films' }), href: '#/films' },
     { title: 'Recommandé pour vous', load: recommended, hideEmpty: true },
