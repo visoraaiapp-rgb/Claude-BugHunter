@@ -28,11 +28,12 @@ export function openAuth({ tab = 'login', reason = '' } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const demo = auth.mode === 'demo';
+    const noGoogle = demo || auth.googleEnabled === false;
     const m = modal(`<div class="auth">
       <img class="auth-logo" src="/assets/logo.svg" alt="STREAMIX" width="190" height="40">
       ${reason ? `<p class="auth-reason">${esc(reason)}</p>` : ''}
       <div class="tabs" role="tablist"><button role="tab" data-tab="login">Connexion</button><button role="tab" data-tab="signup">Créer un compte</button></div>
-      <button class="btn google" data-google ${demo ? 'aria-disabled="true"' : ''}>${googleIcon()} Continuer avec Google</button>
+      <button class="btn google" data-google ${noGoogle ? 'aria-disabled="true"' : ''}>${googleIcon()} Continuer avec Google</button>
       <div class="or"><span>ou avec votre e-mail</span></div>
       <form class="form" novalidate>
         <label class="f-name" hidden>Prénom<input name="name" autocomplete="given-name" maxlength="40"></label>
@@ -43,7 +44,7 @@ export function openAuth({ tab = 'login', reason = '' } = {}) {
       </form>
       <div class="auth-links"><button class="link" data-forgot>Mot de passe oublié ?</button>${demo ? '' : '<button class="link" data-magic>Recevoir un lien de connexion</button>'}</div>
       <p class="small muted">Compte gratuit. En continuant, vous acceptez les <a href="#/legal" data-close>conditions d'utilisation</a> et la politique de confidentialité.</p>
-      ${demo ? '<p class="demo-note">Mode démo : les comptes sont enregistrés dans ce navigateur uniquement. La connexion Google s\'active dès que Supabase est configuré.</p>' : ''}
+      ${demo ? '<p class="demo-note">Mode démo : les comptes sont enregistrés dans ce navigateur uniquement. La connexion Google s\'active dès que Supabase est configuré.</p>' : noGoogle ? '<p class="small muted">Connexion Google bientôt disponible : utilisez votre e-mail en attendant.</p>' : ''}
     </div>`, { cls: 'auth-modal', label: 'Connexion à STREAMIX', onClose: () => resolve(done) });
     const el = m.el;
     const form = $('form', el), err = $('.err', el);

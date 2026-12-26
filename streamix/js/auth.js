@@ -63,7 +63,14 @@ export const auth = {
       this.sb = window.supabase.createClient(supabaseUrl, supabaseAnonKey, {
         auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
       });
-      const { data } = await this.sb.auth.getSession();
+      // fournisseurs activés dans Supabase (Google peut ne pas être encore configuré)
+      const settings = fetch(`${supabaseUrl}/auth/v1/settings`, { headers: { apikey: supabaseAnonKey } })
+        .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      const [{ data }, st] = await Promise.all([
+        this.sb.auth.getSession(),
+        Promise.race([settings, new Promise((r) => setTimeout(() => r(null), 2500))]),
+      ]);
+      this.googleEnabled = st ? !!st.external?.google : null; // null : inconnu, on laisse essayer
       this.user = userFromSupabase(data.session?.user);
       // nettoie ?code=… laissé par la redirection OAuth / lien magique
       if (location.search.includes('code=')) history.replaceState(null, '', location.pathname + location.hash);
@@ -88,6 +95,7 @@ export const auth = {
   // ----- connexion -----
   async signInGoogle() {
     if (this.mode !== 'supabase') throw new Error('La connexion Google nécessite Supabase : renseignez SUPABASE_URL et SUPABASE_ANON_KEY (voir le README).');
+    if (this.googleEnabled === false) throw new Error('La connexion Google arrive bientôt. En attendant, utilisez votre adresse e-mail.');
     const { error } = await this.sb.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: `${location.origin}/`, queryParams: { prompt: 'select_account' } },
@@ -250,5 +258,8 @@ function frError(e) {
   if (/rate limit|too many/i.test(m)) return 'Trop de tentatives : réessayez dans quelques minutes.';
   if (/password should be at least/i.test(m)) return 'Le mot de passe est trop court.';
   if (/unable to validate email|invalid email/i.test(m)) return 'Adresse e-mail invalide.';
+  if (/not authorized|error sending/i.test(m)) return 'L\'e-mail n\'a pas pu être envoyé pour le moment. Réessayez plus tard.';
+  if (/provider is not enabled|unsupported provider/i.test(m)) return 'Ce mode de connexion n\'est pas encore activé.';
+  if (/signups not allowed/i.test(m)) return 'Les inscriptions sont fermées pour le moment.';
   return m;
 }
