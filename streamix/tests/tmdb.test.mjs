@@ -77,6 +77,11 @@ test('fusion films + séries par popularité', () => {
   assert.equal(r.totalPages, 2);
   assert.ok(r.items.every((x) => x.tag === 'Netflix'));
   assert.equal(mergeLists([{ type: 'movie', data: { results: [{ id: 1, title: 'A' }] } }], { provider: 'all' }).items[0].tag, '');
+  const rec = mergeLists([
+    { type: 'movie', data: { results: [{ id: 1, title: 'Ancien', release_date: '2026-03-01', popularity: 99 }, { id: 2, title: 'Sans date', popularity: 50 }] } },
+    { type: 'tv', data: { results: [{ id: 3, name: 'Récent', first_air_date: '2026-12-20', popularity: 5 }] } },
+  ], { sort: 'recent' });
+  assert.deepEqual(rec.items.map((x) => x.title), ['Récent', 'Ancien', 'Sans date']);
 });
 
 test('bande-annonce : française et officielle d\'abord, YouTube seulement', () => {

@@ -95,6 +95,7 @@ export function normalizeListItem(type, r, tag = '') {
     tmdbId: r.id,
     title,
     year: yearOf(type === 'movie' ? r.release_date : r.first_air_date),
+    date: /^\d{4}-\d{2}-\d{2}$/.test((type === 'movie' ? r.release_date : r.first_air_date) || '') ? (type === 'movie' ? r.release_date : r.first_air_date) : '',
     kindLabel: kindLabel(type, r.genre_ids),
     poster: img(r.poster_path, 'w342'),
     backdrop: img(r.backdrop_path, 'w1280'),
@@ -111,7 +112,7 @@ export function normalizeListItem(type, r, tag = '') {
 export function mergeLists(parts, { provider = 'all', sort = 'popular', page = 1 } = {}) {
   const tag = provider === 'all' ? '' : PROVIDER_FILTERS[provider]?.label || '';
   const items = parts.flatMap(({ type, data }) => (data?.results || []).map((r) => normalizeListItem(type, r, tag)));
-  if (sort === 'recent') items.sort((a, b) => (b.year || 0) - (a.year || 0) || b.popularity - a.popularity);
+  if (sort === 'recent') items.sort((a, b) => b.date.localeCompare(a.date) || b.popularity - a.popularity);
   else items.sort((a, b) => b.popularity - a.popularity);
   const total = parts.reduce((n, { data }) => n + Math.min(data?.total_results || 0, 10000), 0);
   const totalPages = Math.min(500, Math.max(0, ...parts.map(({ data }) => data?.total_pages || 0)));
