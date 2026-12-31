@@ -22,7 +22,7 @@ if (useCapital && !env.APP_PASSWORD) {
   process.exit(1);
 }
 const broker = useCapital ? new CapitalBroker(env) : new SimBroker({ startBalance: +env.SIM_BALANCE || 10000 });
-const bot = new Bot({ broker, calendar: new Calendar(), dataDir: env.DATA_DIR || path.join(ROOT, 'data'), loopMs: +env.LOOP_MS || 2000, licenseCode: env.AURUM_LICENSE || '' });
+const bot = new Bot({ broker, calendar: new Calendar(), dataDir: env.DATA_DIR || path.join(ROOT, 'data'), loopMs: +env.LOOP_MS || 2000 });
 bot.start();
 
 // ---------- authentification (mot de passe unique → jeton HMAC) ----------
@@ -128,12 +128,6 @@ const server = http.createServer(async (req, res) => {
       if (body.liveArmed === true && body.confirm !== 'REEL') throw new Error('Confirmation « REEL » requise pour armer le trading réel.');
       bot.setGlobal(body);
     } else if (p === '/api/hedging/enable') await bot.enableHedging();
-    else if (p === '/api/license/activate') {
-      const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress;
-      const a = attempts.get(`lic:${ip}`) || { n: 0, t: 0 };
-      if (a.n >= 10 && Date.now() - a.t < 15 * 60e3) throw new Error('Trop d\'essais, réessaie dans 15 minutes.');
-      try { bot.activate(body.code); attempts.delete(`lic:${ip}`); } catch (e) { attempts.set(`lic:${ip}`, { n: a.n + 1, t: Date.now() }); throw e; }
-    }
     else return send(res, 404, { error: 'Route inconnue' });
     broadcast('state', bot.snapshot());
     return send(res, 200, { ok: true });

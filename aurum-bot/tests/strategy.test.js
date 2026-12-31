@@ -104,9 +104,3 @@ test('ADX / ATR : valeurs finies et tendance haussière détectée', () => {
   assert.ok(Math.abs(atr(cs)[i] - 2) < 0.01);
 });
 
-test('licence : seul le code LIFETIME est accepté, quel que soit le format saisi', async () => {
-  const { isLifetimeCode, normalize } = await import('../lib/license.js');
-  assert.equal(normalize(' aurum-lt-ab12 '), 'AURUMLTAB12');
-  assert.equal(isLifetimeCode('AURUM-LT-AAAA-BBBB-CCCC-DDDD'), false);
-  assert.equal(isLifetimeCode(''), false);
-});
