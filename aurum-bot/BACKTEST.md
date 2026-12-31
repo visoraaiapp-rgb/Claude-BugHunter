@@ -188,3 +188,10 @@ stop à 0,25, 0,5 ou 1 × la volatilité horaire ; objectif à 1 ou 2 × le stop
 - Résultat par trade en test : environ −8 à −10 points de base sur le BTC, −1,5 à −2 sur l'or.
 - Le TP n'est touché que 10 à 45 % du temps et le SL court est pris très souvent.
 - Au levier maximal, le compte de l'or est vidé en août 2025.
+
+**Variante TP = SL, ratio 1:1** (`scripts/scalp.py … egal`) :
+- Réglages : TP = SL = 0,25, 0,5, 1 ou 2 × l'amplitude de la bougie.
+- Bitcoin : 0 combinaison positive sur 24, ni en apprentissage ni en test (≈ −10 points de base
+  par trade).
+- Or : 5 sur 24 positives en apprentissage, 0 en test (≈ −2,2 points de base par trade).
+- Le TP est touché environ 50 % du temps, comme à pile ou face : il ne reste que les frais.
