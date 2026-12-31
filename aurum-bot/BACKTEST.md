@@ -112,3 +112,25 @@ optimisation.
   Les stratégies intraday fréquentes sont détruites par les frais.
 - Le gagnant de l'or profite surtout de la forte hausse de 2024-2025 (+48 % puis +94 %).
 - Choisir le meilleur résultat parmi 7 stratégies surestime ce qu'on obtiendra à l'avenir.
+
+## Session asiatique : 3 h du matin, heure de Paris
+
+`scripts/asia.py` teste 14 stratégies autour de 3 h, heure de Paris, changement d'heure compris.
+
+**Stratégies testées :**
+- achat ou vente pur, de 3 h jusqu'à 4 h, 6 h, 9 h ou 12 h ;
+- suivre ou contrer le mouvement de la nuit (de 18 h à 3 h) ;
+- cassure du range de la première heure (3 h - 4 h), avec ou sans objectif.
+
+**Hypothèses :**
+- Bougies 1 h : BTC de 2018 à 2026, or (PAXG) de 2020 à 2026.
+- Levier 1.
+- Frais d'un aller-retour : 10 points de base pour le BTC, 2,2 pour l'or.
+
+**Résultat : aucune des 28 combinaisons (14 stratégies × 2 marchés) n'est rentable après frais.**
+- Bitcoin : la meilleure (contrer la nuit, sortie à 9 h) perd en moyenne 3,8 points de base par
+  trade, et elle perd sur chacune des deux moitiés de la période.
+- Or : la meilleure (contrer la nuit, sortie à 6 h) est à zéro : +0,05 point de base par trade,
+  avec t = 0,06, donc indiscernable du hasard.
+- Sans aucun frais, le mouvement moyen du BTC entre 3 h et 6 h est d'environ −1 à −2 points de base
+  par heure, bien moins que les 10 points de base d'écart à payer. Celui de l'or est quasi nul.
