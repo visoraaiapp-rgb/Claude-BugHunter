@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AURUM X4">
+<meta name="theme-color" content="#05070d">
+<meta name="format-detection" content="telephone=no">
+<title>AURUM X4</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- Connexion -->
+<div id="login" class="login" hidden>
+  <div class="login-card">
+    <div class="brand-mark">◆</div>
+    <h1>AURUM X4</h1>
+    <p>Smart Hedging EA · High Impact Guard</p>
+    <form id="loginForm" autocomplete="on">
+      <input id="pw" type="password" placeholder="Mot de passe" autocomplete="current-password" required>
+      <button type="submit">Se connecter</button>
+      <div id="loginErr" class="login-err"></div>
+    </form>
+  </div>
+</div>
+
+<div id="app" class="app">
+  <!-- Barre supérieure -->
+  <header class="topbar">
+    <div class="seg" id="symSeg">
+      <button data-epic="GOLD" class="on">XAUUSD</button>
+      <button data-epic="BTCUSD">BTCUSD</button>
+    </div>
+    <div class="conn" id="conn"><i></i><span>…</span></div>
+  </header>
+
+  <!-- Graphique + panneau -->
+  <section class="chart-wrap" id="chartWrap">
+    <div class="chart-title">
+      <span class="ico-bars"></span><span class="ico-cand"></span>
+      <span id="chartTitle">XAUUSD, M1: Gold vs US Dollar</span>
+    </div>
+    <div class="chart-brand">AURUM X4 LIFETIME <span class="cap">🎓</span></div>
+    <canvas id="chart"></canvas>
+
+    <aside class="panel" id="panel">
+      <div class="p-head" id="panelHead">
+        <div class="p-title"><b class="dia">◆</b> AURUM X4</div>
+        <div class="p-ver">PREMIUM v1.0</div>
+        <div class="p-sub">Smart Hedging EA | High Impact Guard</div>
+      </div>
+      <div class="p-body">
+        <div class="p-meta" id="pMeta">XAUUSD • M1 • MAGIC 7773961 • HEDGING</div>
+        <div class="p-rows">
+          <div class="row"><span>Balance</span><b id="vBal">—</b></div>
+          <div class="row"><span>Equity</span><b id="vEq" class="pos">—</b></div>
+          <div class="row"><span>Floating</span><b id="vFl" class="pos">—</b></div>
+          <div class="row"><span>TP Mode (layers)</span><b id="vTp" class="amber">—</b></div>
+        </div>
+        <div class="layers" id="layers"></div>
+
+        <div class="today">
+          <div class="today-h"><span>TODAY'S PROFIT / LOSS</span><em id="vDate">—</em></div>
+          <div class="today-v" id="vToday">+0.00 USD</div>
+        </div>
+
+        <div class="feed-h">
+          <span><b class="dia">◆</b> AURUM LIVE FEED</span>
+          <span class="guard" id="guardTag">LAYER-GUARD <i>●</i> ON <small>fix 0</small></span>
+        </div>
+        <div class="feed" id="feed"></div>
+
+        <div class="cal">
+          <div class="cal-h">ECONOMIC CALENDAR</div>
+          <div class="cal-cd" id="calCd">Countdown News Block: --:--:--</div>
+          <table class="cal-t">
+            <thead><tr><th>EVENT</th><th>PREV</th><th>FCST</th><th>ACT</th></tr></thead>
+            <tbody id="calBody"><tr><td colspan="4" class="dim">Chargement…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+
+    <button class="fab" id="fab" aria-label="Démarrer ou arrêter le robot">
+      <span class="fab-ico" id="fabIco">▶</span><span id="fabTxt">START</span>
+    </button>
+    <div class="mode-chip" id="modeChip">AUTO HEDGE</div>
+  </section>
+
+  <!-- Terminal (positions) -->
+  <section class="terminal">
+    <div class="tbl-wrap">
+      <table class="pos-t">
+        <thead><tr><th>Symbol</th><th>Ticket</th><th>Time</th><th>Type</th><th>Volume</th><th>Price</th><th>S / L</th><th>T / P</th><th>Price</th><th>Profit</th><th></th></tr></thead>
+        <tbody id="posBody"></tbody>
+      </table>
+    </div>
+    <div class="bal-line" id="balLine">⊕ Balance: — Equity: — Margin: — Free Margin: —</div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="trade" class="on">Trade</button>
+      <button data-tab="exposure">Exposure</button>
+      <button data-tab="history">History</button>
+      <button data-tab="journal">Journal</button>
+      <button data-tab="calendar">Calendar</button>
+      <button data-tab="settings">Settings</button>
+    </nav>
+  </section>
+</div>
+
+<!-- Feuille (bas d'écran) -->
+<div class="sheet-bg" id="sheetBg" hidden></div>
+<div class="sheet" id="sheet" hidden>
+  <div class="grab"></div>
+  <div class="sheet-h"><h2 id="sheetTitle"></h2><button class="x" id="sheetClose">✕</button></div>
+  <div class="sheet-c" id="sheetBody"></div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

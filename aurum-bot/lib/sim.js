@@ -1,0 +1,125 @@
+// Courtier simulé (papier) : prix réels publics (Binance : PAXG pour l'or, BTC pour le bitcoin)
+// avec repli sur une marche aléatoire hors ligne. Aucun ordre réel.
+
+const SOURCES = { GOLD: 'PAXGUSDT', BTCUSD: 'BTCUSDT' };
+const SPREAD = { GOLD: 0.35, BTCUSD: 30 };
+const SEED = { GOLD: 4300, BTCUSD: 90000 };
+const HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com'];
+
+export class SimBroker {
+  constructor({ startBalance = 10000, fetchImpl = globalThis.fetch } = {}) {
+    this.name = 'sim';
+    this.env = 'sim';
+    this.fetch = fetchImpl;
+    this.balance = startBalance;
+    this.pos = [];
+    this.seq = 54680000 + Math.floor(Math.random() * 9999);
+    this.series = {};
+    this.offline = false;
+    this.lastKlines = {};
+  }
+
+  async init() { return this.account(); }
+
+  async get(path) {
+    let err;
+    for (const h of HOSTS) {
+      try {
+        const r = await this.fetch(h + path, { signal: AbortSignal.timeout(6000) });
+        if (r.ok) return r.json();
+        err = new Error(`HTTP ${r.status}`);
+      } catch (e) { err = e; }
+    }
+    throw err;
+  }
+
+  async loadKlines(epic) {
+    try {
+      const k = await this.get(`/api/v3/klines?symbol=${SOURCES[epic]}&interval=1m&limit=300`);
+      this.series[epic] = k.map((r) => ({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4] }));
+      this.offline = false;
+    } catch {
+      this.offline = true;
+      if (!this.series[epic]) this.series[epic] = randomSeries(SEED[epic], epic === 'GOLD' ? 0.6 : 45);
+    }
+    this.lastKlines[epic] = Date.now();
+  }
+
+  async quotes(epics) {
+    const out = {};
+    for (const epic of epics) {
+      if (!this.series[epic] || Date.now() - (this.lastKlines[epic] || 0) > 30e3) await this.loadKlines(epic);
+      let mid;
+      if (!this.offline) {
+        try { mid = +(await this.get(`/api/v3/ticker/price?symbol=${SOURCES[epic]}`)).price; } catch { this.offline = true; }
+      }
+      const s = this.series[epic];
+      const last = s[s.length - 1];
+      if (!Number.isFinite(mid)) mid = last.c + (Math.random() - 0.5) * (epic === 'GOLD' ? 0.4 : 30);
+      const minute = Math.floor(Date.now() / 60e3) * 60e3;
+      if (minute > last.t) s.push({ t: minute, o: last.c, h: Math.max(last.c, mid), l: Math.min(last.c, mid), c: mid });
+      else { last.c = mid; last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); }
+      if (s.length > 400) s.splice(0, s.length - 400);
+      const half = SPREAD[epic] / 2;
+      out[epic] = { bid: mid - half, ask: mid + half, status: 'TRADEABLE', time: Date.now() };
+    }
+    this.last = out;
+    return out;
+  }
+
+  rules() { return { minSize: 0.01, step: 0.01 }; }
+
+  async candles(epic) {
+    if (!this.series[epic]) await this.loadKlines(epic);
+    return this.series[epic].map((c) => ({ ...c }));
+  }
+
+  mark(p) {
+    const q = this.last?.[p.epic];
+    if (!q) return 0;
+    return p.dir > 0 ? (q.bid - p.level) * p.size : (p.level - q.ask) * p.size;
+  }
+
+  async positions() {
+    return this.pos.map((p) => ({ ...p, upl: this.mark(p) }));
+  }
+
+  async account() {
+    const floating = this.pos.reduce((s, p) => s + this.mark(p), 0);
+    const margin = this.pos.reduce((s, p) => s + p.level * p.size * (p.epic === 'GOLD' ? 0.05 : 0.5), 0);
+    const equity = this.balance + floating;
+    return { id: 'SIM', name: 'Simulation', currency: 'USD', balance: this.balance, equity, floating, available: equity - margin, margin };
+  }
+
+  async open(epic, dir, size) {
+    const q = this.last?.[epic] || (await this.quotes([epic]))[epic];
+    const p = { dealId: String(++this.seq), epic, dir, size, level: dir > 0 ? q.ask : q.bid, time: Date.now() };
+    this.pos.push(p);
+    return { dealId: p.dealId, level: p.level, size, time: p.time };
+  }
+
+  async close(dealId) {
+    const i = this.pos.findIndex((p) => p.dealId === dealId);
+    if (i < 0) throw new Error('Position introuvable');
+    const profit = this.mark(this.pos[i]);
+    this.balance += profit;
+    this.pos.splice(i, 1);
+    return { profit };
+  }
+
+  async hedging() { return true; }
+  async enableHedging() { return true; }
+}
+
+function randomSeries(start, vol) {
+  const out = [];
+  let p = start;
+  const now = Math.floor(Date.now() / 60e3) * 60e3;
+  for (let i = 299; i >= 0; i--) {
+    const o = p;
+    const c = o + (Math.random() - 0.5) * vol * 2;
+    out.push({ t: now - i * 60e3, o, h: Math.max(o, c) + Math.random() * vol, l: Math.min(o, c) - Math.random() * vol, c });
+    p = c;
+  }
+  return out;
+}
