@@ -72,3 +72,43 @@ node scripts/backtest.js --epic GOLD --mode auto --data <dossier CSV PAXGUSDT> -
 node scripts/backtest.js --epic BTCUSD --mode volatile --data <dossier CSV BTCUSDT> --ticks 4 \
   --cfg '{"baseLot":0.005,"maxBasketLossUsd":80}'
 ```
+
+## Comparaison avec les stratégies classiques (bougies 1 h, plusieurs années)
+
+`scripts/research.py` teste des stratégies publiées, avec leurs paramètres standard et sans
+optimisation.
+
+**Hypothèses :**
+- Capital de départ : 10 000 $.
+- Risque de 1 % par trade pour les stratégies à stop.
+- Frais : écart, glissement et financement nocturne approximatifs.
+- Levier maximum : 2 pour le BTC, 20 pour l'or.
+
+**Données :**
+- Bitcoin : BTC/USDT du 01/2018 au 12/2026 (9 ans).
+- Or : PAXG/USDT du 09/2020 au 12/2026 (6,3 ans).
+
+| Bitcoin | Rendement annuel | Baisse max. | Sharpe | % mois positifs | % années positives |
+|---|---|---|---|---|---|
+| Acheter et garder | 15,4 % | 81 % | 0,55 | 51 % | 56 % |
+| **Turtle 20/10 (cassure 20 jours, stop 2 ATR)** | **9,9 %** | **12 %** | **0,93** | 47 % | 78 % |
+| Turtle 55/20 | 5,9 % | 22 % | 0,55 | 48 % | 89 % |
+| RSI(2) + SMA 200 | 6,9 % | 42 % | 0,39 | 67 % | 57 % |
+| Momentum EMA 50/200, volatilité cible | −0,9 % | 52 % | 0,08 | 50 % | 44 % |
+| Cassure du range 0-7 h (intraday) | −10,6 % | 78 % | −0,57 | 43 % | 22 % |
+
+| Or (PAXG) | Rendement annuel | Baisse max. | Sharpe | % mois positifs | % années positives |
+|---|---|---|---|---|---|
+| Acheter et garder | 9,5 % | 37 % | 0,57 | 51 % | 43 % |
+| **Momentum EMA 50/200, volatilité cible, achat seul** | **13,2 %** | **27 %** | **0,78** | 55 % | 50 % |
+| Turtle 55/20 | 2,6 % | 12 % | 0,37 | 41 % | 43 % |
+| Turtle 20/10 | −0,1 % | 17 % | 0,02 | 43 % | 43 % |
+| RSI(2) + SMA 200 | −1,9 % | 18 % | −0,19 | 56 % | 33 % |
+| Cassure du range 0-7 h (intraday) | −36,9 % | 96 % | −2,69 | 24 % | 14 % |
+
+**À retenir :**
+- Aucune stratégie ne gagne chaque mois. Les meilleures sont positives 45 à 67 % des mois.
+- Ce sont les stratégies de suivi de tendance, peu fréquentes, qui tiennent le mieux après frais.
+  Les stratégies intraday fréquentes sont détruites par les frais.
+- Le gagnant de l'or profite surtout de la forte hausse de 2024-2025 (+48 % puis +94 %).
+- Choisir le meilleur résultat parmi 7 stratégies surestime ce qu'on obtiendra à l'avenir.
