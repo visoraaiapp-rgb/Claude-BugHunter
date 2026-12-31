@@ -78,6 +78,7 @@ Sans identifiants Capital.com, l'application démarre en **SIMULATION** : vrais 
 | `CAPITAL_ACCOUNT_ID` | facultatif : identifiant du sous-compte à utiliser |
 | `APP_PASSWORD` | **obligatoire** dès que Capital.com est relié : mot de passe de l'interface |
 | `DATA_DIR` | facultatif : dossier de l'état (`./data`) |
+| `AURUM_LICENSE` | facultatif : code d'activation LIFETIME |
 
 Sur le compte réel, le robot ne passe aucun ordre tant que le trading réel n'est pas **armé**
 dans *Settings* (confirmation « REEL »), puis chaque robot (XAUUSD, BTCUSD) se lance avec le bouton **START**.
@@ -95,6 +96,19 @@ Ajoute un **disque** monté sur `DATA_DIR` pour conserver l'état entre deux dé
 Ouvre l'adresse du serveur dans **Safari** → bouton Partager → **Sur l'écran d'accueil**.
 L'app s'ouvre alors en plein écran, avec son icône, comme une application native.
 
+## Licence FREE / LIFETIME
+
+| | FREE | LIFETIME |
+|---|---|---|
+| Robot XAUUSD, mode Couverture auto | ✅ | ✅ |
+| Robot BTCUSD | 🔒 | ✅ |
+| Mode Marché volatil | 🔒 | ✅ |
+| Trading sur compte réel | 🔒 | ✅ |
+
+Le code d'activation à vie (format `AURUM-LT-XXXX-XXXX-XXXX-XXXX`) se saisit dans **Settings → Licence**,
+ou se place dans la variable `AURUM_LICENSE` du serveur (la licence survit alors aux redéploiements).
+Seule l'empreinte SHA-256 du code figure dans `lib/license.js` : il ne peut pas être retrouvé depuis le dépôt.
+
 ## Fichiers
 
 | Fichier | Rôle |
@@ -105,5 +119,6 @@ L'app s'ouvre alors en plein écran, avec son icône, comme une application nati
 | `lib/bot.js` | boucle de marché, exécution, garde-fous, persistance |
 | `lib/capital.js` | client API Capital.com (session, prix, ordres, hedging) |
 | `lib/sim.js` | courtier simulé |
+| `lib/license.js` | licence FREE / LIFETIME |
 | `lib/calendar.js` | calendrier économique (High Impact Guard) |
 | `public/` | web-app iOS (HTML/CSS/JS, manifeste, service worker, icônes) |

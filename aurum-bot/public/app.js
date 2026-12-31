@@ -128,6 +128,10 @@ function render() {
     else { last.c = mid; last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); }
   }
 
+  const life = S.license?.plan === 'lifetime';
+  $('#pVer').textContent = life ? 'LIFETIME v1.0' : 'FREE v1.0';
+  $('#brandPlan').textContent = life ? 'AURUM X4 LIFETIME' : 'AURUM X4 FREE';
+  document.querySelector('#symSeg [data-epic=BTCUSD]').textContent = life ? 'BTCUSD' : 'BTCUSD 🔒';
   $('#chartTitle').textContent = `${LABEL[epic]}, M1: ${sym.name}`;
   $('#pMeta').textContent = `${LABEL[epic]} • M1 • MAGIC ${S.magic} • HEDGING`;
   $('#vBal').textContent = `${num(a.balance)} ${a.currency || 'USD'}`;
@@ -256,6 +260,7 @@ $('#fab').addEventListener('click', async () => {
   haptic();
   const sym = S.symbols[epic];
   const start = !sym.enabled;
+  if (start && S.license?.plan !== 'lifetime' && !S.license?.free.epics.includes(epic)) { toast(`${LABEL[epic]} : réservé à la version LIFETIME`, true); openSheet('settings'); return; }
   if (start && S.env === 'live') {
     if (!S.global.liveArmed) { toast('Compte RÉEL : arme d\'abord le trading réel dans Settings.', true); openSheet('settings'); return; }
     if (!confirm(`Démarrer le robot ${LABEL[epic]} sur ton compte RÉEL Capital.com ?\n\nMode : ${sym.cfg.mode === 'auto' ? 'Couverture auto' : 'Marché volatil'}\nLot de base : ${sym.cfg.baseLot} · ${sym.cfg.maxLayers} couches max.\nPerte max. par panier : ${sym.cfg.maxBasketLossUsd} USD`)) return;
@@ -309,6 +314,7 @@ function renderSheet() {
   if (!S || !sheetTab) return;
   const body = $('#sheetBody');
   const keep = body.scrollTop;
+  if (sheetTab === 'settings' && document.activeElement?.id === 'licCode') return;
   body.innerHTML = ({ exposure: sheetExposure, history: sheetHistory, journal: sheetJournal, calendar: sheetCalendar, settings: sheetSettings })[sheetTab]();
   body.scrollTop = keep;
 }
@@ -384,7 +390,14 @@ function sheetSettings() {
   else if (live) acct = `<div class="warnbox"><b>Compte RÉEL Capital.com</b> — les ordres engagent ton argent. Une stratégie de couverture à lots croissants peut perdre vite : garde la perte max. par panier et la perte journalière basses.<br><br>Trading réel : <b>${g.liveArmed ? 'ARMÉ' : 'désarmé'}</b></div>
     <button class="btn ${g.liveArmed ? 'ghost' : 'red'}" style="margin-top:8px" data-act="${g.liveArmed ? 'disarm' : 'arm'}">${g.liveArmed ? 'Désarmer le trading réel' : 'Armer le trading réel'}</button>`;
   else acct = '<div class="okbox"><b>Compte DÉMO Capital.com</b> : ordres réels sur argent fictif. Passe CAPITAL_ENV=live sur le serveur pour le compte réel.</div>';
+  const life = S.license?.plan === 'lifetime';
+  const lic = life
+    ? `<div class="okbox"><b>◆ AURUM X4 LIFETIME</b> — licence à vie activée${S.license.activatedAt ? ` le ${new Date(S.license.activatedAt).toLocaleDateString('fr-FR')}` : ''}.<br>Toutes les fonctionnalités et stratégies (or + bitcoin, Couverture auto + Marché volatil, compte réel) sont débloquées.</div>`
+    : `<div class="warnbox"><b>Version FREE</b> : XAUUSD en Couverture auto, simulation et démo uniquement.<br>Bloqué : robot BTCUSD, mode Marché volatil, trading sur compte réel.</div>
+      <div class="card" style="margin-top:8px"><div class="it"><input type="text" id="licCode" placeholder="AURUM-LT-XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" spellcheck="false" style="width:100%;text-align:left;font-size:13px;letter-spacing:.5px"></div></div>
+      <button class="btn gold" style="margin-top:8px" data-act="activate">Activer la licence LIFETIME</button>`;
   return `
+    <div class="grp"><h3>Licence</h3>${lic}</div>
     <div class="grp"><h3>Compte</h3>${acct}
       ${S.broker === 'capital' ? `<div class="card" style="margin-top:8px"><div class="it"><label>Mode couverture (hedging)<small>Obligatoire : positions achat et vente simultanées</small></label>${S.hedging ? '<b class="pos">Activé</b>' : '<button class="btn gold" style="width:auto;padding:8px 12px;font-size:13px" data-act="hedge">Activer</button>'}</div></div>` : ''}
     </div>
@@ -392,7 +405,7 @@ function sheetSettings() {
     <div class="grp"><h3>Stratégie ${LABEL[epic]}</h3><div class="card">
       <div class="it"><label>Mode</label><div class="seg" data-seg="mode">
         <button class="${c.mode === 'auto' ? 'on' : ''}" data-v="auto">Couverture auto</button>
-        <button class="${c.mode === 'volatile' ? 'on' : ''}" data-v="volatile">Marché volatil</button></div></div>
+        <button class="${c.mode === 'volatile' ? 'on' : ''}" data-v="volatile">Marché volatil${life ? '' : ' 🔒'}</button></div></div>
       <div class="it"><label>Objectif<small>FIXED : montant fixe · SCALED : × couches</small></label><div class="seg" data-seg="tpMode">
         <button class="${c.tpMode === 'FIXED' ? 'on' : ''}" data-v="FIXED">FIXED</button>
         <button class="${c.tpMode === 'SCALED' ? 'on' : ''}" data-v="SCALED">SCALED</button></div></div>
@@ -464,6 +477,11 @@ $('#sheetBody').addEventListener('click', async (e) => {
       if (!confirm(`Clôturer toutes les couches du panier ${LABEL[act.dataset.epic]} ?`)) return;
       await api(`/api/bot/${act.dataset.epic}/closeall`, {});
       toast('Panier clôturé');
+    } else if (a === 'activate') {
+      const code = $('#licCode').value.trim();
+      if (!code) { toast('Entre ton code d\'activation', true); return; }
+      await api('/api/license/activate', { code });
+      toast('◆ Licence LIFETIME activée');
     } else if (a === 'arm') {
       const w = prompt('Trading RÉEL : les ordres utiliseront ton argent.\nTape REEL pour confirmer.');
       if (w === null) return;

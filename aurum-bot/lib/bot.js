@@ -5,13 +5,14 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { snapshot } from './indicators.js';
+import { FREE, isLifetimeCode } from './license.js';
 import { SYMBOLS, MODES, defaultConfig, newBasket, step, onFilled, onOpenFailed, onClosed, tpTarget } from './strategy.js';
 
 const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
 
 export class Bot extends EventEmitter {
-  constructor({ broker, calendar, dataDir = './data', loopMs = 2000 }) {
+  constructor({ broker, calendar, dataDir = './data', loopMs = 2000, licenseCode = '' }) {
     super();
     this.broker = broker;
     this.calendar = calendar;
@@ -25,12 +26,41 @@ export class Bot extends EventEmitter {
     this.hedgingMode = null;
     this.status = 'starting';
     this.lastError = null;
-    this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
+    this.global = { license: { plan: 'free', activatedAt: 0 }, liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
     this.sym = {};
     for (const epic of EPICS) {
       this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
     }
     this.load();
+    // Code fourni par variable d'environnement (AURUM_LICENSE) : licence conservée même si
+    // le disque du serveur est effacé lors d'un redéploiement.
+    if (licenseCode && isLifetimeCode(licenseCode) && this.global.license.plan !== 'lifetime') {
+      this.global.license = { plan: 'lifetime', activatedAt: Date.now() };
+    }
+    this.enforceLicense();
+  }
+
+  get lifetime() { return this.global.license?.plan === 'lifetime'; }
+
+  /** Version FREE : ramène l'état dans les limites autorisées. */
+  enforceLicense() {
+    if (this.lifetime) return;
+    this.global.liveArmed = false;
+    for (const s of Object.values(this.sym)) {
+      if (!FREE.epics.includes(s.epic)) s.enabled = false;
+      if (!FREE.modes.includes(s.cfg.mode)) s.cfg = { ...s.cfg, ...MODES.auto, mode: 'auto' };
+    }
+  }
+
+  requireLifetime(feature) {
+    if (!this.lifetime) throw new Error(`${feature} : réservé à la version LIFETIME. Entre ton code d'activation dans Settings.`);
+  }
+
+  activate(code) {
+    if (!isLifetimeCode(code)) throw new Error('Code d\'activation invalide');
+    if (!this.lifetime) this.global.license = { plan: 'lifetime', activatedAt: Date.now() };
+    this.log(null, 'tp', 'Licence LIFETIME activée · toutes les fonctionnalités débloquées');
+    this.save();
   }
 
   // ---------- persistance ----------
@@ -227,6 +257,7 @@ export class Bot extends EventEmitter {
   setEnabled(epic, on) {
     const s = this.sym[epic];
     if (!s) throw new Error('Symbole inconnu');
+    if (on && !FREE.epics.includes(epic)) this.requireLifetime(`Robot ${SYMBOLS[epic].label}`);
     if (on && this.broker.env === 'live' && !this.global.liveArmed) throw new Error('Compte RÉEL : arme d\'abord le trading réel dans les Réglages.');
     if (on && this.broker.name === 'capital' && this.hedgingMode === false) throw new Error('Active le mode couverture (hedging) du compte Capital.com dans les Réglages.');
     s.enabled = !!on;
@@ -238,6 +269,7 @@ export class Bot extends EventEmitter {
     const s = this.sym[epic];
     if (!s) throw new Error('Symbole inconnu');
     const next = { ...s.cfg };
+    if (patch.mode && !FREE.modes.includes(patch.mode)) this.requireLifetime('Mode Marché volatil');
     if (patch.mode && MODES[patch.mode] && patch.mode !== s.cfg.mode) Object.assign(next, MODES[patch.mode], { mode: patch.mode });
     const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600] };
     for (const [k, [lo, hi]] of Object.entries(nums)) {
@@ -254,6 +286,7 @@ export class Bot extends EventEmitter {
   }
 
   setGlobal(patch) {
+    if (patch.liveArmed === true) this.requireLifetime('Trading réel');
     if (patch.liveArmed !== undefined) {
       this.global.liveArmed = patch.liveArmed === true;
       if (!this.global.liveArmed) for (const s of Object.values(this.sym)) s.enabled = false;
@@ -297,6 +330,7 @@ export class Bot extends EventEmitter {
       t: now,
       broker: this.broker.name, env: this.broker.env, status: this.status, error: this.lastError,
       magic: MAGIC, hedging: this.hedgingMode,
+      license: { plan: this.global.license.plan, activatedAt: this.global.license.activatedAt, free: FREE },
       account: a,
       todayPnl: this.global.dayStart !== null ? a.equity - this.global.dayStart : 0,
       todayBaskets: today.length,
