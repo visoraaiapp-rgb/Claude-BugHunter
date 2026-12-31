@@ -158,3 +158,25 @@ stop à 0,25, 0,5 ou 1 × la volatilité horaire ; objectif à 1 ou 2 × le stop
 - **Or (PAXG) :** 18 combinaisons positives en apprentissage, mais seulement 3 restent positives en
   test, à +0,05 à +0,8 point de base par trade (t ≤ 0,2, c'est-à-dire du bruit). La meilleure en
   apprentissage (+7 points de base par trade) devient négative en test (−1,35).
+
+## Scalping des pics de volatilité (TP court, SL plus large)
+
+`scripts/scalp.py`, sur bougies 1 min de 2024 à 2026.
+
+**Règles :**
+- Signal : une bougie dont l'amplitude dépasse 3, 5 ou 8 fois la moyenne des 60 dernières
+  minutes, avec un corps d'au moins 60 % de l'amplitude.
+- Entrée à la minute suivante, dans le sens de la bougie (impulsion) ou à l'inverse (contre).
+- TP = 0,25 ou 0,5 × l'amplitude de la bougie ; SL = 2 ou 3 × le TP ; sortie forcée après 60 min.
+- Plusieurs trades identiques (même sens, même TP, même SL) forment une seule position : ils sont
+  testés comme une seule.
+
+**Résultats (24 combinaisons par marché, réglage 01/2024 – 06/2025, test 07/2025 – 12/2026) :**
+- **Bitcoin :** 0 combinaison positive sur 24, en apprentissage comme en test (≈ −10 points de base
+  par trade). Le TP est touché 60 à 71 % du temps, mais il ne vaut que 3 à 8 points de base, contre
+  10 points de base d'écart à payer.
+- **Or (PAXG) :** 2 combinaisons positives en apprentissage, 0 en test (≈ −2,5 points de base par
+  trade). La meilleure en apprentissage (69 % de réussite) tombe à 25 % de réussite en test.
+- **Lot maximal :** avec tout le capital au levier maximal (1:20 sur l'or, 1:2 sur le BTC), la
+  meilleure combinaison vide le compte de l'or (−100 %, dès avril 2024) et fait perdre 94 % sur le
+  bitcoin.
