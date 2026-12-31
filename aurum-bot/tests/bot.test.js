@@ -101,7 +101,54 @@ test('une position d\'un autre robot n\'est pas prise pour la couverture', async
   const b = bot.sym.GOLD.basket;
   assert.equal(b.layers.length, 1, 'la position étrangère n\'est pas adoptée');
   assert.ok(!b.layers.some((l) => l.dealId === 'AUTRE'));
-  assert.ok(b.pending.orderId, 'le STOP est reposé');
+  assert.equal(broker.pos.length, 2, 'rien n\'est rouvert pendant le délai d\'attente');
+  // délai écoulé : le STOP est reposé
+  b.pending.missingSince = Date.now() - 21e3;
+  bot.lastTick = 0;
+  await bot.tick();
+  assert.equal(bot.sym.GOLD.basket.layers.length, 1);
+  assert.ok(bot.sym.GOLD.basket.pending.orderId, 'le STOP est reposé');
+  assert.equal(broker.orders.length, 1);
+});
+
+test('STOP rempli avec un fort glissement : adopté, jamais doublé', async () => {
+  const broker = new TestBroker();
+  const bot = new Bot({ broker, calendar: cal() });
+  bot.setConfig('GOLD', { zoneAtr: 1, minZone: 2, maxZone: 2, cooldownSec: 0, tpUsd: 50 });
+  bot.setEnabled('GOLD', true);
+  await bot.tick();
+  const p = bot.sym.GOLD.basket.pending;
+  assert.ok(p.orderId);
+  // le courtier remplit le STOP 15 points plus bas (gap) et le prix est déjà au-delà de la zone
+  broker.orders = [];
+  broker.pos.push({ dealId: 'GAP', epic: 'GOLD', dir: p.dir, size: p.size, level: p.level - 15, time: Date.now() });
+  broker.mid = p.level - 15;
+  bot.lastTick = 0;
+  await bot.tick();
+  const b = bot.sym.GOLD.basket;
+  assert.equal(b.layers.length, 2);
+  assert.equal(b.layers[1].dealId, 'GAP');
+  assert.equal(broker.pos.filter((x) => x.dir === p.dir).length, 1, 'une seule couverture');
+});
+
+test('ordre STOP disparu, position pas encore visible : aucune réouverture immédiate', async () => {
+  const broker = new TestBroker();
+  const bot = new Bot({ broker, calendar: cal() });
+  bot.setConfig('GOLD', { zoneAtr: 1, minZone: 2, maxZone: 2, cooldownSec: 0, tpUsd: 50 });
+  bot.setEnabled('GOLD', true);
+  await bot.tick();
+  const p = bot.sym.GOLD.basket.pending;
+  broker.orders = [];
+  broker.mid = p.level - 3; // prix au-delà du niveau : le déclenchement virtuel serait tentant
+  bot.lastTick = 0;
+  await bot.tick();
+  assert.equal(broker.pos.length, 1, 'pas de couverture au marché pendant l\'attente');
+  // la position du STOP apparaît enfin
+  broker.pos.push({ dealId: 'TARD', epic: 'GOLD', dir: p.dir, size: p.size, level: p.level, time: Date.now() });
+  bot.lastTick = 0;
+  await bot.tick();
+  assert.equal(bot.sym.GOLD.basket.layers[1].dealId, 'TARD');
+  assert.equal(broker.pos.length, 2);
 });
 
 test('changement de compte : solde de départ et arrêt journalier remis à zéro', async () => {

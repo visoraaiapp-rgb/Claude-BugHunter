@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="AURUM X4">
-<meta name="theme-color" content="#05070d">
+<meta name="theme-color" content="#03050c">
 <meta name="format-detection" content="telephone=no">
 <title>AURUM X4</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -16,13 +16,33 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<div class="bg" aria-hidden="true"><div class="aurora"></div><div class="grid"></div></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="gLogo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe7a3"/><stop offset=".5" stop-color="#f5b942"/><stop offset="1" stop-color="#b8741a"/>
+    </linearGradient>
+    <symbol id="logo" viewBox="0 0 40 40">
+      <path d="M20 2 36 11v18L20 38 4 29V11z" fill="none" stroke="url(#gLogo)" stroke-width="2"/>
+      <path d="M20 9 29 14v12l-9 5-9-5V14z" fill="url(#gLogo)" opacity=".18"/>
+      <path d="M13 27 20 11l7 16M15.8 21h8.4" fill="none" stroke="url(#gLogo)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-expo" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></symbol>
+    <symbol id="i-hist" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></symbol>
+    <symbol id="i-jour" viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 8h6M9 12h6M9 16h4"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v5M16 3v5"/></symbol>
+    <symbol id="i-set" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  </defs>
+</svg>
 
 <!-- Connexion -->
 <div id="login" class="login" hidden>
   <div class="login-card">
-    <div class="brand-mark">◆</div>
+    <svg class="login-logo"><use href="#logo"/></svg>
     <h1>AURUM X4</h1>
-    <p>Smart Hedging EA · High Impact Guard</p>
+    <p>Robot de couverture intelligente · Or &amp; Bitcoin</p>
     <form id="loginForm" autocomplete="on">
       <input id="pw" type="password" placeholder="Mot de passe" autocomplete="current-password" required>
       <button type="submit">Se connecter</button>
@@ -32,94 +52,46 @@
 </div>
 
 <div id="app" class="app">
-  <!-- Barre supérieure -->
-  <header class="topbar">
-    <div class="seg" id="symSeg">
-      <button data-epic="GOLD" class="on">XAUUSD</button>
-      <button data-epic="BTCUSD">BTCUSD</button>
+  <header class="hdr">
+    <div class="brand">
+      <svg class="logo"><use href="#logo"/></svg>
+      <div><b>AURUM X4</b><small>Édition à vie</small></div>
     </div>
-    <div class="conn" id="conn"><i></i><span>…</span></div>
+    <div class="pill" id="conn"><i></i><span>Connexion…</span></div>
   </header>
 
-  <!-- Graphique + panneau -->
-  <section class="chart-wrap" id="chartWrap">
-    <div class="chart-title">
-      <span class="ico-bars"></span><span class="ico-cand"></span>
-      <span id="chartTitle">XAUUSD, M1: Gold vs US Dollar</span>
-    </div>
-    <div class="chart-brand">AURUM X4 LIFETIME <span class="cap">🎓</span></div>
-    <canvas id="chart"></canvas>
-
-    <aside class="panel" id="panel">
-      <div class="p-head" id="panelHead">
-        <div class="p-title"><b class="dia">◆</b> AURUM X4</div>
-        <div class="p-ver">LIFETIME v1.0</div>
-        <div class="p-sub">Smart Hedging EA | High Impact Guard</div>
+  <main id="main">
+    <!-- Accueil -->
+    <section class="view" id="v-home">
+      <div class="mkts" id="mkts"></div>
+      <div class="card hero" id="hero"></div>
+      <div class="card chartc">
+        <div class="chart-h" id="chartH"></div>
+        <div class="chart-box" id="chartBox"><canvas id="chart"></canvas></div>
       </div>
-      <div class="p-body">
-        <div class="p-meta" id="pMeta">XAUUSD • M1 • MAGIC 7773961 • HEDGING</div>
-        <div class="p-rows">
-          <div class="row"><span>Balance</span><b id="vBal">—</b></div>
-          <div class="row"><span>Equity</span><b id="vEq" class="pos">—</b></div>
-          <div class="row"><span>Floating</span><b id="vFl" class="pos">—</b></div>
-          <div class="row"><span>TP Mode (layers)</span><b id="vTp" class="amber">—</b></div>
-        </div>
-        <div class="layers" id="layers"></div>
-
-        <div class="today">
-          <div class="today-h"><span>TODAY'S PROFIT / LOSS</span><em id="vDate">—</em></div>
-          <div class="today-v" id="vToday">+0.00 USD</div>
-        </div>
-
-        <div class="feed-h">
-          <span><b class="dia">◆</b> AURUM LIVE FEED</span>
-          <span class="guard" id="guardTag">LAYER-GUARD <i>●</i> ON <small>fix 0</small></span>
-        </div>
-        <div class="feed" id="feed"></div>
-
-        <div class="cal">
-          <div class="cal-h">ECONOMIC CALENDAR</div>
-          <div class="cal-cd" id="calCd">Countdown News Block: --:--:--</div>
-          <table class="cal-t">
-            <thead><tr><th>EVENT</th><th>PREV</th><th>FCST</th><th>ACT</th></tr></thead>
-            <tbody id="calBody"><tr><td colspan="4" class="dim">Chargement…</td></tr></tbody>
-          </table>
-        </div>
+      <div class="card robot" id="robot"></div>
+      <div class="duo">
+        <div class="card mini" id="radar"></div>
+        <div class="card mini" id="news"></div>
       </div>
-    </aside>
+      <div class="card" id="feedCard"></div>
+    </section>
 
-    <button class="fab" id="fab" aria-label="Démarrer ou arrêter le robot">
-      <span class="fab-ico" id="fabIco">▶</span><span id="fabTxt">START</span>
-    </button>
-    <div class="mode-chip" id="modeChip">AUTO HEDGE</div>
-  </section>
+    <section class="view" id="v-exposure" hidden></section>
+    <section class="view" id="v-history" hidden></section>
+    <section class="view" id="v-journal" hidden></section>
+    <section class="view" id="v-calendar" hidden></section>
+    <section class="view" id="v-settings" hidden></section>
+  </main>
 
-  <!-- Terminal (positions) -->
-  <section class="terminal">
-    <div class="tbl-wrap">
-      <table class="pos-t">
-        <thead><tr><th>Symbol</th><th>Ticket</th><th>Time</th><th>Type</th><th>Volume</th><th>Price</th><th>S / L</th><th>T / P</th><th>Price</th><th>Profit</th><th></th></tr></thead>
-        <tbody id="posBody"></tbody>
-      </table>
-    </div>
-    <div class="bal-line" id="balLine">⊕ Balance: — Equity: — Margin: — Free Margin: —</div>
-    <nav class="tabs" id="tabs">
-      <button data-tab="trade" class="on">Trade</button>
-      <button data-tab="exposure">Exposure</button>
-      <button data-tab="history">History</button>
-      <button data-tab="journal">Journal</button>
-      <button data-tab="calendar">Calendar</button>
-      <button data-tab="settings">Settings</button>
-    </nav>
-  </section>
-</div>
-
-<!-- Feuille (bas d'écran) -->
-<div class="sheet-bg" id="sheetBg" hidden></div>
-<div class="sheet" id="sheet" hidden>
-  <div class="grab"></div>
-  <div class="sheet-h"><h2 id="sheetTitle"></h2><button class="x" id="sheetClose">✕</button></div>
-  <div class="sheet-c" id="sheetBody"></div>
+  <nav class="tabbar" id="tabs">
+    <button data-view="home" class="on"><svg><use href="#i-home"/></svg><span>Accueil</span></button>
+    <button data-view="exposure"><svg><use href="#i-expo"/></svg><span>Exposition</span><em id="badgePos" hidden></em></button>
+    <button data-view="history"><svg><use href="#i-hist"/></svg><span>Historique</span></button>
+    <button data-view="journal"><svg><use href="#i-jour"/></svg><span>Journal</span></button>
+    <button data-view="calendar"><svg><use href="#i-cal"/></svg><span>Calendrier</span></button>
+    <button data-view="settings"><svg><use href="#i-set"/></svg><span>Réglages</span></button>
+  </nav>
 </div>
 
 <div class="toast" id="toast" hidden></div>

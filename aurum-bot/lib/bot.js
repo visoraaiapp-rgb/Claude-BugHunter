@@ -7,7 +7,8 @@ import { SYMBOLS, MODES, defaultConfig, newBasket, step, onFilled, onOpenFailed,
 
 export const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
-const D = (dir) => (dir > 0 ? 'BUY' : 'SELL');
+const MISSING_GRACE_MS = 20e3;
+const D = (dir) => (dir > 0 ? 'ACHAT' : 'VENTE');
 
 export class Bot {
   constructor({ broker, calendar }) {
@@ -91,7 +92,7 @@ export class Bot {
   async tick() {
     try {
       await this.cycle();
-      if (this.status !== 'running') this.log(null, 'info', `Connecté · ${this.broker.name === 'sim' ? 'SIMULATION' : `Capital.com ${this.broker.env.toUpperCase()}`}${this.account?.name ? ` · ${this.account.name}` : ''}`);
+      if (this.status !== 'running') this.log(null, 'info', `Connecté · ${this.broker.name === 'sim' ? 'SIMULATION' : `Capital.com ${this.broker.env === 'live' ? 'RÉEL' : 'DÉMO'}`}${this.account?.name ? ` · ${this.account.name}` : ''}`);
       this.status = 'running';
       this.lastError = null;
     } catch (e) {
@@ -109,7 +110,7 @@ export class Bot {
       const before = this.hedgingMode;
       this.hedgingMode = await this.broker.hedging().catch(() => this.hedgingMode);
       this.hedgingAt = now;
-      if (this.hedgingMode === false && before !== false) this.log(null, 'warn', 'Mode couverture désactivé sur le compte : active-le (Settings) avant de lancer le robot.');
+      if (this.hedgingMode === false && before !== false) this.log(null, 'warn', 'Mode couverture désactivé sur le compte : active-le (Réglages) avant de lancer le robot.');
     }
 
     const quotes = await this.broker.quotes(EPICS);
@@ -162,7 +163,7 @@ export class Bot {
       }
       if (signal && (s.enabled || b.phase === 'active')) {
         const m = this.account.margin > 0 ? (this.account.equity / this.account.margin) * 100 : 0;
-        this.log(s.epic, 'equity', `Equity ${this.account.equity.toFixed(2)} • margin ${m ? `${Math.round(m)}%` : '—'}`);
+        this.log(s.epic, 'equity', `Capitaux ${this.account.equity.toFixed(2)} USD • marge ${m ? `${Math.round(m)}%` : '—'}`);
       }
       for (const a of res.actions) await this.execute(s, a, floating);
       await this.syncStop(s);
@@ -176,15 +177,20 @@ export class Bot {
     if (!p?.orderId || this.orders.some((o) => o.orderId === p.orderId)) return;
     const known = new Set(b.layers.map((l) => l.dealId));
     // Le compte peut porter d'autres positions (autres robots, trades manuels) : on n'adopte qu'une
-    // position nouvelle (absente quand le STOP a été posé), de même taille et proche du niveau du STOP.
+    // position nouvelle (absente quand le STOP a été posé), du même sens et de la même taille. Le prix
+    // ne sert qu'à départager : un STOP peut être rempli loin de son niveau (glissement, ouverture en gap).
     const pre = new Set(p.preIds || []);
-    const spread = s.quote ? s.quote.ask - s.quote.bid : 0;
-    const tol = Math.max((b.zone || 0) * 0.5, spread * 10, 1e-9);
     const cand = this.positions
       .filter((x) => x.epic === s.epic && !known.has(x.dealId) && !pre.has(x.dealId) && x.dir === p.dir
-        && Math.abs(x.size - p.size) < 1e-9 && Math.abs(x.level - p.level) <= tol
-        && (!x.time || x.time >= (p.placedAt || 0) - 120e3))
-      .sort((x, y) => (y.time || 0) - (x.time || 0))[0];
+        && Math.abs(x.size - p.size) < 1e-9 && (!x.time || x.time >= (p.placedAt || 0) - 120e3))
+      .sort((x, y) => Math.abs(x.level - p.level) - Math.abs(y.level - p.level))[0];
+    if (!cand) {
+      // La position peut apparaître avec un temps de retard : on patiente avant de conclure, sans
+      // rien rouvrir entre-temps (l'ordre est toujours considéré comme posé).
+      p.missingSince ||= Date.now();
+      if (Date.now() - p.missingSince < MISSING_GRACE_MS) return;
+    }
+    p.missingSince = 0;
     if (cand) {
       onFilled(b, s.cfg, { dir: cand.dir, size: cand.size, layer: p.layer }, { dealId: cand.dealId, level: cand.level, size: cand.size, time: cand.time || Date.now() }, s.ind, this.broker.rules(s.epic));
       this.log(s.epic, 'order', `L${p.layer} ${D(p.dir)} STOP déclenché ${cand.size} @ ${cand.level.toFixed(2)} · ticket ${cand.dealId}`);
@@ -192,7 +198,7 @@ export class Bot {
     } else {
       p.orderId = null;
       b.fixes++;
-      this.log(s.epic, 'guard', `Guard: stop L${p.layer} disparu · re-placement`);
+      this.log(s.epic, 'guard', `Garde : STOP L${p.layer} disparu · nouveau placement`);
     }
   }
 
@@ -213,7 +219,7 @@ export class Bot {
       const r = await this.broker.placeStop(s.epic, p.dir, p.size, lvl);
       const preIds = this.positions.filter((x) => x.epic === s.epic).map((x) => x.dealId);
       Object.assign(p, { orderId: r.orderId, placedAt: Date.now(), dirty: false, failUntil: 0, preIds });
-      this.log(s.epic, 'zone', `L${p.layer} ${D(p.dir)} STOP ${p.size} @ ${lvl.toFixed(2)} • waiting for trigger`);
+      this.log(s.epic, 'zone', `L${p.layer} ${D(p.dir)} STOP ${p.size} @ ${lvl.toFixed(2)} • en attente de déclenchement`);
     } catch (e) {
       p.failUntil = Date.now() + 60e3;
       this.log(s.epic, 'error', `STOP L${p.layer} refusé (${e.message}) · surveillance virtuelle`);

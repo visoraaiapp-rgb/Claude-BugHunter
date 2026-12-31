@@ -121,6 +121,7 @@ export function createApp({ env = process.env, store }) {
 
       if (req.method !== 'POST') return send(res, 405, { error: 'Méthode non autorisée' });
       const body = await readJson(req);
+      const extra = {};
       const r = await locked(async (bot) => {
         let x;
         if ((x = p.match(/^\/api\/bot\/(GOLD|BTCUSD)\/(start|stop)$/))) bot.setEnabled(x[1], x[2] === 'start');
@@ -130,11 +131,11 @@ export function createApp({ env = process.env, store }) {
         else if (p === '/api/global') {
           if (body.liveArmed === true && body.confirm !== 'REEL') throw new Error('Confirmation « REEL » requise pour armer le trading réel.');
           bot.setGlobal(body);
-        } else if (p === '/api/hedging/enable') await bot.enableHedging();
+        } else if (p === '/api/hedging/enable') extra.hedging = await bot.enableHedging();
         else throw Object.assign(new Error('Route inconnue'), { status: 404 });
       }, { wait: 12000 });
       if (r.busy) return send(res, 409, { error: 'Le robot est occupé, réessaie dans un instant.' });
-      return send(res, 200, { ok: true });
+      return send(res, 200, { ok: true, ...extra });
     } catch (e) {
       return send(res, e.status || 400, { error: e.message });
     }

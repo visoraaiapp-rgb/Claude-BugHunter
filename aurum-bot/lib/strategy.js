@@ -84,7 +84,7 @@ export function radar(ind, cfg) {
   return dir;
 }
 
-const D = (dir) => (dir > 0 ? 'BUY' : 'SELL');
+const D = (dir) => (dir > 0 ? 'ACHAT' : 'VENTE');
 const fmt = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 
 /**
@@ -114,7 +114,7 @@ export function step(b, cfg, ctx) {
   if (newBar && ctx.ind) {
     const dir = radar(ctx.ind, cfg);
     b.signal = { dir, adx: ctx.ind.adx, pdi: ctx.ind.pdi, ndi: ctx.ind.ndi, atr: ctx.ind.atr, t: ctx.now };
-    ev('signal', `Signal radar → ${dir ? D(dir) : 'WAIT'}  ADX ${fmt(ctx.ind.adx, 1)}  DI ${fmt(ctx.ind.pdi, 1)}/${fmt(ctx.ind.ndi, 1)}  ATR ${fmt(ctx.ind.atr, dec)}`);
+    ev('signal', `Signal radar → ${dir ? D(dir) : 'ATTENTE'}  ADX ${fmt(ctx.ind.adx, 1)}  DI ${fmt(ctx.ind.pdi, 1)}/${fmt(ctx.ind.ndi, 1)}  ATR ${fmt(ctx.ind.atr, dec)}`);
   }
 
   if (b.phase === 'closing' || b.phase === 'opening') return { actions, events };
@@ -146,7 +146,7 @@ export function step(b, cfg, ctx) {
         if (l1.dir > 0) b.anchors.sell = l1.level - z; else b.anchors.buy = l1.level + z;
         b.pending.level = l1.dir > 0 ? b.anchors.sell : b.anchors.buy;
       b.pending.dirty = true;
-        ev('zone', `Zone shifted · L2 ${D(b.pending.dir)} STOP → ${fmt(b.pending.level, dec)} · new`);
+        ev('zone', `Zone ajustée · L2 ${D(b.pending.dir)} STOP → ${fmt(b.pending.level, dec)}`);
       }
     }
 
@@ -154,11 +154,11 @@ export function step(b, cfg, ctx) {
     if (n < cfg.maxLayers && !b.pending) {
       b.pending = nextPending(b, cfg, ctx.rules);
       b.fixes++;
-      ev('guard', `Guard: stop L${b.pending.layer} re-placed`);
+      ev('guard', `Garde : STOP L${b.pending.layer} reposé`);
     }
     if (newBar) {
-      ev('guard', `Layer-Guard • ${b.pending ? 1 : 0} stop(s) placed • ${b.fixes} fix(es)`);
-      ev('basket', `Basket L${n} active • floating ${ctx.floating >= 0 ? '+' : ''}${fmt(ctx.floating)} USD`);
+      ev('guard', `Garde des couches • ${b.pending ? 1 : 0} STOP posé(s) • ${b.fixes} correction(s)`);
+      ev('basket', `Panier L${n} actif • flottant ${ctx.floating >= 0 ? '+' : ''}${fmt(ctx.floating)} USD`);
     }
 
     // Déclenchement virtuel de la couverture, seulement si l'ordre STOP n'a pas pu être posé

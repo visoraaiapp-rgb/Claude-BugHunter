@@ -1,21 +1,78 @@
-// AURUM X4 — web-app iOS : affichage temps réel du robot et commandes.
+// AURUM X4 — web-app iPhone : tableau de bord du robot, positions, historique, journal, calendrier, réglages.
 
-const $ = (s) => document.querySelector(s);
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = (n) => String(n).padStart(2, '0');
-const num = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
-const sp = (v, d = 2) => (Number.isFinite(v) ? v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, '.').replace(/\u202f|\u00a0/g, ' ') : '—');
-const sign = (v, d = 2) => (Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${v.toFixed(d)}` : '—');
-const hms = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-const ymd = (t) => { const d = new Date(t); return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`; };
-const LABEL = { GOLD: 'XAUUSD', BTCUSD: 'BTCUSD' };
+const fin = Number.isFinite;
+const nf = {};
+const fmtN = (v, d = 2) => {
+  if (!fin(v)) return '—';
+  nf[d] ||= new Intl.NumberFormat('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  return nf[d].format(v).replace(/\u202f/g, '\u00a0');
+};
+const cur = () => S?.account?.currency || 'USD';
+const SYM = { EUR: '€', USD: '$', GBP: '£', CHF: 'CHF' };
+const money = (v, d = 2) => (fin(v) ? `${fmtN(v, d)}\u00a0${SYM[cur()] || cur()}` : '—');
+const smoney = (v, d = 2) => (fin(v) ? `${v > 0 ? '+' : v < 0 ? '−' : ''}${money(Math.abs(v), d)}` : '—');
+const cls = (v) => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
+const hm = (t) => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const hms = (t) => `${hm(t)}:${pad(new Date(t).getSeconds())}`;
+const dmy = (t) => { const d = new Date(t); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`; };
+const dayName = (t) => new Date(t).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+const haptic = () => { try { navigator.vibrate?.(8); } catch { /* iOS : sans effet */ } };
+
+const MK = {
+  GOLD: { name: 'Or', pair: 'XAU/USD', short: 'Or' },
+  BTCUSD: { name: 'Bitcoin', pair: 'BTC/USD', short: 'BTC' },
+};
+const SIDE = (d) => (d > 0 ? 'ACHAT' : 'VENTE');
+const PHASE = { idle: 'En veille', active: 'Panier actif', cooldown: 'Repos', opening: 'Ouverture…', closing: 'Clôture…' };
+const MODE = { auto: 'Couverture auto', volatile: 'Marché volatil' };
+const TPM = { FIXED: 'Fixe', SCALED: 'Progressif' };
+const REASON = { tp: 'objectif atteint', maxloss: 'perte max.', manual: 'clôture manuelle' };
+const KIND = { order: 'ORDRE', tp: 'GAIN', stop: 'STOP', error: 'ERREUR', warn: 'ALERTE', news: 'ANNONCE', zone: 'ZONE', guard: 'GARDE', signal: 'SIGNAL', basket: 'PANIER', equity: 'COMPTE', info: 'INFO' };
+
+// Annonces économiques (Forex Factory) : traduction des intitulés courants.
+const EVT = {
+  'Non-Farm Employment Change': 'Créations d\'emplois non agricoles (NFP)',
+  'ADP Non-Farm Employment Change': 'Emplois privés ADP',
+  'Unemployment Rate': 'Taux de chômage',
+  'Unemployment Claims': 'Inscriptions hebdo. au chômage',
+  'Average Hourly Earnings m/m': 'Salaire horaire moyen m/m',
+  'CPI m/m': 'Inflation (IPC) m/m', 'CPI y/y': 'Inflation (IPC) a/a', 'Core CPI m/m': 'Inflation sous-jacente (IPC) m/m',
+  'PPI m/m': 'Prix à la production m/m', 'Core PPI m/m': 'Prix à la production sous-jacents m/m',
+  'Core PCE Price Index m/m': 'Indice PCE sous-jacent m/m', 'PCE Price Index m/m': 'Indice PCE m/m',
+  'Federal Funds Rate': 'Taux directeur de la Fed', 'FOMC Statement': 'Communiqué du FOMC',
+  'FOMC Press Conference': 'Conférence de presse du FOMC', 'FOMC Meeting Minutes': 'Compte rendu du FOMC',
+  'FOMC Economic Projections': 'Projections économiques du FOMC',
+  'Advance GDP q/q': 'PIB (estimation préliminaire) t/t', 'Prelim GDP q/q': 'PIB (2e estimation) t/t', 'Final GDP q/q': 'PIB (définitif) t/t',
+  'Retail Sales m/m': 'Ventes au détail m/m', 'Core Retail Sales m/m': 'Ventes au détail hors auto m/m',
+  'ISM Manufacturing PMI': 'Indice ISM manufacturier', 'ISM Services PMI': 'Indice ISM des services',
+  'JOLTS Job Openings': 'Offres d\'emploi JOLTS', 'CB Consumer Confidence': 'Confiance des consommateurs (CB)',
+  'Prelim UoM Consumer Sentiment': 'Moral des ménages Michigan (prélim.)', 'Revised UoM Consumer Sentiment': 'Moral des ménages Michigan (révisé)',
+  'Durable Goods Orders m/m': 'Commandes de biens durables m/m', 'Core Durable Goods Orders m/m': 'Commandes de biens durables hors transport m/m',
+  'Empire State Manufacturing Index': 'Indice manufacturier Empire State', 'Philly Fed Manufacturing Index': 'Indice manufacturier Fed de Philadelphie',
+  'Crude Oil Inventories': 'Stocks de pétrole brut', 'Pending Home Sales m/m': 'Promesses de ventes de logements m/m',
+  'Existing Home Sales': 'Ventes de logements anciens', 'New Home Sales': 'Ventes de logements neufs',
+  'Building Permits': 'Permis de construire', 'Housing Starts': 'Mises en chantier', 'Trade Balance': 'Balance commerciale',
+  'Bank Holiday': 'Jour férié (marchés US)', 'Treasury Currency Report': 'Rapport du Trésor sur les devises',
+  'Flash Manufacturing PMI': 'PMI manufacturier (flash)', 'Flash Services PMI': 'PMI des services (flash)',
+};
+function evTitle(t) {
+  if (EVT[t]) return EVT[t];
+  const m = /^(.*) Speaks$/.exec(t);
+  if (m) return `Discours : ${m[1].replace(/^Fed Chair /, 'président de la Fed ').replace(/^President /, 'président ').replace(/^FOMC Member /, 'membre du FOMC ')}`;
+  return t.replace(/ m\/m$/, ' m/m').replace(/ y\/y$/, ' a/a').replace(/ q\/q$/, ' t/t');
+}
 
 let token = localStorage.getItem('aurum_token') || '';
-let S = null;              // dernier état serveur
-let feed = [];             // journal en direct
+let S = null;
+let feed = [];
 let epic = localStorage.getItem('aurum_epic') || 'GOLD';
-let candles = { GOLD: [], BTCUSD: [] };
-let sheetTab = null;
+let view = 'home';
+const candles = { GOLD: [], BTCUSD: [] };
+const ui = { posFilter: 'all', jFilter: 'all', posMore: false };
 
 // ---------------- API ----------------
 async function api(path, body) {
@@ -36,12 +93,9 @@ function toast(msg, err = false) {
   t.className = `toast${err ? ' err' : ''}`;
   t.hidden = false;
   clearTimeout(toast.h);
-  toast.h = setTimeout(() => { t.hidden = true; }, 3200);
+  toast.h = setTimeout(() => { t.hidden = true; }, 3400);
 }
 
-function haptic() { try { navigator.vibrate?.(8); } catch { /* iOS ignore */ } }
-
-// ---------------- connexion ----------------
 function showLogin() {
   $('#login').hidden = false;
   clearTimeout(pollTimer);
@@ -60,22 +114,22 @@ $('#loginForm').addEventListener('submit', async (e) => {
   } catch (err) { $('#loginErr').textContent = err.message; }
 });
 
-// ---------------- démarrage ----------------
+// ---------------- démarrage et interrogation ----------------
 async function boot() {
   try {
     const st = await api('/api/state');
     feed = st.feed || [];
-    applyState(st);
+    applyState(st, true);
     await loadCandles();
     poll();
-  } catch (e) {
+  } catch {
     if (!$('#login').hidden) return;
     setConn('err', 'HORS LIGNE');
     setTimeout(boot, 4000);
   }
 }
 
-// Interrogation régulière (compatible serverless) : chaque appel fait aussi tourner le robot.
+// Chaque interrogation fait aussi tourner un cycle du robot côté serveur.
 let pollTimer = 0;
 let pollFails = 0;
 function poll() {
@@ -87,398 +141,481 @@ function poll() {
       pollFails = 0;
       feed = st.feed || feed;
       applyState(st);
-      if (sheetTab === 'journal') renderSheet();
     } catch {
       if (++pollFails > 1) setConn('err', 'RECONNEXION');
     }
     poll();
   }, 2500);
 }
-
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && (token || S)) boot();
-});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (token || S)) boot(); });
 
 async function loadCandles() {
   try {
     const j = await api(`/api/candles/${epic}`);
     candles[epic] = j.candles || [];
     chart.dirty = true;
-  } catch { /* garde l'existant */ }
+  } catch { /* on garde l'existant */ }
 }
-setInterval(loadCandles, 10e3);
+setInterval(() => { if (view === 'home' && !document.hidden) loadCandles(); }, 10e3);
 
-async function refresh() { try { applyState(await api('/api/state')); } catch { /* le prochain cycle réessaiera */ } }
+async function refresh(full = false) {
+  try { const st = await api('/api/state'); feed = st.feed || feed; applyState(st, full); } catch { /* prochain cycle */ }
+}
 
-// ---------------- rendu ----------------
 let raf = 0;
-function applyState(st) {
+let forceSettings = false;
+function applyState(st, full = false) {
   S = st;
+  if (full) forceSettings = true;
   if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); });
 }
 
-function setConn(cls, txt) {
-  const c = $('#conn');
-  c.className = `conn ${cls}`;
-  c.querySelector('span').textContent = txt;
+function setConn(c, txt) {
+  const el = $('#conn');
+  el.className = `pill ${c}`;
+  el.querySelector('span').textContent = txt;
 }
 
+// ---------------- rendu général ----------------
 function render() {
   if (!S) return;
-  const sym = S.symbols[epic];
-  const a = S.account;
   const envTxt = S.broker === 'sim' ? 'SIMULATION' : S.env === 'live' ? 'RÉEL' : 'DÉMO';
   const envCls = S.broker === 'sim' ? 'sim' : S.env === 'live' ? 'live' : 'demo';
   setConn(`${S.status === 'running' && !S.error ? 'ok' : 'err'} ${envCls}`, envTxt);
+  const n = S.positions.length;
+  const b = $('#badgePos');
+  b.hidden = !n;
+  b.textContent = n > 99 ? '99+' : n;
+  liveCandle();
+  if (view === 'home') renderHome();
+  else if (view === 'exposure') renderExposure();
+  else if (view === 'history') renderHistory();
+  else if (view === 'journal') renderJournal();
+  else if (view === 'calendar') renderCalendar();
+  else if (view === 'settings' && forceSettings) renderSettings();
+  forceSettings = false;
+}
 
-  // mise à jour de la bougie en cours
+function liveCandle() {
+  const sym = S.symbols[epic];
   const cs = candles[epic];
-  if (cs.length && sym.quote) {
-    const mid = (sym.quote.bid + sym.quote.ask) / 2;
-    const last = cs[cs.length - 1];
-    const minute = Math.floor(Date.now() / 60e3) * 60e3;
-    if (minute > last.t) cs.push({ t: minute, o: last.c, h: mid, l: mid, c: mid });
-    else { last.c = mid; last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); }
-  }
-
-  $('#chartTitle').textContent = `${LABEL[epic]}, M1: ${sym.name}`;
-  $('#pMeta').textContent = `${LABEL[epic]} • M1 • MAGIC ${S.magic} • HEDGING`;
-  $('#vBal').textContent = `${num(a.balance)} ${a.currency || 'USD'}`;
-  const eq = $('#vEq');
-  eq.textContent = `${num(a.equity)} ${a.currency || 'USD'}`;
-  eq.className = a.equity >= a.balance ? 'pos' : 'neg';
-  const fl = sym.basket.floating;
-  const vFl = $('#vFl');
-  vFl.textContent = `${sign(fl)} ${a.currency || 'USD'}`;
-  vFl.className = fl >= 0 ? 'pos' : 'neg';
-  const n = sym.basket.layers.length;
-  $('#vTp').textContent = `${sym.cfg.tpMode} +${num(sym.basket.target)} (${n} L)`;
-
-  // couches
-  const L = $('#layers');
-  const max = sym.cfg.maxLayers;
-  if (L.children.length !== max) L.innerHTML = '<i></i>'.repeat(max);
-  [...L.children].forEach((el, i) => {
-    const lay = sym.basket.layers[i];
-    el.className = lay ? (lay.dir > 0 ? 'buy' : 'sell') : (sym.basket.pending && i === n ? 'next' : '');
-  });
-
-  const tv = $('#vToday');
-  tv.textContent = `${sign(S.todayPnl)} ${a.currency || 'USD'}`;
-  tv.className = `today-v ${S.todayPnl >= 0 ? 'pos' : 'neg'}`;
-  $('#vDate').textContent = ymd(S.t);
-
-  const g = $('#guardTag');
-  const on = sym.enabled || n > 0;
-  g.className = `guard${on ? '' : ' off'}`;
-  g.innerHTML = `LAYER-GUARD <i>●</i> ${on ? 'ON' : 'OFF'} <small>fix ${sym.basket.fixes || 0}</small>`;
-
-  renderCalendar();
-  renderFeed();
-  renderPositions();
-  renderFab();
-
-  $('#balLine').textContent = `⊕ Balance: ${sp(a.balance)} ${a.currency || 'USD'}  Equity: ${sp(a.equity)}  Margin: ${sp(a.margin)}  Free Margin: ${sp(a.available)}`;
+  if (!cs.length || !sym.quote) return;
+  const mid = (sym.quote.bid + sym.quote.ask) / 2;
+  const last = cs[cs.length - 1];
+  const minute = Math.floor(Date.now() / 60e3) * 60e3;
+  if (minute > last.t && sym.quote.status === 'TRADEABLE') cs.push({ t: minute, o: last.c, h: mid, l: mid, c: mid });
+  else if (minute <= last.t || sym.quote.status === 'TRADEABLE') { last.c = mid; last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); }
   chart.dirty = true;
-  if (sheetTab && sheetTab !== 'settings') renderSheet();
 }
 
-function renderFab() {
+const robotIds = () => new Set(Object.values(S.symbols).flatMap((s) => s.basket.layers.map((l) => l.dealId)));
+const mktOpen = (q) => q?.status === 'TRADEABLE';
+
+// ---------------- Accueil ----------------
+function renderHome() {
+  const a = S.account;
+  // marchés
+  $('#mkts').innerHTML = Object.values(S.symbols).map((s) => {
+    const q = s.quote;
+    const mid = q ? (q.bid + q.ask) / 2 : NaN;
+    return `<button class="mkt${s.epic === epic ? ' on' : ''}" data-epic="${s.epic}">
+      <div class="t"><b>${MK[s.epic].name}</b><span>${MK[s.epic].pair}</span></div>
+      <div class="p num">${fmtN(mid, 2)}</div>
+      <div class="s"><i class="dot ${s.enabled ? 'run' : mktOpen(q) ? 'on' : 'off'}"></i>${s.enabled ? 'Robot en marche' : mktOpen(q) ? 'Marché ouvert' : 'Marché fermé'}</div>
+    </button>`;
+  }).join('');
+
+  // portefeuille
+  const usedPct = a.equity > 0 ? (a.margin / a.equity) * 100 : 0;
+  const warnMargin = a.available < 0 || usedPct > 80;
+  $('#hero').innerHTML = `
+    <div class="lbl">Capitaux · ${esc(a.name || 'Compte')}</div>
+    <div class="big">${fmtN(a.equity, 2)}<small>${SYM[cur()] || cur()}</small></div>
+    <span class="day ${S.todayPnl < 0 ? 'neg' : ''}"><span class="${cls(S.todayPnl)}">${smoney(S.todayPnl)}</span><span class="dim">aujourd'hui · ${S.todayBaskets || 0} panier(s)</span></span>
+    <div class="stats">
+      <div class="stat"><span>Solde</span><b>${money(a.balance)}</b></div>
+      <div class="stat"><span>Flottant</span><b class="${cls(a.floating)}">${smoney(a.floating)}</b></div>
+      <div class="stat"><span>Marge libre</span><b class="${a.available < 0 ? 'neg' : ''}">${money(a.available)}</b></div>
+    </div>
+    <div class="meter"><div class="mh"><span>Marge utilisée</span><span class="num ${warnMargin ? 'neg' : ''}">${money(a.margin)} · ${fmtN(usedPct, 0)} %</span></div>
+      <div class="bar ${warnMargin ? 'warn' : ''}"><i style="width:${Math.min(100, usedPct)}%"></i></div></div>
+    ${a.available < 0 ? '<div class="alert"><b>Marge libre négative.</b> Les positions ouvertes immobilisent plus que tes capitaux : risque d\'appel de marge, et le courtier refusera les nouveaux ordres.</div>' : ''}`;
+
+  // graphique
   const sym = S.symbols[epic];
-  const f = $('#fab');
-  f.classList.toggle('on', sym.enabled);
-  $('#fabIco').textContent = sym.enabled ? '■' : '▶';
-  $('#fabTxt').textContent = sym.enabled ? 'STOP' : 'START';
-  $('#modeChip').textContent = sym.cfg.mode === 'auto' ? 'AUTO HEDGE' : 'VOLATILE MARKET';
+  const q = sym.quote;
+  $('#chartH').innerHTML = `<div><b>${MK[epic].pair}</b><small>M1</small></div>
+    <div class="chips">${q ? `<span class="chip b">${fmtN(q.bid, 2)}</span><span class="chip a">${fmtN(q.ask, 2)}</span><span class="chip">Δ ${fmtN(q.ask - q.bid, 2)}</span>` : ''}</div>`;
+
+  renderRobot();
+  renderRadar();
+  renderNews();
+  const rows = feed.filter((e) => !e.epic || e.epic === epic).slice(-6).reverse();
+  $('#feedCard').innerHTML = `<div class="card-h"><h2>Flux en direct</h2><button class="link" data-go="journal">Tout voir</button></div>
+    <div class="feed">${rows.map(feedRow).join('') || '<div class="empty">En attente du premier signal…</div>'}</div>`;
+  chart.dirty = true;
 }
 
-function renderFeed() {
-  const rows = feed.filter((e) => !e.epic || e.epic === epic).slice(-14).reverse();
-  $('#feed').innerHTML = rows.map((e) => `<div class="fr ${esc(e.kind)}"><time>${hms(e.t)}</time><span>${esc(e.text)}</span></div>`).join('')
-    || '<div class="fr info"><time>--:--:--</time><span>En attente du premier signal…</span></div>';
-}
-
-function renderCalendar() {
-  const c = S.calendar;
-  const cd = $('#calCd');
-  if (c.block) {
-    cd.className = 'cal-cd block';
-    cd.textContent = `NEWS BLOCK ACTIVE · ${c.block.title}`;
-  } else if (c.next) {
-    const s = Math.max(0, Math.floor((c.next.time - Date.now()) / 1000));
-    cd.className = 'cal-cd';
-    cd.textContent = `Countdown News Block: ${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+function renderRobot() {
+  const s = S.symbols[epic];
+  const b = s.basket;
+  const c = s.cfg;
+  const n = b.layers.length;
+  const cells = Array.from({ length: c.maxLayers }, (_, i) => {
+    const l = b.layers[i];
+    const k = l ? (l.dir > 0 ? 'buy' : 'sell') : b.pending && i === n ? 'next' : '';
+    return `<i class="${k}">L${i + 1}</i>`;
+  }).join('');
+  const live = S.env === 'live' && S.broker === 'capital';
+  let btn;
+  let hint = '';
+  if (s.enabled) {
+    btn = '<button class="go stop" id="go">■ ARRÊTER LE ROBOT</button>';
+    hint = 'Les positions déjà ouvertes resteront gérées jusqu\'à leur clôture.';
+  } else if (S.broker === 'capital' && S.hedging === false) {
+    btn = '<button class="go lock" id="go">Activer d\'abord le mode couverture</button>';
+    hint = 'Obligatoire pour tenir achat et vente en même temps (Réglages).';
+  } else if (live && !S.global.liveArmed) {
+    btn = '<button class="go lock" id="go">Armer le trading réel pour démarrer</button>';
+    hint = 'Sécurité : à faire une fois dans Réglages.';
   } else {
-    cd.className = 'cal-cd';
-    cd.textContent = c.error ? 'Countdown News Block: indisponible' : 'Countdown News Block: aucune annonce majeure';
+    btn = `<button class="go" id="go">▶ DÉMARRER ${MK[epic].name.toUpperCase()}</button>`;
+    if (live) hint = 'Compte réel : les ordres engagent ton argent.';
   }
-  const ev = c.events.filter((e) => e.time > Date.now() - 30 * 60e3).slice(0, 3);
-  $('#calBody').innerHTML = ev.length
-    ? ev.map((e) => `<tr class="${e.impact}"><td>${esc(e.title)}</td><td>${esc(e.prev || '-')}</td><td>${esc(e.fcst || '-')}</td><td>${esc(e.act || '-')}</td></tr>`).join('')
-    : `<tr><td colspan="4" class="dim">${c.error ? esc(c.error) : 'Aucune annonce USD à venir'}</td></tr>`;
+  $('#robot').innerHTML = `
+    <div class="card-h"><h2>Robot ${MK[epic].name}</h2><span class="state ${s.enabled ? 'on' : ''}"><i class="dot ${s.enabled ? 'run' : ''}"></i>${s.enabled ? 'EN MARCHE' : 'ARRÊTÉ'}</span></div>
+    <div class="seg" data-quick="mode">
+      <button class="${c.mode === 'auto' ? 'on' : ''}" data-v="auto">Couverture auto</button>
+      <button class="${c.mode === 'volatile' ? 'on' : ''}" data-v="volatile">Marché volatil</button>
+    </div>
+    <div class="layers">${cells}</div>
+    <div class="kv">
+      <div><span>État</span><b>${PHASE[b.phase] || esc(b.phase)}</b></div>
+      <div><span>Flottant</span><b class="${cls(b.floating)}">${smoney(b.floating)}</b></div>
+      <div><span>Objectif ${TPM[c.tpMode] || ''}</span><b class="amber">+${money(b.target)}</b></div>
+    </div>
+    ${btn}${hint ? `<div class="hint">${hint}</div>` : ''}`;
 }
-setInterval(() => { if (S) renderCalendar(); }, 1000);
 
-function renderPositions() {
-  const ps = [...S.positions].sort((x, y) => y.time - x.time);
-  const robot = new Set(Object.values(S.symbols).flatMap((s) => s.basket.layers.map((l) => l.dealId)));
-  const body = $('#posBody');
-  if (!ps.length) { body.innerHTML = '<tr class="empty"><td colspan="11">Aucune position ouverte</td></tr>'; return; }
-  body.innerHTML = ps.map((p) => {
-    const t = new Date(p.time || Date.now());
-    const cur = p.dir > 0 ? p.bid : p.ask;
-    const q = S.symbols[p.epic]?.quote;
-    const now = Number.isFinite(cur) ? cur : q ? (p.dir > 0 ? q.bid : q.ask) : NaN;
-    return `<tr class="${p.dir > 0 ? 'buy' : 'sell'}">
-      <td class="sym">${esc((LABEL[p.epic] || p.epic).toLowerCase())}${robot.has(p.dealId) ? '' : ' <span class="dim">·ext</span>'}</td>
-      <td>${esc(String(p.dealId).slice(-8))}</td>
-      <td>${ymd(t)} ${hms(t)}</td>
-      <td>${p.dir > 0 ? 'buy' : 'sell'}</td>
-      <td class="r">${p.size}</td>
-      <td class="r">${num(p.level)}</td><td></td><td></td>
-      <td class="r">${num(now)}</td>
-      <td class="r ${p.upl >= 0 ? 'pos' : 'neg'}">${num(p.upl)}</td>
-      <td class="x" data-close="${esc(p.dealId)}">✕</td></tr>`;
+function renderRadar() {
+  const s = S.symbols[epic];
+  const i = s.ind || {};
+  const dir = s.basket.signal?.dir;
+  const sig = dir > 0 ? '<span class="pos">▲ ACHAT</span>' : dir < 0 ? '<span class="neg">▼ VENTE</span>' : '<span class="dim">ATTENTE</span>';
+  const g = (label, v, max, d = 1) => `<div class="gauge"><div class="gh"><span>${label}</span><b>${fmtN(v, d)}</b></div><div class="bar"><i style="width:${fin(v) ? Math.min(100, (v / max) * 100) : 0}%"></i></div></div>`;
+  $('#radar').innerHTML = `<h2>Radar</h2><div class="sig">${sig}</div>
+    ${g(`ADX (min ${s.cfg.adxMin})`, i.adx, 60)}${g('DI+', i.pdi, 60)}${g('DI−', i.ndi, 60)}`;
+}
+
+function countdown(t) {
+  const s = Math.max(0, Math.floor((t - Date.now()) / 1000));
+  const d = Math.floor(s / 86400);
+  const h = `${pad(Math.floor((s % 86400) / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+  return d ? `${d} j ${pad(Math.floor((s % 86400) / 3600))} h ${pad(Math.floor((s % 3600) / 60))}` : h;
+}
+function renderNews() {
+  const c = S.calendar;
+  const guard = S.symbols[epic].cfg.newsGuard;
+  let body;
+  if (c.block) body = `<div class="cd blk">BLOQUÉ</div><p>${esc(evTitle(c.block.title))}</p>`;
+  else if (c.next) body = `<div class="cd" data-cd="${c.next.time}">${countdown(c.next.time)}</div><p>${esc(evTitle(c.next.title))}</p>`;
+  else body = `<div class="cd dim">—</div><p>${c.error ? 'Calendrier indisponible' : 'Aucune annonce majeure à venir cette semaine'}</p>`;
+  $('#news').innerHTML = `<h2>Annonces ${guard ? '<span class="cyan" title="Garde active">●</span>' : '<span class="dim">· off</span>'}</h2>${body}`;
+}
+setInterval(() => { $$('[data-cd]').forEach((el) => { el.textContent = countdown(+el.dataset.cd); }); }, 1000);
+
+function feedRow(e) {
+  return `<div class="fr ${esc(e.kind)}"><time>${hms(e.t)}</time><span>${e.epic ? `<i class="tag">${MK[e.epic]?.short || e.epic}</i>` : ''}${esc(e.text)}</span></div>`;
+}
+
+// ---------------- Exposition ----------------
+function renderExposure() {
+  const ids = robotIds();
+  const all = [...S.positions].sort((x, y) => (y.time || 0) - (x.time || 0));
+  const list = all.filter((p) => ui.posFilter === 'all' || (ui.posFilter === 'bot' ? ids.has(p.dealId) : !ids.has(p.dealId)));
+  const nBot = all.filter((p) => ids.has(p.dealId)).length;
+  const byMk = Object.keys(MK).map((k) => {
+    const ps = all.filter((p) => p.epic === k);
+    const net = ps.reduce((a, p) => a + p.dir * p.size, 0);
+    const pl = ps.reduce((a, p) => a + p.upl, 0);
+    return `<div class="stat"><span>${MK[k].name} · ${ps.length} pos.</span><b class="${cls(pl)}">${smoney(pl)}</b><span>net ${net >= 0 ? '+' : ''}${fmtN(net, 2)}</span></div>`;
   }).join('');
+  const pl = all.reduce((a, p) => a + p.upl, 0);
+  const shown = ui.posMore ? list : list.slice(0, 30);
+  const baskets = Object.values(S.symbols).map(basketCard).join('');
+  $('#v-exposure').innerHTML = `
+    <div class="vh"><h1>Exposition</h1><span>${all.length} position(s)</span></div>
+    <div class="kpis"><div class="stat"><span>Total flottant</span><b class="${cls(pl)}">${smoney(pl)}</b></div>${byMk}</div>
+    <div class="sec">Paniers du robot</div>
+    ${baskets}
+    <div class="sec">Positions du compte</div>
+    <div class="filters" data-f="pos">
+      <button data-v="all" class="${ui.posFilter === 'all' ? 'on' : ''}">Toutes (${all.length})</button>
+      <button data-v="bot" class="${ui.posFilter === 'bot' ? 'on' : ''}">Robot (${nBot})</button>
+      <button data-v="ext" class="${ui.posFilter === 'ext' ? 'on' : ''}">Externes (${all.length - nBot})</button>
+    </div>
+    ${all.length - nBot > 0 ? '<div class="alert gold">Les positions <b>externes</b> n\'ont pas été ouvertes par AURUM X4 (autre robot ou trade manuel). Le robot ne les gère pas.</div>' : ''}
+    <div class="card"><div class="list">${shown.map((p) => posCard(p, ids.has(p.dealId))).join('') || '<div class="empty">Aucune position</div>'}</div>
+      ${list.length > shown.length ? `<button class="more" data-act="more">Afficher les ${list.length - shown.length} autres</button>` : ''}</div>`;
 }
 
-$('#posBody').addEventListener('click', async (e) => {
-  const id = e.target.closest('[data-close]')?.dataset.close;
-  if (!id) return;
-  if (!confirm(`Clôturer la position ${id} ?`)) return;
-  try { await api(`/api/positions/${encodeURIComponent(id)}/close`, {}); refresh(); toast('Position clôturée'); } catch (err) { toast(err.message, true); }
-});
-
-// ---------------- commandes ----------------
-$('#symSeg').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-epic]');
-  if (!b || b.dataset.epic === epic) return;
-  haptic();
-  epic = b.dataset.epic;
-  localStorage.setItem('aurum_epic', epic);
-  document.querySelectorAll('#symSeg button').forEach((x) => x.classList.toggle('on', x === b));
-  chart.scroll = 0;
-  loadCandles();
-  render();
-  if (sheetTab) renderSheet();
-});
-document.querySelectorAll('#symSeg button').forEach((x) => x.classList.toggle('on', x.dataset.epic === epic));
-
-$('#fab').addEventListener('click', async () => {
-  if (!S) return;
-  haptic();
-  const sym = S.symbols[epic];
-  const start = !sym.enabled;
-  if (start && S.env === 'live') {
-    if (!S.global.liveArmed) { toast('Compte RÉEL : arme d\'abord le trading réel dans Settings.', true); openSheet('settings'); return; }
-    if (!confirm(`Démarrer le robot ${LABEL[epic]} sur ton compte RÉEL Capital.com ?\n\nMode : ${sym.cfg.mode === 'auto' ? 'Couverture auto' : 'Marché volatil'}\nLot de base : ${sym.cfg.baseLot} · ${sym.cfg.maxLayers} couches max.\nPerte max. par panier : ${sym.cfg.maxBasketLossUsd} USD`)) return;
-  }
-  try { await api(`/api/bot/${epic}/${start ? 'start' : 'stop'}`, {}); refresh(); toast(start ? `Robot ${LABEL[epic]} démarré` : `Robot ${LABEL[epic]} arrêté`); } catch (err) { toast(err.message, true); }
-});
-$('#modeChip').addEventListener('click', () => openSheet('settings'));
-$('#panelHead').addEventListener('click', () => { $('#panel').classList.toggle('min'); chart.dirty = true; });
-
-// ---------------- feuilles ----------------
-const TITLES = { exposure: 'Exposition', history: 'Historique', journal: 'Journal', calendar: 'Calendrier économique', settings: 'Réglages' };
-$('#tabs').addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-tab]');
-  if (!b) return;
-  haptic();
-  if (b.dataset.tab === 'trade') closeSheet(); else openSheet(b.dataset.tab);
-});
-function setTab(t) { document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === t)); }
-function openSheet(tab) {
-  sheetTab = tab;
-  setTab(tab);
-  $('#sheetTitle').textContent = TITLES[tab];
-  $('#sheet').hidden = false;
-  $('#sheetBg').hidden = false;
-  renderSheet();
-}
-function closeSheet() {
-  sheetTab = null;
-  setTab('trade');
-  $('#sheet').hidden = true;
-  $('#sheetBg').hidden = true;
-}
-$('#sheetClose').addEventListener('click', closeSheet);
-$('#sheetBg').addEventListener('click', closeSheet);
-// glisser vers le bas pour fermer
-(() => {
-  let y0 = null;
-  const sh = $('#sheet');
-  sh.addEventListener('touchstart', (e) => { if ($('#sheetBody').scrollTop <= 0) y0 = e.touches[0].clientY; }, { passive: true });
-  sh.addEventListener('touchmove', (e) => { if (y0 !== null) { const dy = Math.max(0, e.touches[0].clientY - y0); sh.style.transform = `translateY(${dy}px)`; } }, { passive: true });
-  sh.addEventListener('touchend', (e) => {
-    if (y0 === null) return;
-    const dy = e.changedTouches[0].clientY - y0;
-    sh.style.transform = '';
-    y0 = null;
-    if (dy > 110) closeSheet();
-  });
-})();
-
-function renderSheet() {
-  if (!S || !sheetTab) return;
-  const body = $('#sheetBody');
-  const keep = body.scrollTop;
-  body.innerHTML = ({ exposure: sheetExposure, history: sheetHistory, journal: sheetJournal, calendar: sheetCalendar, settings: sheetSettings })[sheetTab]();
-  body.scrollTop = keep;
+function basketCard(s) {
+  const b = s.basket;
+  const net = b.layers.reduce((a, l) => a + l.dir * l.size, 0);
+  return `<div class="card">
+    <div class="card-h"><h2>${MK[s.epic].name} · ${PHASE[b.phase] || esc(b.phase)}</h2><span class="state ${s.enabled ? 'on' : ''}">${s.enabled ? 'EN MARCHE' : 'ARRÊTÉ'}</span></div>
+    <div class="kv" style="margin-top:0">
+      <div><span>Flottant</span><b class="${cls(b.floating)}">${smoney(b.floating)}</b></div>
+      <div><span>Objectif</span><b class="amber">+${money(b.target)}</b></div>
+      <div><span>Expo. nette</span><b>${net >= 0 ? '+' : ''}${fmtN(net, 2)}</b></div>
+      <div><span>Zone</span><b>${b.zone ? fmtN(b.zone, 2) : '—'}</b></div>
+      <div><span>Couches</span><b>${b.layers.length} / ${s.cfg.maxLayers}</b></div>
+      <div><span>Corrections</span><b>${b.fixes || 0}</b></div>
+    </div>
+    <div class="list">
+      ${b.layers.map((l) => `<div class="li"><div class="m"><b>L${l.layer} <span class="badge ${l.dir > 0 ? 'buy' : 'sell'}">${SIDE(l.dir)}</span> ${fmtN(l.size, l.size < 1 ? 2 : 0)}</b><small>à ${fmtN(l.level, 2)} · ${hms(l.time)}</small></div><div class="v dim">#${esc(String(l.dealId).slice(-6))}</div></div>`).join('')}
+      ${b.pending ? `<div class="li"><div class="m"><b class="amber">L${b.pending.layer} ${SIDE(b.pending.dir)} STOP ${fmtN(b.pending.size, b.pending.size < 1 ? 2 : 0)}</b><small>en attente à ${fmtN(b.pending.level, 2)}${b.pending.orderId ? ' · ordre chez le courtier' : ' · surveillance virtuelle'}</small></div><div class="v dim">Garde</div></div>` : ''}
+      ${!b.layers.length && !b.pending ? '<div class="empty" style="padding:8px 0 2px">Aucune couche ouverte</div>' : ''}
+    </div>
+    ${b.layers.length ? `<button class="btn red" style="margin-top:12px" data-act="closeall" data-epic="${s.epic}">Clôturer le panier ${MK[s.epic].name}</button>` : ''}
+  </div>`;
 }
 
-function sheetExposure() {
-  return Object.values(S.symbols).map((s) => {
-    const b = s.basket;
-    const net = b.layers.reduce((a, l) => a + l.dir * l.size, 0);
-    const phase = { idle: 'En veille', active: 'Panier actif', cooldown: 'Repos', opening: 'Ouverture…', closing: 'Clôture…' }[b.phase] || b.phase;
-    const sig = b.signal ? (b.signal.dir > 0 ? 'BUY' : b.signal.dir < 0 ? 'SELL' : 'WAIT') : '—';
-    return `<div class="grp"><h3>${LABEL[s.epic]} · ${s.enabled ? 'robot en marche' : 'robot arrêté'}</h3>
-      <div class="kpis">
-        <div class="kpi"><span>État</span><b>${phase}</b></div>
-        <div class="kpi"><span>Flottant</span><b class="${b.floating >= 0 ? 'pos' : 'neg'}">${sign(b.floating)}</b></div>
-        <div class="kpi"><span>Objectif</span><b class="amber">+${num(b.target)}</b></div>
-        <div class="kpi"><span>Expo. nette</span><b>${sign(net, 2)}</b></div>
-        <div class="kpi"><span>Zone</span><b>${b.zone ? num(b.zone) : '—'}</b></div>
-        <div class="kpi"><span>Signal</span><b>${sig}</b></div>
-        <div class="kpi"><span>ADX</span><b>${num(s.ind?.adx, 1)}</b></div>
-        <div class="kpi"><span>DI+ / DI-</span><b>${num(s.ind?.pdi, 1)}/${num(s.ind?.ndi, 1)}</b></div>
-        <div class="kpi"><span>ATR</span><b>${num(s.ind?.atr)}</b></div>
-      </div>
-      <div class="card list" style="margin-top:8px">
-        ${b.layers.map((l) => `<div class="li"><div><b>L${l.layer} ${l.dir > 0 ? 'BUY' : 'SELL'} ${l.size}</b><div class="t">@ ${num(l.level)} · ${hms(l.time)}</div></div><div class="dim">#${esc(String(l.dealId).slice(-8))}</div></div>`).join('')}
-        ${b.pending ? `<div class="li"><div><b class="amber">L${b.pending.layer} ${b.pending.dir > 0 ? 'BUY' : 'SELL'} STOP ${b.pending.size}</b><div class="t">en attente @ ${num(b.pending.level)}</div></div><div class="dim">Layer-Guard</div></div>` : ''}
-        ${!b.layers.length && !b.pending ? '<div class="li"><div class="dim">Aucune couche ouverte</div></div>' : ''}
-      </div>
-      ${b.layers.length ? `<button class="btn red" style="margin-top:10px" data-act="closeall" data-epic="${s.epic}">Clôturer le panier ${LABEL[s.epic]}</button>` : ''}
-    </div>`;
-  }).join('');
+function posCard(p, mine) {
+  const q = S.symbols[p.epic]?.quote;
+  const now = fin(p.dir > 0 ? p.bid : p.ask) ? (p.dir > 0 ? p.bid : p.ask) : q ? (p.dir > 0 ? q.bid : q.ask) : NaN;
+  return `<div class="pcard">
+    <i class="side ${p.dir > 0 ? '' : 'sell'}"></i>
+    <div class="m" style="flex:1;min-width:0"><b>${MK[p.epic]?.name || esc(p.epic)} <span class="badge ${p.dir > 0 ? 'buy' : 'sell'}">${SIDE(p.dir)}</span> ${fmtN(p.size, p.size < 1 ? 2 : 0)} <span class="badge ${mine ? 'bot' : 'ext'}">${mine ? 'ROBOT' : 'EXTERNE'}</span></b>
+      <small class="num">${fmtN(p.level, 2)} → ${fmtN(now, 2)} · ${p.time ? `${dmy(p.time)} ${hm(p.time)}` : ''}</small></div>
+    <div class="v ${cls(p.upl)}">${smoney(p.upl)}</div>
+    <button class="xbtn" data-close="${esc(p.dealId)}" aria-label="Clôturer">✕</button>
+  </div>`;
 }
 
-function sheetHistory() {
+// ---------------- Historique ----------------
+function renderHistory() {
   const h = S.history;
   const wins = h.filter((x) => x.profit > 0).length;
   const total = h.reduce((a, x) => a + x.profit, 0);
-  return `<div class="kpis">
-      <div class="kpi"><span>Paniers</span><b>${h.length}</b></div>
-      <div class="kpi"><span>Gagnants</span><b>${h.length ? Math.round((wins / h.length) * 100) : 0}%</b></div>
-      <div class="kpi"><span>Total</span><b class="${total >= 0 ? 'pos' : 'neg'}">${sign(total)}</b></div>
+  const best = h.length ? Math.max(...h.map((x) => x.profit)) : NaN;
+  $('#v-history').innerHTML = `
+    <div class="vh"><h1>Historique</h1><span>paniers clôturés</span></div>
+    <div class="kpis">
+      <div class="stat"><span>Paniers</span><b>${h.length}</b></div>
+      <div class="stat"><span>Réussite</span><b>${h.length ? Math.round((wins / h.length) * 100) : 0} %</b></div>
+      <div class="stat"><span>Résultat</span><b class="${cls(total)}">${smoney(total)}</b></div>
     </div>
-    <div class="grp"><h3>Paniers clôturés</h3><div class="card list">
-      ${h.map((x) => `<div class="li"><div><b>${LABEL[x.epic]} · ${x.layers} couche(s)</b><div class="t">${ymd(x.t)} ${hms(x.t)} · ${({ tp: 'objectif', maxloss: 'perte max.', manual: 'manuel' })[x.reason] || x.reason}</div></div><b class="${x.profit >= 0 ? 'pos' : 'neg'}">${sign(x.profit)}</b></div>`).join('') || '<div class="li dim">Aucun panier clôturé pour l\'instant</div>'}
+    <div class="kpis">
+      <div class="stat"><span>Aujourd'hui</span><b class="${cls(S.todayPnl)}">${smoney(S.todayPnl)}</b></div>
+      <div class="stat"><span>Gagnants</span><b class="pos">${wins}</b></div>
+      <div class="stat"><span>Meilleur</span><b class="pos">${fin(best) ? smoney(best) : '—'}</b></div>
+    </div>
+    <div class="card"><div class="list">
+      ${[...h].reverse().map((x) => `<div class="li"><div class="m"><b>${MK[x.epic]?.name || esc(x.epic)} · ${x.layers} couche(s)</b><small>${dmy(x.t)} ${hm(x.t)} · ${REASON[x.reason] || esc(x.reason)}</small></div><div class="v ${cls(x.profit)}">${smoney(x.profit)}</div></div>`).join('')
+        || '<div class="empty">Aucun panier clôturé pour l\'instant.<br>Les résultats du robot s\'afficheront ici.</div>'}
     </div></div>`;
 }
 
-function sheetJournal() {
-  return feed.slice(-200).reverse().map((e) => `<div class="jr"><time>${hms(e.t)}</time>${e.epic ? `<b>${LABEL[e.epic]}</b> ` : ''}${esc(e.text)}</div>`).join('') || '<div class="note">Journal vide.</div>';
+// ---------------- Journal ----------------
+const JF = { all: () => true, GOLD: (e) => e.epic === 'GOLD', BTCUSD: (e) => e.epic === 'BTCUSD', order: (e) => ['order', 'tp', 'stop', 'zone', 'guard'].includes(e.kind), alert: (e) => ['warn', 'error', 'news', 'stop'].includes(e.kind) };
+function renderJournal() {
+  const rows = feed.filter(JF[ui.jFilter]).slice(-200).reverse();
+  const f = (k, t) => `<button data-v="${k}" class="${ui.jFilter === k ? 'on' : ''}">${t}</button>`;
+  $('#v-journal').innerHTML = `
+    <div class="vh"><h1>Journal</h1><span>${feed.length} évènement(s)</span></div>
+    <div class="filters" data-f="j">${f('all', 'Tout')}${f('GOLD', 'Or')}${f('BTCUSD', 'Bitcoin')}${f('order', 'Ordres')}${f('alert', 'Alertes')}</div>
+    <div class="card"><div class="feed">${rows.map(feedRow).join('') || '<div class="empty">Rien à afficher</div>'}</div></div>`;
 }
 
-function sheetCalendar() {
+// ---------------- Calendrier ----------------
+function renderCalendar() {
   const c = S.calendar;
-  const fmt = (t) => new Date(t).toLocaleString('fr-FR', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-  return `${c.error ? `<div class="warnbox">${esc(c.error)}</div>` : ''}
-    <div class="note">Le <b>High Impact Guard</b> bloque toute nouvelle entrée ${S.global.newsBefore} min avant et ${S.global.newsAfter} min après chaque annonce USD à fort impact (carré rouge). Les paniers déjà ouverts continuent d'être gérés.</div>
-    <div class="card list">${c.events.map((e) => `<div class="li"><div><b>${e.impact === 'high' ? '🟥' : '🟧'} ${esc(e.title)}</b><div class="t">${fmt(e.time)} · préc. ${esc(e.prev || '-')} · prév. ${esc(e.fcst || '-')} · réel ${esc(e.act || '-')}</div></div></div>`).join('') || '<div class="li dim">Aucune annonce à venir</div>'}</div>`;
+  const g = S.global;
+  let last = '';
+  const rows = c.events.map((e) => {
+    const d = dayName(e.time);
+    const head = d !== last ? `<div class="day-h">${d}</div>` : '';
+    last = d;
+    const past = e.time < Date.now() - 30 * 60e3;
+    return `${head}<div class="li ev${past ? ' past' : ''}"><span class="ev-time">${hm(e.time)}</span><div class="m"><b>${esc(evTitle(e.title))} <span class="badge ${e.impact === 'high' ? 'hi' : 'md'}">${e.impact === 'high' ? 'FORT' : 'MOYEN'}</span></b>
+      <small>précédent ${esc(e.prev || '—')} · prévu ${esc(e.fcst || '—')} · réel ${esc(e.act || '—')}</small></div></div>`;
+  }).join('');
+  $('#v-calendar').innerHTML = `
+    <div class="vh"><h1>Calendrier</h1><span>annonces USD</span></div>
+    <div class="card mini" style="padding:16px">
+      <h2>${c.block ? 'Entrées bloquées' : 'Prochaine annonce majeure'}</h2>
+      ${c.block ? `<div class="cd blk">BLOQUÉ</div><p>${esc(evTitle(c.block.title))}</p>` : c.next ? `<div class="cd" data-cd="${c.next.time}">${countdown(c.next.time)}</div><p>${esc(evTitle(c.next.title))} · ${dayName(c.next.time)} à ${hm(c.next.time)}</p>` : '<div class="cd dim">—</div><p>Aucune annonce à fort impact d\'ici la fin de la semaine.</p>'}
+    </div>
+    ${c.error ? `<div class="alert">Calendrier indisponible : ${esc(c.error)}</div>` : ''}
+    <div class="alert info">La <b>garde des annonces</b> bloque toute nouvelle entrée ${g.newsBefore} min avant et ${g.newsAfter} min après chaque annonce USD à <b>fort</b> impact. Les paniers déjà ouverts restent gérés.</div>
+    <div class="card"><div class="list">${rows || '<div class="empty">Aucune annonce cette semaine</div>'}</div></div>`;
 }
 
-function field(k, label, v, step = 'any', hint = '') {
-  return `<div class="it"><label>${label}${hint ? `<small>${hint}</small>` : ''}</label><input type="number" inputmode="decimal" step="${step}" data-cfg="${k}" value="${v}"></div>`;
+// ---------------- Réglages ----------------
+function field(k, label, v, step = 'any', hint = '', attr = 'data-cfg') {
+  return `<div class="it"><label>${label}${hint ? `<small>${hint}</small>` : ''}</label><input type="number" inputmode="decimal" step="${step}" ${attr}="${k}" value="${esc(v)}"></div>`;
 }
-function toggle(k, label, v, hint = '', attr = 'data-cfg') {
-  return `<div class="it"><label>${label}${hint ? `<small>${hint}</small>` : ''}</label><label class="sw"><input type="checkbox" ${attr}="${k}" ${v ? 'checked' : ''}><span></span></label></div>`;
+function toggle(k, label, v, hint = '') {
+  return `<div class="it"><label>${label}${hint ? `<small>${hint}</small>` : ''}</label><label class="sw"><input type="checkbox" data-cfg="${k}" ${v ? 'checked' : ''}><span></span></label></div>`;
+}
+function seg(k, opts, v) {
+  return `<div class="seg" data-seg="${k}">${opts.map(([val, t]) => `<button class="${v === val ? 'on' : ''}" data-v="${val}">${t}</button>`).join('')}</div>`;
 }
 
-function sheetSettings() {
+function renderSettings() {
   const s = S.symbols[epic];
   const c = s.cfg;
   const g = S.global;
   const live = S.env === 'live';
-  let acct = '';
-  if (S.broker === 'sim') acct = '<div class="okbox"><b>Mode SIMULATION</b> : prix réels, ordres fictifs, solde virtuel. Pour relier ton compte Capital.com, renseigne les variables CAPITAL_* sur le serveur (voir README).</div>';
-  else if (live) acct = `<div class="warnbox"><b>Compte RÉEL Capital.com</b> — les ordres engagent ton argent. Une stratégie de couverture à lots croissants peut perdre vite : garde la perte max. par panier et la perte journalière basses.<br><br>Trading réel : <b>${g.liveArmed ? 'ARMÉ' : 'désarmé'}</b></div>
-    <button class="btn ${g.liveArmed ? 'ghost' : 'red'}" style="margin-top:8px" data-act="${g.liveArmed ? 'disarm' : 'arm'}">${g.liveArmed ? 'Désarmer le trading réel' : 'Armer le trading réel'}</button>`;
-  else acct = '<div class="okbox"><b>Compte DÉMO Capital.com</b> : ordres réels sur argent fictif. Passe CAPITAL_ENV=live sur le serveur pour le compte réel.</div>';
-  const lic = '<div class="okbox"><b>◆ AURUM X4 LIFETIME</b> — toutes les fonctionnalités et stratégies sont débloquées : or + bitcoin, Couverture auto + Marché volatil, compte réel.</div>';
-  return `
-    <div class="grp"><h3>Licence</h3>${lic}</div>
-    <div class="grp"><h3>Compte</h3>${acct}
-      ${S.broker === 'capital' ? `<div class="card" style="margin-top:8px"><div class="it"><label>Mode couverture (hedging)<small>Obligatoire : positions achat et vente simultanées</small></label>${S.hedging ? '<b class="pos">Activé</b>' : '<button class="btn gold" style="width:auto;padding:8px 12px;font-size:13px" data-act="hedge">Activer</button>'}</div></div>` : ''}
+  const C = cur();
+  let acct;
+  if (S.broker === 'sim') acct = '<div class="alert gold"><b>Mode simulation</b> : prix réels, ordres fictifs, solde virtuel. Renseigne les variables CAPITAL_* sur Vercel pour relier ton compte Capital.com.</div>';
+  else if (live) acct = `<div class="alert"><b>Compte RÉEL Capital.com</b> — les ordres engagent ton argent. Une stratégie de couverture à lots croissants peut perdre vite : garde des pertes max. basses.</div>`;
+  else acct = '<div class="alert info"><b>Compte DÉMO Capital.com</b> : vrais ordres, argent fictif.</div>';
+  $('#v-settings').innerHTML = `
+    <div class="vh"><h1>Réglages</h1><span>${MK[epic].name}</span></div>
+    <div class="mkts">${Object.keys(MK).map((k) => `<button class="mkt${k === epic ? ' on' : ''}" data-epic="${k}"><div class="t"><b>${MK[k].name}</b><span>${MK[k].pair}</span></div><div class="s">${MODE[S.symbols[k].cfg.mode]}</div></button>`).join('')}</div>
+
+    <div class="sec">Compte</div>
+    ${acct}
+    <div class="card set">
+      <div class="it"><label>Compte<small>${esc(S.account.name || '—')} · ${esc(C)}</small></label><b class="${S.broker === 'sim' ? 'gold' : live ? 'neg' : 'cyan'}">${S.broker === 'sim' ? 'SIMULATION' : live ? 'RÉEL' : 'DÉMO'}</b></div>
+      ${S.broker === 'capital' ? `<div class="it"><label>Mode couverture<small>Achat et vente simultanés sur un même marché</small></label>${S.hedging ? '<b class="pos">Activé</b>' : '<button class="btn glow sm" data-act="hedge">Activer</button>'}</div>` : ''}
+      ${live ? `<div class="it"><label>Trading réel<small>${g.liveArmed ? 'Le robot peut passer des ordres réels' : 'Sécurité : aucun ordre réel tant que désarmé'}</small></label>${g.liveArmed ? '<button class="btn sm" data-act="disarm">Désarmer</button>' : '<button class="btn red sm" data-act="arm">Armer</button>'}</div>` : ''}
+      <div class="it"><label>Édition<small>Toutes les fonctions et stratégies débloquées</small></label><b class="gold">À VIE</b></div>
     </div>
 
-    <div class="grp"><h3>Stratégie ${LABEL[epic]}</h3><div class="card">
-      <div class="it"><label>Mode</label><div class="seg" data-seg="mode">
-        <button class="${c.mode === 'auto' ? 'on' : ''}" data-v="auto">Couverture auto</button>
-        <button class="${c.mode === 'volatile' ? 'on' : ''}" data-v="volatile">Marché volatil</button></div></div>
-      <div class="it"><label>Objectif<small>FIXED : montant fixe · SCALED : × couches</small></label><div class="seg" data-seg="tpMode">
-        <button class="${c.tpMode === 'FIXED' ? 'on' : ''}" data-v="FIXED">FIXED</button>
-        <button class="${c.tpMode === 'SCALED' ? 'on' : ''}" data-v="SCALED">SCALED</button></div></div>
-      ${field('tpUsd', `Objectif du panier (${S.account.currency || 'USD'})`, c.tpUsd)}
-      ${field('baseLot', 'Lot de base (L1)', c.baseLot, '0.01')}
-      ${field('lotMult', 'Multiplicateur de lot', c.lotMult, '0.1', 'Lot couche n = lot × mult^(n-1)')}
-      ${field('maxLayers', 'Couches max.', c.maxLayers, '1')}
-      ${field('maxLot', 'Lot max. par couche', c.maxLot, '0.01')}
-    </div></div>
+    <div class="sec">Stratégie ${MK[epic].name}</div>
+    <div class="card set">
+      <div class="it col"><label>Mode</label>${seg('mode', [['auto', 'Couverture auto'], ['volatile', 'Marché volatil']], c.mode)}</div>
+      <div class="it col"><label>Objectif<small>Fixe : montant fixe · Progressif : × couches</small></label>${seg('tpMode', [['FIXED', 'Fixe'], ['SCALED', 'Progressif']], c.tpMode)}</div>
+      ${field('tpUsd', `Objectif du panier (${C})`, c.tpUsd)}
+      ${field('baseLot', 'Lot de départ (L1)', c.baseLot, '0.01')}
+      ${field('lotMult', 'Multiplicateur de lot', c.lotMult, '0.1', 'Couche n = lot × mult^(n−1)')}
+      ${field('maxLayers', 'Couches maximum', c.maxLayers, '1')}
+      ${field('maxLot', 'Lot maximum par couche', c.maxLot, '0.01')}
+    </div>
 
-    <div class="grp"><h3>Radar de signal & zone</h3><div class="card">
-      ${field('adxMin', 'ADX minimum', c.adxMin, '0.5')}
-      ${field('diGap', 'Écart DI+/DI- min.', c.diGap, '0.5')}
-      ${toggle('emaFilter', 'Filtre EMA 50', c.emaFilter, 'Entrer seulement dans le sens de la tendance')}
-      ${field('zoneAtr', 'Zone = ATR ×', c.zoneAtr, '0.1')}
-      ${field('minZone', 'Zone min. (prix)', c.minZone)}
-      ${field('maxZone', 'Zone max. (prix)', c.maxZone)}
+    <div class="sec">Radar et zone</div>
+    <div class="card set">
+      ${field('adxMin', 'ADX minimum', c.adxMin, '0.5', 'Force de tendance requise')}
+      ${field('diGap', 'Écart DI+ / DI− minimum', c.diGap, '0.5')}
+      ${toggle('emaFilter', 'Filtre de tendance EMA 50', c.emaFilter, 'N\'entrer que dans le sens de la tendance')}
+      ${field('zoneAtr', 'Largeur de zone (× ATR)', c.zoneAtr, '0.1')}
+      ${field('minZone', 'Zone minimum (prix)', c.minZone)}
+      ${field('maxZone', 'Zone maximum (prix)', c.maxZone)}
       ${toggle('zoneAdaptive', 'Zone adaptative', c.zoneAdaptive, 'La couverture L2 suit la volatilité')}
-      ${field('maxSpread', 'Spread max. à l\'entrée', c.maxSpread)}
-      ${field('cooldownSec', 'Repos entre paniers (s)', c.cooldownSec, '1')}
-    </div></div>
+      ${field('maxSpread', 'Écart achat/vente max. à l\'entrée', c.maxSpread)}
+      ${field('cooldownSec', 'Pause entre deux paniers (s)', c.cooldownSec, '1')}
+    </div>
 
-    <div class="grp"><h3>Protection</h3><div class="card">
-      ${field('maxBasketLossUsd', `Perte max. par panier (${S.account.currency || 'USD'})`, c.maxBasketLossUsd, '1', 'Clôture forcée de tout le panier')}
-      ${toggle('newsGuard', 'High Impact Guard', c.newsGuard, 'Pas d\'entrée autour des annonces USD majeures')}
-      <div class="it"><label>Perte journalière max. (${S.account.currency || 'USD'})<small>Plus de nouveau panier ce jour-là</small></label><input type="number" inputmode="decimal" data-glob="dailyLossUsd" value="${g.dailyLossUsd}"></div>
-      <div class="it"><label>Blocage avant annonce (min)</label><input type="number" inputmode="numeric" data-glob="newsBefore" value="${g.newsBefore}"></div>
-      <div class="it"><label>Blocage après annonce (min)</label><input type="number" inputmode="numeric" data-glob="newsAfter" value="${g.newsAfter}"></div>
-      ${g.halted ? '<div class="it"><label class="neg">Arrêt journalier actif</label><button class="btn ghost" style="width:auto;padding:8px 12px;font-size:13px" data-act="unhalt">Lever</button></div>' : ''}
-    </div></div>
+    <div class="sec">Protection</div>
+    <div class="card set">
+      ${field('maxBasketLossUsd', `Perte max. par panier (${C})`, c.maxBasketLossUsd, '1', 'Clôture forcée de tout le panier')}
+      ${toggle('newsGuard', 'Garde des annonces', c.newsGuard, 'Aucune entrée autour des annonces USD majeures')}
+      ${field('dailyLossUsd', `Perte max. par jour (${C})`, g.dailyLossUsd, '1', 'Plus de nouveau panier ce jour-là', 'data-glob')}
+      ${field('newsBefore', 'Blocage avant annonce (min)', g.newsBefore, '1', '', 'data-glob')}
+      ${field('newsAfter', 'Blocage après annonce (min)', g.newsAfter, '1', '', 'data-glob')}
+      ${g.halted ? '<div class="it"><label class="neg">Arrêt journalier actif</label><button class="btn sm" data-act="unhalt">Lever</button></div>' : ''}
+    </div>
 
-    <div class="grp">
-      ${s.basket.layers.length ? `<button class="btn red" data-act="closeall" data-epic="${epic}">Clôturer le panier ${LABEL[epic]}</button>` : ''}
-      ${token ? '<button class="btn ghost" data-act="logout">Se déconnecter</button>' : ''}
-      <div class="note">Les gains passés ou affichés dans les vidéos ne garantissent rien. Ce robot peut perdre de l'argent ; teste-le d'abord en simulation puis en démo.</div>
-    </div>`;
+    ${s.basket.layers.length ? `<button class="btn red" data-act="closeall" data-epic="${epic}">Clôturer le panier ${MK[epic].name}</button>` : ''}
+    ${token ? '<button class="btn" data-act="logout">Se déconnecter</button>' : ''}
+    <div class="note">Les gains passés ou montrés dans des vidéos ne garantissent rien. Ce robot peut perdre de l'argent : teste d'abord en démo, avec de petits lots.</div>`;
 }
 
-$('#sheetBody').addEventListener('change', async (e) => {
+// ---------------- navigation ----------------
+const scrollPos = {};
+function go(v) {
+  if (v === view) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  scrollPos[view] = window.scrollY;
+  view = v;
+  $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  $$('.view').forEach((el) => { el.hidden = el.id !== `v-${v}`; });
+  forceSettings = true;
+  render();
+  if (v === 'home') { chart.resize(); loadCandles(); }
+  window.scrollTo(0, scrollPos[v] || 0);
+}
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-view]'); if (b) { haptic(); go(b.dataset.view); } });
+
+function setEpic(k) {
+  if (k === epic) return;
+  haptic();
+  epic = k;
+  localStorage.setItem('aurum_epic', epic);
+  chart.scroll = 0;
+  forceSettings = true;
+  loadCandles();
+  render();
+}
+
+// Délégation des actions sur toute l'application.
+document.addEventListener('click', async (e) => {
   const t = e.target;
-  try {
-    if (t.dataset.cfg) {
-      const v = t.type === 'checkbox' ? t.checked : t.value;
-      await api(`/api/bot/${epic}/config`, { [t.dataset.cfg]: v });
-      toast('Réglage enregistré');
-    } else if (t.dataset.glob) {
-      await api('/api/global', { [t.dataset.glob]: t.value });
-      toast('Réglage enregistré');
-    }
-  } catch (err) { toast(err.message, true); }
+  const mk = t.closest('.mkt[data-epic]');
+  if (mk) return setEpic(mk.dataset.epic);
+  const goBtn = t.closest('[data-go]');
+  if (goBtn) return go(goBtn.dataset.go);
+  const filt = t.closest('.filters button');
+  if (filt) {
+    const f = filt.parentElement.dataset.f;
+    if (f === 'pos') { ui.posFilter = filt.dataset.v; ui.posMore = false; } else ui.jFilter = filt.dataset.v;
+    haptic();
+    return render();
+  }
+  const close = t.closest('[data-close]');
+  if (close) return closePos(close.dataset.close);
+  if (t.closest('#go')) return startStop();
+  const quick = t.closest('[data-quick] button, [data-seg] button');
+  if (quick) {
+    const k = quick.parentElement.dataset.quick || quick.parentElement.dataset.seg;
+    if (quick.classList.contains('on')) return;
+    haptic();
+    try {
+      await api(`/api/bot/${epic}/config`, { [k]: quick.dataset.v });
+      await refresh(true);
+      toast(k === 'mode' ? `Mode ${MODE[quick.dataset.v]}` : 'Réglage enregistré');
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
+  const act = t.closest('[data-act]');
+  if (act) return doAct(act);
 });
 
-$('#sheetBody').addEventListener('click', async (e) => {
-  const segBtn = e.target.closest('[data-seg] button');
-  const act = e.target.closest('[data-act]');
+async function closePos(id) {
+  const p = S.positions.find((x) => x.dealId === id);
+  const mine = robotIds().has(id);
+  const what = p ? `${MK[p.epic]?.name || p.epic} ${SIDE(p.dir)} ${p.size} (${smoney(p.upl)})` : id;
+  if (!confirm(`Clôturer la position ${what} ?${mine ? '' : '\n\nAttention : position EXTERNE, ouverte hors d\'AURUM X4.'}`)) return;
+  try { await api(`/api/positions/${encodeURIComponent(id)}/close`, {}); toast('Position clôturée'); refresh(); } catch (err) { toast(err.message, true); }
+}
+
+async function startStop() {
+  const s = S.symbols[epic];
+  const start = !s.enabled;
+  haptic();
+  if (start && S.broker === 'capital' && S.hedging === false) { toast('Active d\'abord le mode couverture dans Réglages.', true); return go('settings'); }
+  if (start && S.env === 'live' && S.broker === 'capital') {
+    if (!S.global.liveArmed) { toast('Compte réel : arme d\'abord le trading réel dans Réglages.', true); return go('settings'); }
+    if (!confirm(`Démarrer le robot ${MK[epic].name} sur ton compte RÉEL ?\n\nMode : ${MODE[s.cfg.mode]}\nLot de départ : ${s.cfg.baseLot} · ${s.cfg.maxLayers} couches max.\nPerte max. par panier : ${money(s.cfg.maxBasketLossUsd, 0)}`)) return;
+  }
   try {
-    if (segBtn) {
-      haptic();
-      const k = segBtn.parentElement.dataset.seg;
-      await api(`/api/bot/${epic}/config`, { [k]: segBtn.dataset.v });
-      await refresh();
-      setTimeout(renderSheet, 50);
-      toast(k === 'mode' ? `Mode ${segBtn.textContent}` : 'Réglage enregistré');
-      return;
-    }
-    if (!act) return;
-    haptic();
-    const a = act.dataset.act;
+    await api(`/api/bot/${epic}/${start ? 'start' : 'stop'}`, {});
+    toast(start ? `Robot ${MK[epic].name} démarré` : `Robot ${MK[epic].name} arrêté`);
+    refresh(true);
+  } catch (err) { toast(err.message, true); }
+}
+
+async function doAct(el) {
+  const a = el.dataset.act;
+  haptic();
+  try {
+    if (a === 'more') { ui.posMore = true; return render(); }
     if (a === 'closeall') {
-      if (!confirm(`Clôturer toutes les couches du panier ${LABEL[act.dataset.epic]} ?`)) return;
-      await api(`/api/bot/${act.dataset.epic}/closeall`, {});
+      if (!confirm(`Clôturer toutes les couches du panier ${MK[el.dataset.epic].name} ?`)) return;
+      await api(`/api/bot/${el.dataset.epic}/closeall`, {});
       toast('Panier clôturé');
     } else if (a === 'arm') {
       const w = prompt('Trading RÉEL : les ordres utiliseront ton argent.\nTape REEL pour confirmer.');
@@ -489,28 +626,43 @@ $('#sheetBody').addEventListener('click', async (e) => {
       await api('/api/global', { liveArmed: false });
       toast('Trading réel désarmé');
     } else if (a === 'hedge') {
-      if (!confirm('Activer le mode couverture (hedging) sur ton compte Capital.com ?')) return;
-      await api('/api/hedging/enable', {});
-      toast('Mode couverture activé');
+      if (!confirm('Activer le mode couverture sur ton compte Capital.com ?')) return;
+      const r = await api('/api/hedging/enable', {});
+      toast(r.hedging === false ? 'Capital.com a refusé : mode couverture toujours désactivé' : 'Mode couverture activé', r.hedging === false);
     } else if (a === 'unhalt') {
       await api('/api/global', { resetHalt: true });
+      toast('Arrêt journalier levé');
     } else if (a === 'logout') {
       localStorage.removeItem('aurum_token');
       token = '';
-      closeSheet();
       showLogin();
       return;
     }
-    await refresh();
-    setTimeout(renderSheet, 100);
+    await refresh(true);
   } catch (err) { toast(err.message, true); }
+}
+
+// Champs numériques et interrupteurs des réglages.
+$('#v-settings').addEventListener('change', async (e) => {
+  const t = e.target;
+  try {
+    if (t.dataset.cfg) {
+      await api(`/api/bot/${epic}/config`, { [t.dataset.cfg]: t.type === 'checkbox' ? t.checked : t.value });
+      toast('Réglage enregistré');
+    } else if (t.dataset.glob) {
+      await api('/api/global', { [t.dataset.glob]: t.value });
+      toast('Réglage enregistré');
+    }
+    refresh();
+  } catch (err) { toast(err.message, true); refresh(true); }
 });
 
 // ---------------- graphique (canvas haute définition) ----------------
 const chart = {
-  cv: $('#chart'), dirty: true, scroll: 0, spacing: 9,
+  cv: $('#chart'), dirty: true, scroll: 0, spacing: 8,
   resize() {
     const r = this.cv.getBoundingClientRect();
+    if (!r.width) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     this.w = r.width; this.h = r.height; this.dpr = dpr;
     this.cv.width = Math.round(r.width * dpr);
@@ -518,7 +670,7 @@ const chart = {
     this.dirty = true;
   },
 };
-new ResizeObserver(() => chart.resize()).observe($('#chartWrap'));
+new ResizeObserver(() => chart.resize()).observe($('#chartBox'));
 
 function niceStep(range, target) {
   const raw = range / target;
@@ -526,97 +678,97 @@ function niceStep(range, target) {
   const m = raw / p;
   return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p;
 }
+const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
 function drawChart() {
   const { cv, w, h, dpr } = chart;
-  if (!w || !S) return;
+  if (!w || !S || view !== 'home') return;
   const ctx = cv.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const AX = 58, TB = 18, top = 18;
+  const AX = 62, TB = 20, top = 10;
   const pw = w - AX, ph = h - TB - top;
   const sym = S.symbols[epic];
   const cs = candles[epic];
-  const dec = 2;
-  ctx.fillStyle = '#0a0d17';
-  ctx.fillRect(0, 0, w, h);
-  if (!cs.length) return;
-
+  if (!cs.length) {
+    ctx.fillStyle = '#5b6584'; ctx.font = '13px -apple-system, system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('Chargement du graphique…', w / 2, h / 2); ctx.textAlign = 'left';
+    return;
+  }
   const sp = chart.spacing;
   const count = Math.floor((pw - sp * 4) / sp);
   const end = Math.max(1, cs.length - Math.round(chart.scroll));
   const vis = cs.slice(Math.max(0, end - count), end);
   let lo = Math.min(...vis.map((c) => c.l)), hi = Math.max(...vis.map((c) => c.h));
-  const extra = [];
   const b = sym.basket;
-  b.layers.forEach((l) => extra.push(l.level));
+  const extra = b.layers.map((l) => l.level);
   if (b.pending) extra.push(b.pending.level);
   const span0 = hi - lo || 1;
   for (const v of extra) if (v > lo - span0 * 2 && v < hi + span0 * 2) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-  const padP = (hi - lo || 1) * 0.1;
+  const padP = (hi - lo || 1) * 0.12;
   lo -= padP; hi += padP;
   const Y = (p) => top + ((hi - p) / (hi - lo)) * ph;
   const X = (i) => pw - sp * 3 - (vis.length - 1 - i) * sp;
 
-  // grille + axe des prix
-  const step = niceStep(hi - lo, Math.max(4, ph / 52));
-  ctx.font = '10px ui-monospace, Menlo, monospace';
+  // aire lumineuse sous les clôtures
+  const grad = ctx.createLinearGradient(0, top, 0, h - TB);
+  grad.addColorStop(0, 'rgba(61,224,255,.16)'); grad.addColorStop(1, 'rgba(61,224,255,0)');
+  ctx.beginPath();
+  vis.forEach((c, i) => { const x = X(i), y = Y(c.c); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+  ctx.lineTo(X(vis.length - 1), h - TB); ctx.lineTo(X(0), h - TB); ctx.closePath();
+  ctx.fillStyle = grad; ctx.fill();
+
+  // grille et axe des prix
+  const step = niceStep(hi - lo, Math.max(4, ph / 48));
+  ctx.font = '10.5px ui-monospace, "SF Mono", Menlo, monospace';
   ctx.textBaseline = 'middle';
   for (let p = Math.ceil(lo / step) * step; p <= hi; p += step) {
     const y = Math.round(Y(p)) + 0.5;
-    ctx.strokeStyle = 'rgba(120,140,180,.07)';
-    ctx.setLineDash([2, 3]);
+    ctx.strokeStyle = 'rgba(120,150,230,.08)';
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(pw, y); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.strokeStyle = '#3a4560';
-    ctx.beginPath(); ctx.moveTo(pw, y); ctx.lineTo(pw + 4, y); ctx.stroke();
-    ctx.fillStyle = '#aab3c5';
-    ctx.fillText(p.toFixed(step < 1 ? 2 : step < 10 ? 1 : 0).padStart(1), pw + 7, y);
+    ctx.fillStyle = '#7d88a8';
+    ctx.fillText(fmtN(p, step < 1 ? 2 : step < 10 ? 1 : 0), pw + 8, y);
   }
   // axe du temps
-  ctx.strokeStyle = '#3a4560';
-  ctx.beginPath(); ctx.moveTo(pw + 0.5, 0); ctx.lineTo(pw + 0.5, h - TB); ctx.lineTo(0, h - TB + 0.5); ctx.stroke();
-  ctx.fillStyle = '#aab3c5';
   ctx.textBaseline = 'top';
-  const every = [5, 10, 15, 30, 60, 120].find((m) => m * sp >= 96) || 240;
-  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const every = [5, 10, 15, 30, 60, 120].find((m) => m * sp >= 80) || 240;
   vis.forEach((c, i) => {
     const d = new Date(c.t);
     if ((d.getHours() * 60 + d.getMinutes()) % every) return;
     const x = X(i);
-    ctx.strokeStyle = 'rgba(120,140,180,.05)';
+    ctx.strokeStyle = 'rgba(120,150,230,.06)';
     ctx.beginPath(); ctx.moveTo(x + 0.5, top); ctx.lineTo(x + 0.5, h - TB); ctx.stroke();
-    ctx.fillText(`${d.getDate()} ${mon[d.getMonth()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`, x - 30, h - TB + 4);
+    ctx.fillStyle = '#5b6584';
+    const lab = d.getHours() === 0 && d.getMinutes() === 0 ? `${d.getDate()} ${MOIS[d.getMonth()]}` : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    ctx.fillText(lab, x - ctx.measureText(lab).width / 2, h - TB + 5);
   });
 
   // zone de couverture
   if (b.anchors && b.layers.length) {
     const y1 = Y(b.anchors.buy), y2 = Y(b.anchors.sell);
-    ctx.fillStyle = 'rgba(242,181,68,.05)';
+    ctx.fillStyle = 'rgba(139,108,255,.09)';
     ctx.fillRect(0, Math.min(y1, y2), pw, Math.abs(y2 - y1));
   }
 
-  // bougies
-  const cw = Math.max(3, sp * 0.68);
+  // bougies néon
+  const cw = Math.max(2.5, sp * 0.62);
   vis.forEach((c, i) => {
-    const x = X(i);
-    const up = c.c >= c.o;
-    const col = up ? '#22c76f' : '#f0524f';
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, Y(c.h)); ctx.lineTo(Math.round(x) + 0.5, Y(c.l)); ctx.stroke();
+    const x = Math.round(X(i));
+    const col = c.c >= c.o ? '#2ef2a0' : '#ff4d6d';
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x + 0.5, Y(c.h)); ctx.lineTo(x + 0.5, Y(c.l)); ctx.stroke();
     const yo = Y(c.o), yc = Y(c.c);
-    ctx.fillStyle = col;
-    ctx.fillRect(Math.round(x - cw / 2), Math.min(yo, yc), Math.round(cw), Math.max(1, Math.abs(yc - yo)));
+    ctx.fillRect(Math.round(x - cw / 2 + 0.5), Math.min(yo, yc), Math.round(cw), Math.max(1, Math.abs(yc - yo)));
   });
 
   const tag = (y, text, bg, fg) => {
-    ctx.font = 'bold 10px ui-monospace, Menlo, monospace';
+    ctx.font = 'bold 10.5px ui-monospace, "SF Mono", Menlo, monospace';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = bg;
-    ctx.fillRect(pw + 1, y - 7.5, AX - 2, 15);
+    const r = 5, x0 = pw + 2, wd = AX - 4;
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x0, y - 9, wd, 18, r) : ctx.rect(x0, y - 9, wd, 18); ctx.fill();
     ctx.fillStyle = fg;
-    ctx.fillText(text, pw + 5, y + 0.5);
+    ctx.fillText(text, x0 + 5, y + 0.5);
   };
   const hline = (y, color, dash) => {
     ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.setLineDash(dash);
@@ -624,39 +776,39 @@ function drawChart() {
     ctx.setLineDash([]);
   };
 
-  // positions du robot (étiquettes de gain comme sur MT5)
-  const pos = S.positions.filter((p) => p.epic === epic);
-  pos.forEach((p) => {
+  // positions du robot (étiquette de gain) ; les positions externes en traits discrets
+  const ids = robotIds();
+  const C = SYM[cur()] || cur();
+  S.positions.filter((p) => p.epic === epic).forEach((p) => {
     const y = Y(p.level);
     if (y < top || y > h - TB) return;
-    hline(y, p.dir > 0 ? 'rgba(47,210,122,.75)' : 'rgba(240,82,79,.75)', [5, 4]);
-    ctx.font = 'bold 13px -apple-system, Inter, sans-serif';
+    if (!ids.has(p.dealId)) { hline(y, 'rgba(160,170,200,.12)', [2, 4]); return; }
+    hline(y, p.dir > 0 ? 'rgba(46,242,160,.8)' : 'rgba(255,77,109,.8)', [5, 4]);
+    ctx.font = '700 12.5px -apple-system, system-ui';
     ctx.textBaseline = 'bottom';
-    const txt = `${p.upl >= 0 ? '+' : '-'}$${Math.abs(p.upl).toFixed(2)}`;
-    ctx.fillStyle = p.upl >= 0 ? '#2fd27a' : '#f0524f';
+    const txt = `${p.upl >= 0 ? '+' : '−'}${fmtN(Math.abs(p.upl), 2)} ${C}`;
+    ctx.fillStyle = p.upl >= 0 ? '#2ef2a0' : '#ff4d6d';
     ctx.fillText(txt, pw - ctx.measureText(txt).width - 6, y - 2);
   });
-  // couverture en attente
   if (b.pending) {
     const y = Y(b.pending.level);
     if (y > top && y < h - TB) {
-      hline(y, 'rgba(245,165,36,.9)', [2, 3]);
-      ctx.font = '600 9.5px ui-monospace, Menlo, monospace';
-      ctx.textBaseline = 'bottom';
-      ctx.fillStyle = '#f5a524';
-      const t = `L${b.pending.layer} ${b.pending.dir > 0 ? 'BUY' : 'SELL'} STOP`;
+      hline(y, 'rgba(255,181,71,.9)', [2, 3]);
+      ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, monospace';
       ctx.textBaseline = 'top';
-      ctx.fillText(t, pw - ctx.measureText(t).width - 6, y + 3);
-      tag(y, b.pending.level.toFixed(dec), '#5a3c0c', '#ffd08a');
+      ctx.fillStyle = '#ffb547';
+      const t = `L${b.pending.layer} ${SIDE(b.pending.dir)} STOP`;
+      ctx.fillText(t, 8, y + 3);
+      tag(y, fmtN(b.pending.level, 2), '#4a3208', '#ffd08a');
     }
   }
-  // prix courant
   if (sym.quote) {
-    const ya = Y(sym.quote.ask);
-    hline(ya, 'rgba(240,82,79,.55)', []);
+    hline(Y(sym.quote.ask), 'rgba(255,77,109,.45)', []);
     const yb = Y(sym.quote.bid);
-    hline(yb, 'rgba(242,181,68,.9)', []);
-    tag(yb, sym.quote.bid.toFixed(dec), '#f2b544', '#1a1205');
+    ctx.save(); ctx.shadowColor = 'rgba(245,192,86,.8)'; ctx.shadowBlur = 8;
+    hline(yb, 'rgba(245,192,86,.95)', []);
+    ctx.restore();
+    tag(yb, fmtN(sym.quote.bid, 2), '#f5c056', '#1a1205');
   }
 }
 
@@ -665,21 +817,24 @@ function drawChart() {
   requestAnimationFrame(frame);
 })();
 
-// défilement horizontal du graphique
+// Défilement horizontal du graphique (glisser) ; double-tape : retour au présent.
 (() => {
-  let x0 = null, s0 = 0;
+  let x0 = null, y0 = 0, s0 = 0, horiz = false;
   const cv = chart.cv;
-  cv.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; s0 = chart.scroll; }, { passive: true });
+  cv.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; s0 = chart.scroll; horiz = false; }, { passive: true });
   cv.addEventListener('touchmove', (e) => {
     if (x0 === null) return;
+    const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+    if (!horiz && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) horiz = true;
+    if (!horiz) return;
     const max = Math.max(0, candles[epic].length - 20);
-    chart.scroll = Math.min(max, Math.max(0, s0 + (e.touches[0].clientX - x0) / chart.spacing));
+    chart.scroll = Math.min(max, Math.max(0, s0 + dx / chart.spacing));
     chart.dirty = true;
   }, { passive: true });
   cv.addEventListener('touchend', () => { x0 = null; });
   let last = 0;
   cv.addEventListener('click', () => { if (Date.now() - last < 320) { chart.scroll = 0; chart.dirty = true; } last = Date.now(); });
-  cv.addEventListener('wheel', (e) => { chart.scroll = Math.max(0, chart.scroll + e.deltaX / chart.spacing + e.deltaY / chart.spacing); chart.dirty = true; }, { passive: true });
+  cv.addEventListener('wheel', (e) => { chart.scroll = Math.max(0, chart.scroll + (e.deltaX + e.deltaY) / chart.spacing); chart.dirty = true; }, { passive: true });
 })();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
