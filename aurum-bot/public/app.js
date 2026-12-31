@@ -15,7 +15,6 @@ let S = null;              // dernier état serveur
 let feed = [];             // journal en direct
 let epic = localStorage.getItem('aurum_epic') || 'GOLD';
 let candles = { GOLD: [], BTCUSD: [] };
-let es = null;
 let sheetTab = null;
 
 // ---------------- API ----------------
@@ -45,7 +44,7 @@ function haptic() { try { navigator.vibrate?.(8); } catch { /* iOS ignore */ } }
 // ---------------- connexion ----------------
 function showLogin() {
   $('#login').hidden = false;
-  es?.close();
+  clearTimeout(pollTimer);
   setTimeout(() => $('#pw').focus(), 100);
 }
 $('#loginForm').addEventListener('submit', async (e) => {
@@ -68,7 +67,7 @@ async function boot() {
     feed = st.feed || [];
     applyState(st);
     await loadCandles();
-    connect();
+    poll();
   } catch (e) {
     if (!$('#login').hidden) return;
     setConn('err', 'HORS LIGNE');
@@ -76,12 +75,24 @@ async function boot() {
   }
 }
 
-function connect() {
-  es?.close();
-  es = new EventSource(`/api/stream${token ? `?token=${encodeURIComponent(token)}` : ''}`);
-  es.addEventListener('state', (e) => applyState(JSON.parse(e.data)));
-  es.addEventListener('feed', (e) => { feed.push(JSON.parse(e.data)); if (feed.length > 400) feed.splice(0, 100); renderFeed(); if (sheetTab === 'journal') renderSheet(); });
-  es.onerror = () => setConn('err', 'RECONNEXION');
+// Interrogation régulière (compatible serverless) : chaque appel fait aussi tourner le robot.
+let pollTimer = 0;
+let pollFails = 0;
+function poll() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    if (document.hidden || !$('#login').hidden) return;
+    try {
+      const st = await api('/api/state');
+      pollFails = 0;
+      feed = st.feed || feed;
+      applyState(st);
+      if (sheetTab === 'journal') renderSheet();
+    } catch {
+      if (++pollFails > 1) setConn('err', 'RECONNEXION');
+    }
+    poll();
+  }, 2500);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -96,6 +107,8 @@ async function loadCandles() {
   } catch { /* garde l'existant */ }
 }
 setInterval(loadCandles, 10e3);
+
+async function refresh() { try { applyState(await api('/api/state')); } catch { /* le prochain cycle réessaiera */ } }
 
 // ---------------- rendu ----------------
 let raf = 0;
@@ -233,7 +246,7 @@ $('#posBody').addEventListener('click', async (e) => {
   const id = e.target.closest('[data-close]')?.dataset.close;
   if (!id) return;
   if (!confirm(`Clôturer la position ${id} ?`)) return;
-  try { await api(`/api/positions/${encodeURIComponent(id)}/close`, {}); toast('Position clôturée'); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/positions/${encodeURIComponent(id)}/close`, {}); refresh(); toast('Position clôturée'); } catch (err) { toast(err.message, true); }
 });
 
 // ---------------- commandes ----------------
@@ -260,7 +273,7 @@ $('#fab').addEventListener('click', async () => {
     if (!S.global.liveArmed) { toast('Compte RÉEL : arme d\'abord le trading réel dans Settings.', true); openSheet('settings'); return; }
     if (!confirm(`Démarrer le robot ${LABEL[epic]} sur ton compte RÉEL Capital.com ?\n\nMode : ${sym.cfg.mode === 'auto' ? 'Couverture auto' : 'Marché volatil'}\nLot de base : ${sym.cfg.baseLot} · ${sym.cfg.maxLayers} couches max.\nPerte max. par panier : ${sym.cfg.maxBasketLossUsd} USD`)) return;
   }
-  try { await api(`/api/bot/${epic}/${start ? 'start' : 'stop'}`, {}); toast(start ? `Robot ${LABEL[epic]} démarré` : `Robot ${LABEL[epic]} arrêté`); } catch (err) { toast(err.message, true); }
+  try { await api(`/api/bot/${epic}/${start ? 'start' : 'stop'}`, {}); refresh(); toast(start ? `Robot ${LABEL[epic]} démarré` : `Robot ${LABEL[epic]} arrêté`); } catch (err) { toast(err.message, true); }
 });
 $('#modeChip').addEventListener('click', () => openSheet('settings'));
 $('#panelHead').addEventListener('click', () => { $('#panel').classList.toggle('min'); chart.dirty = true; });
@@ -455,7 +468,8 @@ $('#sheetBody').addEventListener('click', async (e) => {
       haptic();
       const k = segBtn.parentElement.dataset.seg;
       await api(`/api/bot/${epic}/config`, { [k]: segBtn.dataset.v });
-      setTimeout(renderSheet, 150);
+      await refresh();
+      setTimeout(renderSheet, 50);
       toast(k === 'mode' ? `Mode ${segBtn.textContent}` : 'Réglage enregistré');
       return;
     }
@@ -487,7 +501,8 @@ $('#sheetBody').addEventListener('click', async (e) => {
       showLogin();
       return;
     }
-    setTimeout(renderSheet, 200);
+    await refresh();
+    setTimeout(renderSheet, 100);
   } catch (err) { toast(err.message, true); }
 });
 

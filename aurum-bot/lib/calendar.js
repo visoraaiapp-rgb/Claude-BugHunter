@@ -11,6 +11,9 @@ export class Calendar {
     this.error = null;
   }
 
+  toJSON() { return { events: this.events, loadedAt: this.loadedAt, error: this.error }; }
+  restore(s) { if (s) Object.assign(this, { events: s.events || [], loadedAt: s.loadedAt || 0, error: s.error || null }); }
+
   async refresh(force = false) {
     if (!force && Date.now() - this.loadedAt < 30 * 60e3) return;
     this.loadedAt = Date.now();

@@ -145,6 +145,7 @@ export function step(b, cfg, ctx) {
         b.zone = z;
         if (l1.dir > 0) b.anchors.sell = l1.level - z; else b.anchors.buy = l1.level + z;
         b.pending.level = l1.dir > 0 ? b.anchors.sell : b.anchors.buy;
+      b.pending.dirty = true;
         ev('zone', `Zone shifted · L2 ${D(b.pending.dir)} STOP → ${fmt(b.pending.level, dec)} · new`);
       }
     }
@@ -160,9 +161,10 @@ export function step(b, cfg, ctx) {
       ev('basket', `Basket L${n} active • floating ${ctx.floating >= 0 ? '+' : ''}${fmt(ctx.floating)} USD`);
     }
 
-    // Déclenchement de la couverture (y compris en cas de gap au-delà du niveau)
+    // Déclenchement virtuel de la couverture, seulement si l'ordre STOP n'a pas pu être posé
+    // chez le courtier (sinon c'est le courtier qui le déclenche).
     const p = b.pending;
-    if (p && ((p.dir > 0 && ctx.ask >= p.level) || (p.dir < 0 && ctx.bid <= p.level))) {
+    if (p && !p.orderId && ((p.dir > 0 && ctx.ask >= p.level) || (p.dir < 0 && ctx.bid <= p.level))) {
       b.phase = 'opening';
       actions.push({ type: 'open', dir: p.dir, size: p.size, layer: p.layer });
       ev('order', `L${p.layer} ${D(p.dir)} STOP ${p.size} @ ${fmt(p.level, dec)} déclenché`);

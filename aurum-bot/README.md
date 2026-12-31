@@ -10,18 +10,29 @@ calendrier économique, graphique M1 et tableau des positions.
 > dans les vidéos promotionnelles ne prouvent rien. Teste d'abord en **simulation**, puis sur le
 > **compte démo**, et garde des limites de perte basses sur le compte réel.
 
-## Architecture
+## Architecture (Vercel)
 
 ```
-iPhone (PWA « Sur l'écran d'accueil »)  ⇄  serveur Node (server.js, 24 h/24)  ⇄  API Capital.com
-        interface + commandes                robot + garde-fous + SSE           demo ou live
+iPhone (PWA)  ⇄  Vercel : public/ + fonction api/index.js  ⇄  API Capital.com
+                         ⇅ état + verrou                     (ordres STOP de couverture
+                       Supabase (table aurum_x4_state)         posés chez le courtier)
+     cron-job.org ──► /api/tick chaque minute
 ```
 
-Le robot tourne **sur le serveur**, pas dans le téléphone : iOS met en pause les web-apps en arrière-plan,
-donc un robot dans le navigateur s'arrêterait dès que l'écran se verrouille. Les identifiants Capital.com
-restent sur le serveur et ne sont jamais envoyés au téléphone.
+Vercel n'exécute pas de programme en continu : le robot avance par **cycles** (`tick`).
+Un cycle lit les prix, applique la stratégie et enregistre l'état dans Supabase, sous verrou
+(jamais deux cycles en même temps, donc jamais d'ordre en double). Il est déclenché :
 
-Aucune dépendance npm : Node 20+ suffit.
+- **chaque minute** par un ping externe gratuit (cron-job.org → `/api/tick?key=CRON_SECRET`) ;
+- **toutes les 2,5 s** quand l'app est ouverte sur le téléphone.
+
+Les couvertures sont de **vrais ordres STOP chez Capital.com** : elles se déclenchent chez le
+courtier à la seconde près, même entre deux cycles. Le robot détecte ensuite la nouvelle position,
+l'ajoute au panier et pose le STOP suivant. L'objectif du panier et la perte max. sont vérifiés
+à chaque cycle (donc au plus une minute d'écart quand l'app est fermée).
+
+Aucune dépendance npm. En local, `npm start` lance un serveur qui fait tourner les cycles toutes les 2 s
+(état dans `data/state.json`).
 
 ## La stratégie (lib/strategy.js)
 
@@ -47,9 +58,9 @@ Aucune dépendance npm : Node 20+ suffit.
 (plus de nouveau panier, 300 USD), spread max. à l'entrée, repos entre paniers, lot max. par couche,
 compte réel **désarmé par défaut** (il faut taper « REEL » dans les Réglages), mode couverture du compte vérifié.
 
-Les couvertures sont des stops **virtuels** gérés par le serveur (prix vérifié toutes les 2 s) :
-si le serveur s'arrête, aucune nouvelle couche ne s'ouvre, mais les positions restent ouvertes
-chez Capital.com. Au redémarrage, le robot reprend le panier enregistré dans `data/state.json`.
+Les couvertures sont des ordres STOP posés chez Capital.com (repli sur une surveillance virtuelle
+si le courtier refuse le niveau). Une position ouverte à la main sur le même marché, dans le sens
+d'une couverture attendue, pourrait être prise pour cette couverture : utilise un compte dédié au robot.
 
 ## Lancer en local (simulation, sans compte)
 
@@ -77,18 +88,25 @@ Sans identifiants Capital.com, l'application démarre en **SIMULATION** : vrais 
 | `CAPITAL_ENV` | `demo` (par défaut) puis `live` pour le compte réel, `sim` pour forcer la simulation |
 | `CAPITAL_ACCOUNT_ID` | facultatif : identifiant du sous-compte à utiliser |
 | `APP_PASSWORD` | **obligatoire** dès que Capital.com est relié : mot de passe de l'interface |
-| `DATA_DIR` | facultatif : dossier de l'état (`./data`) |
+| `DATA_DIR` | facultatif, local : dossier de l'état (`./data`) |
 
 Sur le compte réel, le robot ne passe aucun ordre tant que le trading réel n'est pas **armé**
 dans *Settings* (confirmation « REEL »), puis chaque robot (XAUUSD, BTCUSD) se lance avec le bouton **START**.
 
-## Déployer (Render, 24 h/24)
+## Déployer sur Vercel
 
-Le fichier `render.yaml` à la racine du dépôt contient le service `aurum-x4` (dossier `aurum-bot/`).
-Sur Render : *New → Blueprint* sur ce dépôt, puis renseigne les variables ci-dessus.
-L'offre gratuite **s'endort après 15 min sans visite** : pour un robot, prends une instance payante
-(Starter) ou un service de ping (ex. cron-job.org sur `/api/health` toutes les 5 min).
-Ajoute un **disque** monté sur `DATA_DIR` pour conserver l'état entre deux déploiements.
+Projet Vercel `aurum-x4`, dossier racine `aurum-bot/` (voir `vercel.json` : région `fra1`, fonction `api/index.js`).
+Variables d'environnement :
+
+| Variable | Valeur |
+|---|---|
+| `SUPABASE_URL`, `SUPABASE_KEY` | URL et clé publique du projet Supabase |
+| `AURUM_DB_SECRET` | secret des fonctions `aurum_x4_*` (table `aurum_x4_secret`) |
+| `CRON_SECRET` | clé du ping `/api/tick` |
+| `CAPITAL_*`, `APP_PASSWORD` | voir plus haut |
+
+Ping : sur cron-job.org, crée une tâche **toutes les minutes** sur
+`https://<ton-domaine>/api/tick?key=<CRON_SECRET>`.
 
 ## Installer sur l'iPhone
 
@@ -104,7 +122,10 @@ AURUM X4 **LIFETIME** : toutes les fonctionnalités sont débloquées, sans code
 
 | Fichier | Rôle |
 |---|---|
-| `server.js` | serveur HTTP, API, flux temps réel (SSE), authentification |
+| `api/index.js` | fonction Vercel (toute l'API) |
+| `server.js` | serveur local (web-app + API + cycles toutes les 2 s) |
+| `lib/app.js` | routes de l'API, authentification, verrou, cycles |
+| `lib/store.js` | stockage de l'état (fichier ou Supabase) |
 | `lib/strategy.js` | moteur de stratégie pur (testé) |
 | `lib/indicators.js` | ADX / DI / ATR / EMA (Wilder) |
 | `lib/bot.js` | boucle de marché, exécution, garde-fous, persistance |

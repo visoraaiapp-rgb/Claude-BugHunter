@@ -17,6 +17,13 @@ export class SimBroker {
     this.series = {};
     this.offline = false;
     this.lastKlines = {};
+    this.orders = [];
+  }
+
+  toJSON() { return { balance: this.balance, pos: this.pos, orders: this.orders, seq: this.seq }; }
+  restore(s) {
+    if (!s) return;
+    Object.assign(this, { balance: s.balance ?? this.balance, pos: s.pos || [], orders: s.orders || [], seq: s.seq || this.seq });
   }
 
   async init() { return this.account(); }
@@ -64,6 +71,14 @@ export class SimBroker {
       out[epic] = { bid: mid - half, ask: mid + half, status: 'TRADEABLE', time: Date.now() };
     }
     this.last = out;
+    // déclenchement des ordres STOP simulés
+    for (const o of [...this.orders]) {
+      const q = out[o.epic];
+      if (!q || !((o.dir > 0 && q.ask >= o.level) || (o.dir < 0 && q.bid <= o.level))) continue;
+      this.orders = this.orders.filter((x) => x !== o);
+      const level = o.dir > 0 ? Math.max(o.level, q.ask) : Math.min(o.level, q.bid);
+      this.pos.push({ dealId: String(++this.seq), epic: o.epic, dir: o.dir, size: o.size, level, time: Date.now() });
+    }
     return out;
   }
 
@@ -106,6 +121,19 @@ export class SimBroker {
     this.pos.splice(i, 1);
     return { profit };
   }
+
+  async workingOrders() { return this.orders.map((o) => ({ ...o })); }
+  async placeStop(epic, dir, size, level) {
+    const o = { orderId: `W${++this.seq}`, epic, dir, size, level };
+    this.orders.push(o);
+    return { orderId: o.orderId };
+  }
+  async updateStop(orderId, level) {
+    const o = this.orders.find((x) => x.orderId === orderId);
+    if (!o) throw new Error('Ordre introuvable');
+    o.level = level;
+  }
+  async cancelStop(orderId) { this.orders = this.orders.filter((x) => x.orderId !== orderId); }
 
   async hedging() { return true; }
   async enableHedging() { return true; }

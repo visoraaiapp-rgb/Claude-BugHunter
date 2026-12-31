@@ -1,129 +1,139 @@
-// Orchestration : boucle de marché, exécution des actions du moteur, garde-fous de compte,
-// journal en direct et persistance de l'état.
+// Robot : un « cycle » (tick) lit le marché, exécute les décisions du moteur et synchronise les
+// ordres STOP de couverture chez le courtier. L'état complet s'exporte en JSON entre deux cycles,
+// ce qui permet de tourner en serverless (Vercel) aussi bien qu'en boucle locale.
 
-import { EventEmitter } from 'node:events';
-import fs from 'node:fs';
-import path from 'node:path';
 import { snapshot } from './indicators.js';
 import { SYMBOLS, MODES, defaultConfig, newBasket, step, onFilled, onOpenFailed, onClosed, tpTarget } from './strategy.js';
 
-const EPICS = Object.keys(SYMBOLS);
+export const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
+const D = (dir) => (dir > 0 ? 'BUY' : 'SELL');
 
-export class Bot extends EventEmitter {
-  constructor({ broker, calendar, dataDir = './data', loopMs = 2000 }) {
-    super();
+export class Bot {
+  constructor({ broker, calendar }) {
     this.broker = broker;
     this.calendar = calendar;
-    this.loopMs = loopMs;
-    this.file = path.join(dataDir, 'state.json');
-    fs.mkdirSync(dataDir, { recursive: true });
     this.feed = [];
     this.history = [];
     this.account = null;
     this.positions = [];
+    this.orders = [];
     this.hedgingMode = null;
+    this.hedgingAt = 0;
     this.status = 'starting';
     this.lastError = null;
+    this.lastTick = 0;
+    this.lastCron = 0;
     this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
     this.sym = {};
     for (const epic of EPICS) {
       this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
     }
-    this.load();
   }
 
-  // ---------- persistance ----------
-  load() {
-    try {
-      const s = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      Object.assign(this.global, s.global || {});
-      for (const epic of EPICS) {
-        const x = s.sym?.[epic];
-        if (!x) continue;
-        this.sym[epic].cfg = { ...this.sym[epic].cfg, ...x.cfg };
-        this.sym[epic].enabled = !!x.enabled;
-        if (x.basket) {
-          this.sym[epic].basket = { ...newBasket(epic), ...x.basket };
-          if (['opening', 'closing'].includes(this.sym[epic].basket.phase)) this.sym[epic].basket.phase = this.sym[epic].basket.layers.length ? 'active' : 'idle';
-        }
+  // ---------- état ----------
+  importState(s) {
+    if (!s || typeof s !== 'object') return this;
+    Object.assign(this.global, s.global || {});
+    for (const epic of EPICS) {
+      const x = s.sym?.[epic];
+      if (!x) continue;
+      const t = this.sym[epic];
+      t.cfg = { ...t.cfg, ...x.cfg };
+      t.enabled = !!x.enabled;
+      if (x.basket) {
+        t.basket = { ...newBasket(epic), ...x.basket };
+        // un cycle interrompu en pleine ouverture / clôture reprend dans un état stable
+        if (['opening', 'closing'].includes(t.basket.phase) && Date.now() - (s.lastTick || 0) > 60e3) t.basket.phase = t.basket.layers.length ? 'active' : 'idle';
       }
-      this.history = s.history || [];
-    } catch { /* premier démarrage */ }
-    if (this.broker.env === 'live' && !this.global.liveArmed) for (const s of Object.values(this.sym)) s.enabled = false;
+      Object.assign(t, { quote: x.quote || null, candles: x.candles || [], ind: x.ind || null, barTime: x.barTime || 0, candlesAt: x.candlesAt || 0 });
+    }
+    for (const k of ['feed', 'history', 'positions', 'orders']) if (Array.isArray(s[k])) this[k] = s[k];
+    for (const k of ['account', 'hedgingMode', 'hedgingAt', 'status', 'lastError', 'lastTick', 'lastCron']) if (s[k] !== undefined) this[k] = s[k];
+    this.broker.restore?.(s.broker);
+    this.calendar.restore?.(s.calendar);
+    if (this.broker.env === 'live' && !this.global.liveArmed) for (const t of Object.values(this.sym)) t.enabled = false;
+    return this;
   }
 
-  save() {
-    const data = {
+  exportState() {
+    return {
+      v: 2,
       global: this.global,
-      sym: Object.fromEntries(EPICS.map((e) => [e, { cfg: this.sym[e].cfg, enabled: this.sym[e].enabled, basket: this.sym[e].basket }])),
+      sym: Object.fromEntries(EPICS.map((e) => {
+        const t = this.sym[e];
+        return [e, { cfg: t.cfg, enabled: t.enabled, basket: t.basket, quote: t.quote, candles: t.candles.slice(-240), ind: t.ind, barTime: t.barTime, candlesAt: t.candlesAt }];
+      })),
+      feed: this.feed.slice(-300),
       history: this.history.slice(-200),
+      positions: this.positions,
+      orders: this.orders,
+      account: this.account,
+      hedgingMode: this.hedgingMode,
+      hedgingAt: this.hedgingAt,
+      status: this.status,
+      lastError: this.lastError,
+      lastTick: this.lastTick,
+      lastCron: this.lastCron,
+      broker: this.broker.toJSON?.() || null,
+      calendar: this.calendar.toJSON?.() || null,
     };
-    fs.writeFile(this.file, JSON.stringify(data), () => {});
   }
 
   log(epic, kind, text) {
-    const e = { t: Date.now(), epic, kind, text };
-    this.feed.push(e);
+    this.feed.push({ t: Date.now(), epic, kind, text });
     if (this.feed.length > 300) this.feed.splice(0, this.feed.length - 300);
-    this.emit('feed', e);
   }
 
-  // ---------- démarrage ----------
-  async start() {
+  // ---------- cycle ----------
+  async tick() {
     try {
-      this.account = await this.broker.init();
-      this.hedgingMode = await this.broker.hedging().catch(() => null);
+      await this.cycle();
+      if (this.status !== 'running') this.log(null, 'info', `Connecté · ${this.broker.name === 'sim' ? 'SIMULATION' : `Capital.com ${this.broker.env.toUpperCase()}`}${this.account?.name ? ` · ${this.account.name}` : ''}`);
       this.status = 'running';
-      this.log(null, 'info', `Connecté · ${this.broker.name === 'sim' ? 'SIMULATION' : `Capital.com ${this.broker.env.toUpperCase()}`} · ${this.account.name || ''}`);
-      if (this.hedgingMode === false) this.log(null, 'warn', 'Mode couverture désactivé sur le compte : active-le (Réglages) avant de lancer le robot.');
+      this.lastError = null;
     } catch (e) {
+      if (this.lastError !== e.message) this.log(null, 'error', e.message);
       this.status = 'error';
       this.lastError = e.message;
-      this.log(null, 'error', e.message);
     }
-    this.calendar.refresh().catch(() => {});
-    const loop = async () => {
-      const t0 = Date.now();
-      try { await this.tick(); this.lastError = null; if (this.status !== 'running') this.status = 'running'; } catch (e) {
-        if (this.lastError !== e.message) this.log(null, 'error', e.message);
-        this.lastError = e.message;
-      }
-      this.emit('state');
-      this.timer = setTimeout(loop, Math.max(250, this.loopMs - (Date.now() - t0)));
-    };
-    loop();
+    this.lastTick = Date.now();
   }
 
-  stop() { clearTimeout(this.timer); }
-
-  // ---------- boucle ----------
-  async tick() {
+  async cycle() {
     const now = Date.now();
-    this.calendar.refresh().catch(() => {});
+    await this.calendar.refresh().catch(() => {});
+    if (now - this.hedgingAt > 10 * 60e3) {
+      const before = this.hedgingMode;
+      this.hedgingMode = await this.broker.hedging().catch(() => this.hedgingMode);
+      this.hedgingAt = now;
+      if (this.hedgingMode === false && before !== false) this.log(null, 'warn', 'Mode couverture désactivé sur le compte : active-le (Settings) avant de lancer le robot.');
+    }
+
     const quotes = await this.broker.quotes(EPICS);
     for (const epic of EPICS) if (quotes[epic]) this.sym[epic].quote = quotes[epic];
 
     for (const s of Object.values(this.sym)) {
-      if (now - s.candlesAt > 15e3 || (s.candles.length && Math.floor(now / 60e3) * 60e3 > s.candles[s.candles.length - 1].t)) {
-        try {
-          s.candles = await this.broker.candles(s.epic, 300);
-          s.candlesAt = now;
-        } catch (e) { this.log(s.epic, 'error', `Bougies : ${e.message}`); s.candlesAt = now; }
+      const minute = Math.floor(now / 60e3) * 60e3;
+      const lastT = s.candles.length ? s.candles[s.candles.length - 1].t : 0;
+      if (now - s.candlesAt > 20e3 || minute > lastT) {
+        try { s.candles = await this.broker.candles(s.epic, 300); } catch (e) { this.log(s.epic, 'error', `Bougies : ${e.message}`); }
+        s.candlesAt = now;
       }
-      // bougie en cours mise à jour avec le dernier prix
       const last = s.candles[s.candles.length - 1];
       if (last && s.quote) {
         const mid = (s.quote.bid + s.quote.ask) / 2;
-        const minute = Math.floor(now / 60e3) * 60e3;
         if (minute > last.t) s.candles.push({ t: minute, o: last.c, h: mid, l: mid, c: mid });
         else { last.c = mid; last.h = Math.max(last.h, mid); last.l = Math.min(last.l, mid); }
       }
+      if (s.candles.length > 300) s.candles.splice(0, s.candles.length - 300);
       const closed = s.candles.filter((c) => c.t + 60e3 <= now);
       s.ind = snapshot(closed);
       s.barTime = closed.length ? closed[closed.length - 1].t : 0;
     }
 
+    // ordres d'abord, positions ensuite : un STOP déclenché entre les deux appels est vu au cycle suivant
+    this.orders = await this.broker.workingOrders();
     this.positions = await this.broker.positions();
     this.account = await this.broker.account();
     this.dayCheck(now);
@@ -133,6 +143,7 @@ export class Bot extends EventEmitter {
     for (const s of Object.values(this.sym)) {
       if (!s.quote || !Number.isFinite(s.quote.bid)) continue;
       const b = s.basket;
+      this.detectFill(s);
       const ids = new Set(b.layers.map((l) => l.dealId));
       const floating = this.positions.filter((p) => ids.has(p.dealId)).reduce((a, p) => a + p.upl, 0);
       const tradeable = !s.quote.status || s.quote.status === 'TRADEABLE';
@@ -142,16 +153,60 @@ export class Bot extends EventEmitter {
         newsBlock: s.cfg.newsGuard && !!block,
         rules: this.broker.rules(s.epic), decimals: SYMBOLS[s.epic].decimals,
       });
+      const signal = res.events.some((e) => e.kind === 'signal');
       for (const e of res.events) {
-        if (e.kind === 'signal' && !s.enabled && b.phase !== 'active') continue; // radar silencieux quand le robot est arrêté
+        if (e.kind === 'signal' && !s.enabled && b.phase !== 'active') continue;
         this.log(s.epic, e.kind, e.text);
       }
-      if (res.events.length && s.barTime && res.events.some((e) => e.kind === 'signal')) {
+      if (signal && (s.enabled || b.phase === 'active')) {
         const m = this.account.margin > 0 ? (this.account.equity / this.account.margin) * 100 : 0;
-        if (s.enabled || b.phase === 'active') this.log(s.epic, 'equity', `Equity ${this.account.equity.toFixed(2)} • margin ${m ? `${Math.round(m)}%` : '—'}`);
+        this.log(s.epic, 'equity', `Equity ${this.account.equity.toFixed(2)} • margin ${m ? `${Math.round(m)}%` : '—'}`);
       }
       for (const a of res.actions) await this.execute(s, a, floating);
-      if (res.actions.length) this.save();
+      await this.syncStop(s);
+    }
+  }
+
+  /** Le STOP de couverture a disparu : déclenché (nouvelle position) ou annulé hors du robot. */
+  detectFill(s) {
+    const b = s.basket;
+    const p = b.pending;
+    if (!p?.orderId || this.orders.some((o) => o.orderId === p.orderId)) return;
+    const known = new Set(b.layers.map((l) => l.dealId));
+    const cand = this.positions
+      .filter((x) => x.epic === s.epic && !known.has(x.dealId) && x.dir === p.dir && (!x.time || x.time >= (p.placedAt || 0) - 120e3))
+      .sort((x, y) => (y.time || 0) - (x.time || 0))[0];
+    if (cand) {
+      onFilled(b, s.cfg, { dir: cand.dir, size: cand.size, layer: p.layer }, { dealId: cand.dealId, level: cand.level, size: cand.size, time: cand.time || Date.now() }, s.ind, this.broker.rules(s.epic));
+      this.log(s.epic, 'order', `L${p.layer} ${D(p.dir)} STOP déclenché ${cand.size} @ ${cand.level.toFixed(2)} · ticket ${cand.dealId}`);
+      if (!b.pending) this.log(s.epic, 'warn', `Couches max. (${s.cfg.maxLayers}) atteintes · attente de l'objectif ou de la perte max.`);
+    } else {
+      p.orderId = null;
+      b.fixes++;
+      this.log(s.epic, 'guard', `Guard: stop L${p.layer} disparu · re-placement`);
+    }
+  }
+
+  /** Pose ou ajuste l'ordre STOP correspondant à la couverture en attente. */
+  async syncStop(s) {
+    const b = s.basket;
+    const p = b.pending;
+    if (!p || b.phase !== 'active') return;
+    const lvl = +p.level.toFixed(SYMBOLS[s.epic].decimals);
+    if (p.orderId) {
+      if (p.dirty) {
+        try { await this.broker.updateStop(p.orderId, lvl); p.dirty = false; } catch (e) { this.log(s.epic, 'error', `Ajustement STOP L${p.layer} : ${e.message}`); p.dirty = false; }
+      }
+      return;
+    }
+    if (p.failUntil && Date.now() < p.failUntil) return;
+    try {
+      const r = await this.broker.placeStop(s.epic, p.dir, p.size, lvl);
+      Object.assign(p, { orderId: r.orderId, placedAt: Date.now(), dirty: false, failUntil: 0 });
+      this.log(s.epic, 'zone', `L${p.layer} ${D(p.dir)} STOP ${p.size} @ ${lvl.toFixed(2)} • waiting for trigger`);
+    } catch (e) {
+      p.failUntil = Date.now() + 60e3;
+      this.log(s.epic, 'error', `STOP L${p.layer} refusé (${e.message}) · surveillance virtuelle`);
     }
   }
 
@@ -167,13 +222,11 @@ export class Bot extends EventEmitter {
       this.global.dayKey = key;
       this.global.dayStart = this.account.balance;
       this.global.halted = false;
-      this.save();
     }
     const pnl = this.account.equity - this.global.dayStart;
     if (!this.global.halted && this.global.dailyLossUsd > 0 && pnl <= -this.global.dailyLossUsd) {
       this.global.halted = true;
       this.log(null, 'stop', `Perte journalière ${pnl.toFixed(2)} USD ≤ -${this.global.dailyLossUsd} : plus de nouveau panier aujourd'hui`);
-      this.save();
     }
   }
 
@@ -182,10 +235,9 @@ export class Bot extends EventEmitter {
     if (a.type === 'open') {
       try {
         const fill = await this.broker.open(s.epic, a.dir, a.size);
-        const pend = onFilled(b, s.cfg, a, fill, s.ind, this.broker.rules(s.epic));
-        this.log(s.epic, 'order', `L${a.layer} ${a.dir > 0 ? 'BUY' : 'SELL'} ${fill.size} @ ${fill.level.toFixed(2)} · ticket ${fill.dealId}`);
-        if (pend) this.log(s.epic, 'zone', `L${pend.layer} ${pend.dir > 0 ? 'BUY' : 'SELL'} STOP ${pend.size} @ ${pend.level.toFixed(2)} • waiting for trigger`);
-        else this.log(s.epic, 'warn', `Couches max. (${s.cfg.maxLayers}) atteintes · attente de l'objectif ou de la perte max.`);
+        onFilled(b, s.cfg, a, fill, s.ind, this.broker.rules(s.epic));
+        this.log(s.epic, 'order', `L${a.layer} ${D(a.dir)} ${fill.size} @ ${fill.level.toFixed(2)} · ticket ${fill.dealId}`);
+        if (!b.pending) this.log(s.epic, 'warn', `Couches max. (${s.cfg.maxLayers}) atteintes · attente de l'objectif ou de la perte max.`);
       } catch (e) {
         onOpenFailed(b);
         this.log(s.epic, 'error', `Ouverture L${a.layer} impossible : ${e.message}`);
@@ -199,6 +251,9 @@ export class Bot extends EventEmitter {
   async closeBasket(s, reason, floating) {
     const b = s.basket;
     b.phase = 'closing';
+    if (b.pending?.orderId) {
+      try { await this.broker.cancelStop(b.pending.orderId); } catch (e) { this.log(s.epic, 'error', `Annulation STOP : ${e.message}`); }
+    }
     let profit = 0;
     const failed = [];
     for (const l of [...b.layers].reverse()) {
@@ -213,6 +268,7 @@ export class Bot extends EventEmitter {
     if (failed.length) {
       b.layers = failed;
       b.phase = 'active';
+      if (b.pending) b.pending.orderId = null;
       return;
     }
     const n = b.layers.length;
@@ -220,7 +276,6 @@ export class Bot extends EventEmitter {
     this.history.push({ t: Date.now(), epic: s.epic, layers: n, reason, profit: realized, start: b.startedAt });
     onClosed(b, s.cfg, Date.now());
     this.log(s.epic, reason === 'tp' ? 'tp' : 'stop', `Panier clôturé · ${n} couche(s) · ${realized >= 0 ? '+' : ''}${realized.toFixed(2)} USD`);
-    this.save();
   }
 
   // ---------- commandes ----------
@@ -231,7 +286,6 @@ export class Bot extends EventEmitter {
     if (on && this.broker.name === 'capital' && this.hedgingMode === false) throw new Error('Active le mode couverture (hedging) du compte Capital.com dans les Réglages.');
     s.enabled = !!on;
     this.log(epic, 'info', on ? `Robot démarré · mode ${s.cfg.mode === 'auto' ? 'Couverture auto' : 'Marché volatil'}` : 'Robot arrêté (les positions ouvertes restent gérées)');
-    this.save();
   }
 
   setConfig(epic, patch) {
@@ -250,7 +304,6 @@ export class Bot extends EventEmitter {
     for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
     s.cfg = next;
     this.log(epic, 'info', 'Réglages mis à jour');
-    this.save();
   }
 
   setGlobal(patch) {
@@ -263,7 +316,6 @@ export class Bot extends EventEmitter {
       if (patch[k] !== undefined && Number.isFinite(+patch[k])) this.global[k] = Math.max(0, +patch[k]);
     }
     if (patch.resetHalt) this.global.halted = false;
-    this.save();
   }
 
   async closeAll(epic) {
@@ -277,11 +329,13 @@ export class Bot extends EventEmitter {
 
   async closePosition(dealId) {
     await this.broker.close(dealId);
+    this.positions = this.positions.filter((p) => p.dealId !== dealId);
     this.log(null, 'order', `Position ${dealId} clôturée manuellement`);
   }
 
   async enableHedging() {
     this.hedgingMode = await this.broker.enableHedging();
+    this.hedgingAt = Date.now();
     this.log(null, 'info', `Mode couverture : ${this.hedgingMode ? 'activé' : 'toujours désactivé'}`);
     return this.hedgingMode;
   }
@@ -290,12 +344,12 @@ export class Bot extends EventEmitter {
   snapshot() {
     const now = Date.now();
     const a = this.account || { balance: 0, equity: 0, floating: 0, margin: 0, available: 0, currency: 'USD' };
-    const next = this.calendar.nextHigh(now);
     const block = this.calendar.block(now, this.global.newsBefore, this.global.newsAfter);
     const today = this.history.filter((h) => new Date(h.t).toISOString().slice(0, 10) === this.global.dayKey);
     return {
       t: now,
       broker: this.broker.name, env: this.broker.env, status: this.status, error: this.lastError,
+      lastTick: this.lastTick, lastCron: this.lastCron,
       magic: MAGIC, hedging: this.hedgingMode,
       license: { plan: 'lifetime' },
       account: a,
@@ -303,8 +357,9 @@ export class Bot extends EventEmitter {
       todayBaskets: today.length,
       global: this.global,
       positions: this.positions,
+      orders: this.orders,
       history: this.history.slice(-50).reverse(),
-      calendar: { events: this.calendar.upcoming(now), next, block, error: this.calendar.error },
+      calendar: { events: this.calendar.upcoming(now), next: this.calendar.nextHigh(now), block, error: this.calendar.error },
       symbols: Object.fromEntries(Object.values(this.sym).map((s) => {
         const ids = new Set(s.basket.layers.map((l) => l.dealId));
         const floating = this.positions.filter((p) => ids.has(p.dealId)).reduce((x, p) => x + p.upl, 0);

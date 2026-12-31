@@ -86,7 +86,7 @@ export class CapitalBroker {
   }
 
   async init() {
-    await this.login();
+    if (!this.tokens) await this.login();
     return this.account();
   }
 
@@ -183,6 +183,46 @@ export class CapitalBroker {
       return { profit: c.profit !== undefined ? +c.profit : null };
     }
     return { profit: null };
+  }
+
+  // ----- ordres STOP (couvertures posées chez le courtier) -----
+  async workingOrders() {
+    const j = await this.request('GET', '/workingorders');
+    return (j.workingOrders || []).map(({ workingOrderData: w = {}, marketData: m = {} }) => ({
+      orderId: w.dealId,
+      epic: w.epic || m.epic,
+      dir: w.direction === 'BUY' ? 1 : -1,
+      size: +(w.orderSize ?? w.size),
+      level: +(w.orderLevel ?? w.level),
+      type: w.orderType || '',
+    }));
+  }
+
+  async placeStop(epic, dir, size, level) {
+    const j = await this.request('POST', '/workingorders', { epic, direction: dir > 0 ? 'BUY' : 'SELL', size, level, type: 'STOP', guaranteedStop: false });
+    const c = await this.confirm(j.dealReference);
+    if (c.dealStatus !== 'ACCEPTED') throw new Error(`Ordre STOP refusé : ${c.reason || c.dealStatus}`);
+    return { orderId: c.dealId || c.affectedDeals?.[0]?.dealId };
+  }
+
+  async updateStop(orderId, level) {
+    const j = await this.request('PUT', `/workingorders/${encodeURIComponent(orderId)}`, { level });
+    if (j.dealReference) {
+      const c = await this.confirm(j.dealReference);
+      if (c.dealStatus !== 'ACCEPTED') throw new Error(`Modification refusée : ${c.reason || c.dealStatus}`);
+    }
+  }
+
+  async cancelStop(orderId) {
+    await this.request('DELETE', `/workingorders/${encodeURIComponent(orderId)}`);
+  }
+
+  // ----- session conservée entre deux exécutions serverless -----
+  toJSON() { return { tokens: this.tokens, loginAt: this.loginAt, rules: this.rulesCache }; }
+  restore(s) {
+    if (!s) return;
+    if (s.tokens && Date.now() - (s.loginAt || 0) < 8 * 60e3) { this.tokens = s.tokens; this.loginAt = s.loginAt; }
+    if (s.rules) this.rulesCache = s.rules;
   }
 
   async hedging() {
