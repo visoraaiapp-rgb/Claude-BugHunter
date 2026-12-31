@@ -4,7 +4,7 @@
   "private": true,
   "description": "Robot de trading or + bitcoin (zone recovery / smart hedging) relié à Capital.com, avec web-app iOS",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": { "node": "22.x" },
   "scripts": {
     "start": "node server.js",
     "test": "node --test tests/*.test.js"
