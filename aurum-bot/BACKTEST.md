@@ -180,3 +180,11 @@ stop à 0,25, 0,5 ou 1 × la volatilité horaire ; objectif à 1 ou 2 × le stop
 - **Lot maximal :** avec tout le capital au levier maximal (1:20 sur l'or, 1:2 sur le BTC), la
   meilleure combinaison vide le compte de l'or (−100 %, dès avril 2024) et fait perdre 94 % sur le
   bitcoin.
+
+**Variante TP grand / SL court** (`scripts/scalp.py … inverse`) :
+- Réglages : TP = 0,5, 1 ou 2 × l'amplitude de la bougie ; SL = 0,25 ou 0,5 × le TP.
+- Bitcoin : 0 combinaison positive sur 36, ni en apprentissage ni en test.
+- Or : 3 sur 36 positives en apprentissage, 0 en test.
+- Résultat par trade en test : environ −8 à −10 points de base sur le BTC, −1,5 à −2 sur l'or.
+- Le TP n'est touché que 10 à 45 % du temps et le SL court est pris très souvent.
+- Au levier maximal, le compte de l'or est vidé en août 2025.

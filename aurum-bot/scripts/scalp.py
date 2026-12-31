@@ -1,6 +1,8 @@
 """Scalping des pics de volatilité, TP court et SL plus large — bougies 1 min.
 
-  python3 scripts/scalp.py <dossier CSV 1m> <BTC|GOLD>
+  python3 scripts/scalp.py <dossier CSV 1m> <BTC|GOLD> [inverse]
+
+« inverse » : TP = 0,5 / 1 / 2 × amplitude et SL = 0,25 / 0,5 × TP (TP plus grand que le SL).
 
 Signal : bougie dont l'amplitude dépasse m × l'amplitude moyenne des 60 minutes précédentes et dont
 le corps fait au moins 60 % de l'amplitude. Entrée à l'ouverture suivante, dans le sens de la bougie
@@ -14,6 +16,7 @@ from array import array
 from datetime import datetime, timezone
 
 DIR, ASSET = sys.argv[1], sys.argv[2]
+INV = len(sys.argv) > 3 and sys.argv[3] == 'inverse'  # TP grand, SL court
 RT = {'BTC': 0.0010, 'GOLD': 0.00022}[ASSET]
 LEV = {'BTC': 2, 'GOLD': 20}[ASSET]
 SPLIT = datetime(2025, 7, 1, tzinfo=timezone.utc).timestamp() * 1000
@@ -97,7 +100,7 @@ def leverage(x, lev):
 
 grid = []
 cache = {}
-for m, mode, a, k in itertools.product((3, 5, 8), ('impulsion', 'contre'), (0.25, 0.5), (2, 3)):
+for m, mode, a, k in itertools.product((3, 5, 8), ('impulsion', 'contre'), *(((0.5, 1, 2), (0.25, 0.5)) if INV else ((0.25, 0.5), (2, 3)))):
     sig = cache.setdefault(m, signals(m))
     tr, te = run(sig, mode, a, k)
     grid.append(dict(seuil=m, sens=mode, tp_x_amplitude=a, sl_x_tp=k, apprentissage=st(tr), test=st(te), _tr=tr, _te=te))
