@@ -81,6 +81,8 @@ export class Bot {
   }
 
   log(epic, kind, text) {
+    const cur = this.account?.currency;
+    if (cur && cur !== 'USD') text = text.replace(/\bUSD\b/g, cur);
     this.feed.push({ t: Date.now(), epic, kind, text });
     if (this.feed.length > 300) this.feed.splice(0, this.feed.length - 300);
   }
@@ -173,8 +175,15 @@ export class Bot {
     const p = b.pending;
     if (!p?.orderId || this.orders.some((o) => o.orderId === p.orderId)) return;
     const known = new Set(b.layers.map((l) => l.dealId));
+    // Le compte peut porter d'autres positions (autres robots, trades manuels) : on n'adopte qu'une
+    // position nouvelle (absente quand le STOP a été posé), de même taille et proche du niveau du STOP.
+    const pre = new Set(p.preIds || []);
+    const spread = s.quote ? s.quote.ask - s.quote.bid : 0;
+    const tol = Math.max((b.zone || 0) * 0.5, spread * 10, 1e-9);
     const cand = this.positions
-      .filter((x) => x.epic === s.epic && !known.has(x.dealId) && x.dir === p.dir && (!x.time || x.time >= (p.placedAt || 0) - 120e3))
+      .filter((x) => x.epic === s.epic && !known.has(x.dealId) && !pre.has(x.dealId) && x.dir === p.dir
+        && Math.abs(x.size - p.size) < 1e-9 && Math.abs(x.level - p.level) <= tol
+        && (!x.time || x.time >= (p.placedAt || 0) - 120e3))
       .sort((x, y) => (y.time || 0) - (x.time || 0))[0];
     if (cand) {
       onFilled(b, s.cfg, { dir: cand.dir, size: cand.size, layer: p.layer }, { dealId: cand.dealId, level: cand.level, size: cand.size, time: cand.time || Date.now() }, s.ind, this.broker.rules(s.epic));
@@ -202,7 +211,8 @@ export class Bot {
     if (p.failUntil && Date.now() < p.failUntil) return;
     try {
       const r = await this.broker.placeStop(s.epic, p.dir, p.size, lvl);
-      Object.assign(p, { orderId: r.orderId, placedAt: Date.now(), dirty: false, failUntil: 0 });
+      const preIds = this.positions.filter((x) => x.epic === s.epic).map((x) => x.dealId);
+      Object.assign(p, { orderId: r.orderId, placedAt: Date.now(), dirty: false, failUntil: 0, preIds });
       this.log(s.epic, 'zone', `L${p.layer} ${D(p.dir)} STOP ${p.size} @ ${lvl.toFixed(2)} • waiting for trigger`);
     } catch (e) {
       p.failUntil = Date.now() + 60e3;
@@ -217,6 +227,18 @@ export class Bot {
   }
 
   dayCheck(now) {
+    // Nouveau compte (passage simulation → Capital.com, autre sous-compte…) : rien de l'ancien
+    // compte ne doit servir (solde de départ, historique, paniers).
+    const acct = `${this.broker.name}:${this.broker.env}:${this.account.id}`;
+    if (this.global.accountKey !== acct) {
+      const first = !this.global.accountKey;
+      this.global.accountKey = acct;
+      this.global.dayStart = null;
+      this.global.halted = false;
+      this.history = [];
+      for (const s of Object.values(this.sym)) s.basket = newBasket(s.epic);
+      if (!first || this.broker.name !== 'sim') this.log(null, 'info', `Compte ${this.account.name || this.account.id} (${this.account.currency}) · compteurs remis à zéro`);
+    }
     const key = new Date(now).toISOString().slice(0, 10);
     if (this.global.dayKey !== key || this.global.dayStart === null) {
       this.global.dayKey = key;

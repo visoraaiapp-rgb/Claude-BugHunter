@@ -84,3 +84,35 @@ test('compte réel : aucun ordre tant que le trading réel n\'est pas armé', as
   await bot.tick();
   assert.equal(broker.pos.length, 0);
 });
+
+test('une position d\'un autre robot n\'est pas prise pour la couverture', async () => {
+  const broker = new TestBroker();
+  const bot = new Bot({ broker, calendar: cal() });
+  bot.setConfig('GOLD', { zoneAtr: 1, minZone: 2, maxZone: 2, cooldownSec: 0, tpUsd: 3 });
+  bot.setEnabled('GOLD', true);
+  await bot.tick();
+  const p = bot.sym.GOLD.basket.pending;
+  assert.ok(p.orderId);
+  // un autre robot ouvre une vente sur l'or, puis l'ordre STOP disparaît (annulé à la main)
+  broker.pos.push({ dealId: 'AUTRE', epic: 'GOLD', dir: -1, size: 0.5, level: 4250, time: Date.now() });
+  broker.orders = [];
+  bot.lastTick = 0;
+  await bot.tick();
+  const b = bot.sym.GOLD.basket;
+  assert.equal(b.layers.length, 1, 'la position étrangère n\'est pas adoptée');
+  assert.ok(!b.layers.some((l) => l.dealId === 'AUTRE'));
+  assert.ok(b.pending.orderId, 'le STOP est reposé');
+});
+
+test('changement de compte : solde de départ et arrêt journalier remis à zéro', async () => {
+  const broker = new TestBroker();
+  const bot = new Bot({ broker, calendar: cal() }).importState({
+    global: { accountKey: 'sim:sim:SIM', dayKey: new Date().toISOString().slice(0, 10), dayStart: 10000, halted: true },
+  });
+  broker.balance = 1745;
+  broker.account = async () => ({ id: 'REEL1', name: 'Réel', currency: 'EUR', balance: 1745, equity: 1750, floating: 5, available: 1700, margin: 50 });
+  await bot.tick();
+  assert.equal(bot.global.dayStart, 1745);
+  assert.equal(bot.global.halted, false);
+  assert.ok(bot.feed.some((e) => /EUR/.test(e.text)));
+});

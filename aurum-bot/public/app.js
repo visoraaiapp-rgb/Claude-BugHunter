@@ -411,7 +411,7 @@ function sheetSettings() {
       <div class="it"><label>Objectif<small>FIXED : montant fixe · SCALED : × couches</small></label><div class="seg" data-seg="tpMode">
         <button class="${c.tpMode === 'FIXED' ? 'on' : ''}" data-v="FIXED">FIXED</button>
         <button class="${c.tpMode === 'SCALED' ? 'on' : ''}" data-v="SCALED">SCALED</button></div></div>
-      ${field('tpUsd', 'Objectif du panier (USD)', c.tpUsd)}
+      ${field('tpUsd', `Objectif du panier (${S.account.currency || 'USD'})`, c.tpUsd)}
       ${field('baseLot', 'Lot de base (L1)', c.baseLot, '0.01')}
       ${field('lotMult', 'Multiplicateur de lot', c.lotMult, '0.1', 'Lot couche n = lot × mult^(n-1)')}
       ${field('maxLayers', 'Couches max.', c.maxLayers, '1')}
@@ -431,9 +431,9 @@ function sheetSettings() {
     </div></div>
 
     <div class="grp"><h3>Protection</h3><div class="card">
-      ${field('maxBasketLossUsd', 'Perte max. par panier (USD)', c.maxBasketLossUsd, '1', 'Clôture forcée de tout le panier')}
+      ${field('maxBasketLossUsd', `Perte max. par panier (${S.account.currency || 'USD'})`, c.maxBasketLossUsd, '1', 'Clôture forcée de tout le panier')}
       ${toggle('newsGuard', 'High Impact Guard', c.newsGuard, 'Pas d\'entrée autour des annonces USD majeures')}
-      <div class="it"><label>Perte journalière max. (USD)<small>Plus de nouveau panier ce jour-là</small></label><input type="number" inputmode="decimal" data-glob="dailyLossUsd" value="${g.dailyLossUsd}"></div>
+      <div class="it"><label>Perte journalière max. (${S.account.currency || 'USD'})<small>Plus de nouveau panier ce jour-là</small></label><input type="number" inputmode="decimal" data-glob="dailyLossUsd" value="${g.dailyLossUsd}"></div>
       <div class="it"><label>Blocage avant annonce (min)</label><input type="number" inputmode="numeric" data-glob="newsBefore" value="${g.newsBefore}"></div>
       <div class="it"><label>Blocage après annonce (min)</label><input type="number" inputmode="numeric" data-glob="newsAfter" value="${g.newsAfter}"></div>
       ${g.halted ? '<div class="it"><label class="neg">Arrêt journalier actif</label><button class="btn ghost" style="width:auto;padding:8px 12px;font-size:13px" data-act="unhalt">Lever</button></div>' : ''}
