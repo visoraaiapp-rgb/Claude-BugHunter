@@ -136,4 +136,10 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// Offre gratuite Render : le service s'endort après 15 min sans visite. Le robot doit tourner en
+// continu, donc il visite sa propre adresse publique toutes les 10 minutes.
+if (env.RENDER_EXTERNAL_URL && env.KEEP_ALIVE !== 'false') {
+  setInterval(() => { fetch(`${env.RENDER_EXTERNAL_URL}/api/health`).catch(() => {}); }, 10 * 60e3);
+}
+
 server.listen(PORT, () => console.log(`AURUM X4 · ${useCapital ? `Capital.com ${broker.env}` : 'simulation'} · http://localhost:${PORT}`));
