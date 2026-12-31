@@ -134,3 +134,27 @@ optimisation.
   avec t = 0,06, donc indiscernable du hasard.
 - Sans aucun frais, le mouvement moyen du BTC entre 3 h et 6 h est d'environ −1 à −2 points de base
   par heure, bien moins que les 10 points de base d'écart à payer. Celui de l'or est quasi nul.
+
+## Contre-tendance à l'ouverture de Tokyo (00:00 UTC), stop court
+
+`scripts/tokyo.py`, sur bougies 1 min de 2024 à 2026 (782 ouvertures, du lundi au vendredi).
+
+**Règles :**
+- On repère si la dernière clôture avant 00:00 UTC est dans le bas du range des W heures
+  précédentes (achat) ou dans le haut (vente).
+- On entre en sens inverse à 00:00 UTC.
+- Stop = s × volatilité horaire, objectif = r × stop, sortie forcée après 4 h.
+- Si stop et objectif sont touchés dans la même minute, on compte le stop.
+
+**Paramètres testés :** 36 combinaisons (W = 2, 4 ou 6 h ; zone à 15 ou 25 % du range ;
+stop à 0,25, 0,5 ou 1 × la volatilité horaire ; objectif à 1 ou 2 × le stop).
+
+**Méthode :** réglage sur 01/2024 – 06/2025 (apprentissage), vérification sur 07/2025 – 12/2026
+(test). Frais déduits.
+
+**Résultats :**
+- **Bitcoin :** 0 combinaison positive sur 36, ni en apprentissage ni en test. La meilleure en
+  apprentissage (−3,0 points de base par trade) tombe à −13,5 points de base par trade en test.
+- **Or (PAXG) :** 18 combinaisons positives en apprentissage, mais seulement 3 restent positives en
+  test, à +0,05 à +0,8 point de base par trade (t ≤ 0,2, c'est-à-dire du bruit). La meilleure en
+  apprentissage (+7 points de base par trade) devient négative en test (−1,35).
