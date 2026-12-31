@@ -1,0 +1,74 @@
+# Backtest AURUM X4 — juin à décembre 2026
+
+Le script `scripts/backtest.js` fait tourner **le vrai robot** (`lib/bot.js`, `lib/strategy.js`) minute par
+minute sur l'historique, avec un courtier simulé.
+
+**Période :** 1er juin au 30 décembre 2026, 7 mois, environ 306 000 bougies M1 par marché.
+
+**Données :** archives officielles Binance (`data.binance.vision`).
+- Bitcoin : BTC/USDT.
+- Or : PAXG/USDT (jeton adossé à l'or), dont on retire les heures de fermeture de l'or.
+
+**Hypothèses du courtier simulé :**
+- Solde de départ : 2 000 $.
+- Écart achat/vente : 0,40 $ pour l'or, 50 $ pour le BTC.
+- Marge : 5 % pour l'or, 50 % pour le BTC.
+- Un ordre est refusé si la marge est insuffisante.
+- Clôture forcée quand les capitaux tombent sous 50 % de la marge utilisée.
+
+**Réglages :** ceux par défaut de l'app (lot de départ 1 oz pour l'or, 0,01 BTC pour le bitcoin,
+perte max. 150 $ par panier, 300 $ par jour). La garde des annonces est coupée, faute d'historique
+du calendrier économique.
+
+**Deux fréquences de surveillance :**
+- *1/min* : un cycle par minute, ce qui correspond à la production actuelle quand l'app est fermée
+  (ping cron-job.org) ;
+- *4/min* : quatre cycles par minute, aux extrêmes de chaque bougie. C'est optimiste.
+
+## Résultats (solde de départ 2 000 $)
+
+| Marché · mode | Cycles | Résultat | Paniers | Réussite | Gain moyen | Perte moyenne | Facteur de profit | Baisse max. |
+|---|---|---|---|---|---|---|---|---|
+| Or · couverture auto | 1/min | **−1 224 $** (−61 %) | 1 937 | 96,9 % | +4,30 | −154,92 | 0,87 | −2 169 $ |
+| Or · couverture auto | 4/min | +12 837 $ (+642 %) | 10 484 | 98,1 % | +4,47 | −165,82 | 1,39 | −863 $ |
+| Or · marché volatil | 1/min | **−1 305 $** (−65 %) | 1 448 | 95,5 % | +6,46 | −157,44 | 0,87 | −2 735 $ |
+| Or · marché volatil | 4/min | −76 $ (−4 %) | 2 789 | 96,2 % | +6,36 | −160,12 | 1,00 | −1 686 $ |
+| Bitcoin · couverture auto | 1/min | **−494 $** (−25 %) | 100 | 95,0 % | +2,81 | −152,18 | 0,35 | −602 $ |
+| Bitcoin · couverture auto | 4/min | −74 $ (−4 %) | 258 | 97,7 % | +3,31 | −151,49 | 0,92 | −402 $ |
+| Bitcoin · marché volatil | 1/min | **−124 $** (−6 %) | 62 | 95,2 % | +5,74 | −154,32 | 0,73 | −374 $ |
+| Bitcoin · marché volatil | 4/min | −345 $ (−17 %) | 97 | 93,8 % | +6,15 | −150,78 | 0,62 | −485 $ |
+
+## Lecture
+
+1. **Taux de réussite trompeur.** 95 à 98 % de paniers gagnants, mais un panier perdant
+   (environ −150 $) efface 25 à 50 paniers gagnants (+3 à +6 $). C'est le profil classique d'une
+   couverture à lots croissants (martingale).
+2. **Dans les conditions réelles de production (1/min), les 4 configurations perdent.** L'or perd
+   61 à 65 % du capital en 7 mois.
+3. **Le seul résultat positif (or, couverture auto, 4/min) n'est pas fiable :**
+   - Il suppose que le robot voit le plus haut et le plus bas exacts de chaque minute.
+   - Sur PAXG, ces extrêmes viennent souvent des allers-retours entre prix d'achat et de vente d'un
+     marché très peu liquide : 23 % de bougies M1 sans aucun mouvement, volume médian de 0,55 once
+     par minute.
+   - Avec un objectif de 2 $ sur 1 once, c'est ce bruit qui déclenche les gains.
+   - La même configuration surveillée une fois par minute perd 61 %.
+4. **Marge :** avec 2 000 $, Capital.com refuserait les couches 4 à 6 sur l'or (jusqu'à 14 700 $ de
+   marge demandés) et les couches 3 à 6 sur le bitcoin. Les couvertures refusées laissent des
+   paniers bloqués : plusieurs mois sans aucun nouveau panier sur le bitcoin, avec un panier ouvert
+   pendant des semaines.
+
+## Limites
+
+- PAXG n'est qu'une approximation de l'or Capital.com : prix, liquidité et volatilité diffèrent.
+- Les frais de financement nocturne ne sont pas comptés. Ils sont défavorables pour des paniers
+  gardés plusieurs jours.
+- Le chemin du prix à l'intérieur d'une minute est reconstitué (ouverture, extrêmes, clôture).
+- Le passé ne garantit rien, dans un sens comme dans l'autre.
+
+## Relancer
+
+```
+node scripts/backtest.js --epic GOLD --mode auto --data <dossier CSV PAXGUSDT> --balance 2000 --ticks 1
+node scripts/backtest.js --epic BTCUSD --mode volatile --data <dossier CSV BTCUSDT> --ticks 4 \
+  --cfg '{"baseLot":0.005,"maxBasketLossUsd":80}'
+```
