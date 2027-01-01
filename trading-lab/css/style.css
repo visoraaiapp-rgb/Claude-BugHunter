@@ -698,3 +698,8 @@ details.fold[open] > summary { margin-bottom: 12px; }
 details.fold[open] > summary::after { transform: rotate(225deg); }
 details.fold > summary .muted { font-size: 12px; }
 details.fold:not([open]) { padding-top: 14px; padding-bottom: 14px; }
+.tc-medal.m2 { color: #14181f; background: linear-gradient(135deg, #eef2f8, #aab6c9); box-shadow: 0 0 22px -6px #aab6c9; }
+.tc-medal.m3 { color: #1f1206; background: linear-gradient(135deg, #f0b27a, #c0783f); box-shadow: 0 0 22px -6px #c0783f; }
+.auto-settings { margin-bottom: 4px; }
+.auto-card.off .auto-settings { display: none; }
+.auto-rules li:last-child:nth-child(odd) { grid-column: 1 / -1; }

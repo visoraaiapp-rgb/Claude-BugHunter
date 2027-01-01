@@ -45,7 +45,8 @@ export const DEFAULT_COPY = {
   freshMinutes: 15,
   minLeaderNotional: 1000,
   capUsd: 100000, // plafond par trade choisi dans l'application
-  sizing: 'fixed', // 'fixed' ou 'conviction' (selon la part du compte engagée par le leader)
+  sizing: 'proportional', // 'proportional' (même part du capital que le leader), 'fixed' ou 'conviction'
+  breakevenPips: 30, // stop déplacé au prix d'entrée dès 30 pips de gain (0 = désactivé)
   maxMult: 3, // conviction : multiplicateur maximal du montant de base
   slPct: 0, // stop-loss en % du prix d'entrée (0 = aucun)
   tpPct: 0, // take-profit en % (0 = aucun)
@@ -108,12 +109,12 @@ export function normalizeCopy(raw = {}) {
   const seen = new Set();
   copy.leaders = list.filter((a) => isAddress(a) && !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase())).slice(0, MAX_LEADERS);
   copy.leader = copy.leaders[0] || copy.leader;
-  // pilote automatique : un seul leader (le meilleur trader du jour), toutes ses positions
+  // pilote automatique : l'équipe choisie (1 trader, ou 3 avec un vote 2 sur 3), toutes ses positions
   copy.auto = normalizeAuto(raw.auto);
   if (copy.auto.enabled) {
-    copy.leaders = copy.auto.leader ? [copy.auto.leader] : [];
-    copy.leader = copy.auto.leader;
-    copy.minAgree = 1;
+    copy.leaders = copy.auto.team.map((m) => m.address);
+    copy.leader = copy.leaders[0] || '';
+    copy.minAgree = copy.leaders.length >= 3 ? 2 : 1;
     copy.joinExisting = true;
   }
   copy.minAgree = Math.min(Math.max(1, copy.leaders.length), Math.max(1, Math.floor(+copy.minAgree || 1)));
@@ -121,7 +122,8 @@ export function normalizeCopy(raw = {}) {
   copy.maxPositions = Math.min(50, Math.max(0, Math.floor(+copy.maxPositions || 0)));
   copy.freshMinutes = Math.max(1, +copy.freshMinutes || DEFAULT_COPY.freshMinutes);
   copy.minLeaderNotional = Math.max(0, +copy.minLeaderNotional || 0);
-  copy.sizing = copy.sizing === 'conviction' ? 'conviction' : 'fixed';
+  copy.sizing = ['proportional', 'conviction', 'fixed'].includes(copy.sizing) ? copy.sizing : 'proportional';
+  copy.breakevenPips = Math.min(10000, Math.max(0, Number.isFinite(+copy.breakevenPips) ? +copy.breakevenPips : 30));
   copy.maxMult = Math.min(10, Math.max(1, +copy.maxMult || 3));
   copy.slPct = Math.min(50, Math.max(0, +copy.slPct || 0));
   copy.tpPct = Math.min(500, Math.max(0, +copy.tpPct || 0));
@@ -240,8 +242,8 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   // pilote automatique : pendant 5 min après un changement de trader, les positions que le
   // nouveau trader n'a pas sont fermées (copie uniquement du meilleur trader du jour)
   const auto = copy.auto || {};
-  const switched = Boolean(auto.enabled && auto.prevLeader && auto.leader
-    && auto.prevLeader.toLowerCase() !== auto.leader.toLowerCase() && now - auto.since < 5 * 60e3);
+  const switched = Boolean(auto.enabled && ((auto.changedAt && now - auto.changedAt < 5 * 60e3)
+    || (auto.prevLeader && auto.leader && auto.prevLeader.toLowerCase() !== auto.leader.toLowerCase() && now - auto.since < 5 * 60e3)));
 
   for (const [coin, epic] of Object.entries(copy.markets)) {
     // signaux de tous les leaders sur ce marché (un leader = une voix)
@@ -269,7 +271,7 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
       // déjà aligné : on garde les mêmes TP/SL que les leaders
       const st = stopsOf(ldir > 0 ? longs : shorts);
       if (copy.stopsMode === 'leader' && (st.slRatio || st.tpRatio)) {
-        for (const p of my) stopsSync.push({ type: 'stops', coin, epic, dealId: p.dealId, dir: p.dir, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, bid: p.bid, offer: p.offer, ...st });
+        for (const p of my) stopsSync.push({ type: 'stops', coin, epic, dealId: p.dealId, dir: p.dir, entry: p.level, trailing: p.trailing, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, bid: p.bid, offer: p.offer, ...st });
       }
       continue;
     }
@@ -486,6 +488,27 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   }
 
   let actions = planCopy({ copy, leaderPositions: state.positions, leaderFills: fills, mine, now });
+  // breakeven : dès N pips de gain, le stop de chaque position copiée passe au prix d'entrée
+  if (copy.breakevenPips > 0) {
+    const closing = new Set(actions.filter((a) => a.type === 'close').map((a) => a.dealId));
+    const coinOf = Object.fromEntries(Object.entries(copy.markets).map(([c, e]) => [e, c]));
+    for (const p of mine) {
+      if (closing.has(p.dealId)) continue;
+      const be = breakevenLevel(p, copy.breakevenPips);
+      const sync = actions.find((a) => a.type === 'stops' && a.dealId === p.dealId);
+      if (sync) sync.be = be;
+      else if (be) actions.push({ type: 'stops', coin: coinOf[p.epic] || '', epic: p.epic, dealId: p.dealId, dir: p.dir, entry: p.level, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, bid: p.bid, offer: p.offer, be });
+    }
+  }
+  // taille proportionnelle : ton capital Capital.com (lu une fois, seulement s'il y a une ouverture)
+  let myEquity = 0;
+  if (copy.sizing === 'proportional' && client && actions.some((a) => a.type === 'open')) {
+    try {
+      const accs = await client.accounts();
+      const acc = accs.find((a) => a.preferred) || accs[0];
+      myEquity = acc ? acc.balance + (acc.pnl || 0) : 0;
+    } catch { myEquity = 0; }
+  }
   if (leaderErrors.length) {
     const held = actions.filter((a) => a.type === 'close' && blind(a.coin));
     actions = actions.filter((a) => !held.includes(a));
@@ -508,8 +531,15 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
       if (a.type === 'stops') {
         const price = a.dir > 0 ? a.bid : a.offer;
         if (!(price > 0)) { a.unchanged = true; continue; }
-        const want = copyStops(copy, { dir: a.dir, price, slRatio: a.slRatio, tpRatio: a.tpRatio });
-        const differs = (x, y) => Boolean(x) && (!y || Math.abs(x / y - 1) > 0.003);
+        const want = a.slRatio || a.tpRatio ? copyStops(copy, { dir: a.dir, price, slRatio: a.slRatio, tpRatio: a.tpRatio }) : {};
+        delete want.trailingStop;
+        delete want.stopDistance;
+        if (a.be && (!want.stopLevel || (a.be - want.stopLevel) * a.dir > 0)) { want.stopLevel = a.be; a.breakeven = true; }
+        // stop déjà au prix d'entrée (ou mieux) : il n'est plus jamais relâché
+        const cur = a.current.stopLevel;
+        if (want.stopLevel && cur && a.entry && (cur - a.entry) * a.dir >= 0 && (want.stopLevel - cur) * a.dir < 0) delete want.stopLevel;
+        if (a.trailing) delete want.stopLevel;
+        const differs = (x, y) => Boolean(x) && (!y || Math.abs(x / y - 1) > (a.breakeven ? 1e-9 : 0.003));
         const upd = {};
         if (differs(want.stopLevel, a.current.stopLevel)) upd.stopLevel = want.stopLevel;
         if (differs(want.profitLevel, a.current.profitLevel)) upd.profitLevel = want.profitLevel;
@@ -530,7 +560,12 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         if (m.status && m.status !== 'TRADEABLE') throw new Error(`marché ${a.epic} fermé (${m.status})`);
         const price = a.dir > 0 ? m.offer : m.bid;
         // montant : fixe, ou selon la conviction du leader, toujours sous le plafond
-        a.amountUsd = Math.min(tradeAmount(copy, { leaderValue: a.leaderValue, leaderAccount: a.leaderAccount }), effectiveCap(copy, env));
+        a.amountUsd = Math.min(tradeAmount(copy, { leaderValue: a.leaderValue, leaderAccount: a.leaderAccount, myEquity }), effectiveCap(copy, env));
+        if (copy.sizing === 'proportional') {
+          a.note = myEquity > 0
+            ? `taille proportionnelle : ${Math.round(Math.abs(a.leaderValue)).toLocaleString('fr-FR')} $ sur un compte de ${Math.round(a.leaderAccount).toLocaleString('fr-FR')} $ chez le leader, pour ${Math.round(myEquity).toLocaleString('fr-FR')} de capital`
+            : `capital Capital.com illisible : montant de base ${copy.amountUsd} $`;
+        }
         const size = roundSize(a.amountUsd / price, m.minSize);
         if (!(size > 0) || size < m.minSize) {
           throw new Error(`${a.amountUsd} $ donne ${size} unité(s), sous le minimum de ${m.minSize} sur ${a.epic}`);
@@ -553,7 +588,7 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
               Object.assign(a, await send(a.stops));
             } else if (Object.keys(a.stops).length && /stop|profit|level|distance/i.test(err.message)) {
               // TP/SL refusés (distance minimale du marché…) : on copie quand même, sans eux, et on le signale
-              a.note = `TP/SL refusés par Capital.com (${err.message}) : position ouverte sans eux`;
+              a.note = `${a.note ? `${a.note} ; ` : ''}TP/SL refusés par Capital.com (${err.message}) : position ouverte sans eux`;
               a.stops = {};
               try {
                 Object.assign(a, await send({}));
@@ -622,6 +657,29 @@ export function stopLevels({ dir, price, slPct = 0, tpPct = 0, trailing = false,
   return out;
 }
 
+/**
+ * Taille d'un pip selon le prix : 0,0001 sous 10 (EUR/USD, petites cryptos), 0,01 de 10 à 1 000
+ * (USD/JPY, actions, SOL…), 1 au-delà (indices, or, BTC, ETH).
+ */
+export function pipSize(price) {
+  const p = Math.abs(+price || 0);
+  return p < 10 ? 0.0001 : p < 1000 ? 0.01 : 1;
+}
+
+/**
+ * Breakeven : prix d'entrée si la position gagne au moins `pips` pips et que son stop est
+ * encore moins protecteur que l'entrée ; sinon null.
+ */
+export function breakevenLevel(p, pips) {
+  if (!(pips > 0) || p.trailing || !(p.level > 0)) return null;
+  const price = p.dir > 0 ? p.bid : p.offer; // prix de clôture de la position
+  if (!(price > 0)) return null;
+  const gain = (price - p.level) * p.dir;
+  if (gain + 1e-9 < pips * pipSize(p.level)) return null;
+  if (p.stopLevel && (p.stopLevel - p.level) * p.dir >= 0) return null; // déjà au prix d'entrée ou mieux
+  return p.level;
+}
+
 export function describeAction(a, mode) {
   const tag = mode === 'simulation' ? '🧪 [SIMULATION]' : mode === 'réel' ? '💶 [RÉEL]' : '🎓 [DÉMO]';
   const side = a.dir > 0 ? 'ACHAT' : 'VENTE';
@@ -633,7 +691,8 @@ export function describeAction(a, mode) {
   }
   if (a.type === 'stops') {
     const parts = [a.stops?.stopLevel && `stop ${a.stops.stopLevel}`, a.stops?.profitLevel && `objectif ${a.stops.profitLevel}`].filter(Boolean).join(', ');
-    return `${tag} Copy-trading : TP/SL alignés sur le leader, ${a.epic} → ${parts}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
+    const what = a.breakeven ? `breakeven (stop au prix d'entrée ${a.entry})` : 'TP/SL alignés sur le leader';
+    return `${tag} Copy-trading : ${what}, ${a.epic} → ${parts}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
   }
   if (a.type === 'close') {
     return `${tag} Copy-trading : clôture ${a.epic} (${a.reason})${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;

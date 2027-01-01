@@ -29,7 +29,8 @@ function persister(req, body) {
     const { job } = await cj.findAll(`https://${host}/api/cron`);
     if (!job) throw new Error('tâche cron-job.org introuvable');
     const raw = body.config || {};
-    const config = { ...raw, copy: { ...(raw.copy || {}), auto, leaders: auto.leader ? [auto.leader] : [], leader: auto.leader } };
+    const leaders = (auto.team || []).map((m) => m.address);
+    const config = { ...raw, copy: { ...(raw.copy || {}), auto, leaders, leader: leaders[0] || '' } };
     const def = buildJob({ url: job.url, secret: process.env.CRON_SECRET, bypass: req.headers['x-vercel-protection-bypass'] || '', config, key });
     await cj.upsert({ extendedData: def.extendedData }, job.jobId);
     return { ok: true, jobId: job.jobId };

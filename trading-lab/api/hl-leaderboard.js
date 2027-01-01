@@ -45,7 +45,12 @@ export default async function handler(req, res) {
       const coins = (Array.isArray(body?.markets) ? body.markets : String(q.markets || '').split(','))
         .map((s) => String(s).trim()).filter((s) => /^[A-Za-z0-9:_.-]{1,40}$/.test(s)).slice(0, 400);
       const markets = Object.fromEntries(coins.map((c) => [c, c]));
-      const r = await findBestTrader({ markets, minAccount: num(body?.minAccount ?? q.minAccount, 10000), minVolume: num(body?.minVolume ?? q.minVolume, 50000), deadline: Date.now() + 20000 });
+      const a = body?.auto && typeof body.auto === 'object' ? body.auto : {};
+      const auto = {
+        strategy: a.strategy === 'day' ? 'day' : 'pro', count: +a.count === 3 ? 3 : 1,
+        inactiveH: a.inactiveH, minAccount: body?.minAccount ?? a.minAccount ?? q.minAccount,
+      };
+      const r = await findBestTrader({ markets, auto, deadline: Date.now() + 20000 });
       res.setHeader('Cache-Control', 'no-store');
       res.status(200).json(r);
       return;

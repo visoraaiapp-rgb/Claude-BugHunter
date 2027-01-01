@@ -318,20 +318,30 @@
     <label class="switch-row">
       <input type="checkbox" id="cp-auto" role="switch" checked>
       <span class="switch" aria-hidden="true"></span>
-      <span><b>Copier uniquement le meilleur trader du jour</b><br><span class="muted">Choisi chaque jour d'après le classement officiel Hyperliquid, puis copié en automatique sur Capital.com.</span></span>
+      <span><b>Choisir et copier automatiquement les meilleurs traders</b><br><span class="muted">Sélection d'après le classement officiel Hyperliquid, copie en automatique sur ton compte Capital.com.</span></span>
     </label>
     <div id="auto-trader" class="auto-trader"></div>
-    <ul class="auto-rules">
-      <li><span>01</span>Nouvelle recherche chaque jour (heure de Paris)</li>
-      <li><span>02</span>Nouvelle recherche après chaque trade perdant du trader copié (il peut être choisi à nouveau)</li>
-      <li><span>03</span>Jamais un trader inactif depuis plus de 2 h ; le trader copié inactif plus de 2 h est retiré</li>
-      <li><span>04</span>Toutes ses positions sont copiées, y compris celles déjà ouvertes</li>
-    </ul>
-    <div class="row2">
+    <div class="row2 auto-settings">
+      <label>Stratégie
+        <select id="cp-auto-strat">
+          <option value="pro">Pro · 30 jours (recommandé)</option>
+          <option value="day">Meilleur du jour (risqué)</option>
+        </select>
+      </label>
+      <label>Traders copiés
+        <select id="cp-auto-count">
+          <option value="1">1 trader</option>
+          <option value="3">3 traders · vote 2 sur 3</option>
+        </select>
+      </label>
       <label>Compte minimum du trader ($)
-        <input id="cp-auto-min" type="number" value="10000" min="0" step="1000" inputmode="numeric">
+        <input id="cp-auto-min" type="number" value="100000" min="0" step="1000" inputmode="numeric">
+      </label>
+      <label>Retiré après (heures sans trade)
+        <input id="cp-auto-idle" type="number" value="24" min="1" max="72" step="1" inputmode="numeric">
       </label>
     </div>
+    <ul class="auto-rules" id="auto-rules"></ul>
     <div class="actions">
       <button id="auto-search" class="primary">Rechercher le meilleur trader maintenant</button>
       <button id="auto-podium" class="secondary">Voir le podium</button>
@@ -401,6 +411,7 @@ SOL=SOLUSD</textarea>
         <div class="row2">
           <label>Taille des positions
             <select id="cp-sizing">
+              <option value="proportional">Proportionnelle au capital</option>
               <option value="fixed">Montant fixe</option>
               <option value="conviction">Selon la conviction du leader</option>
             </select>
@@ -422,6 +433,7 @@ SOL=SOLUSD</textarea>
           </label>
           <label>Stop-loss (%) <input id="cp-sl" type="number" value="0" min="0" max="50" step="0.5"></label>
           <label>Take-profit (%) <input id="cp-tp" type="number" value="0" min="0" max="500" step="0.5"></label>
+          <label>Breakeven à (pips, 0 = non) <input id="cp-be" type="number" value="30" min="0" max="10000" step="1" inputmode="numeric"></label>
         </div>
         <label class="check"><input type="checkbox" id="cp-trailing"> Stop suiveur (le stop suit le prix quand il évolue en ta faveur)</label>
         <p class="hint" id="cp-sizing-hint"></p>

@@ -127,10 +127,11 @@ export default async function handler(req, res) {
       const { config } = await cj.config(job.jobId);
       const cfg = parseConfig(config || {});
       if (!cfg.copy.auto.enabled) throw new Error('Le pilote automatique est désactivé dans la tâche : active-le puis « Activer le fonctionnement 24h/24 ».');
-      const found = await findBestTrader({ markets: cfg.copy.markets, minAccount: cfg.copy.auto.minAccount, minVolume: cfg.copy.auto.minVolume, deadline: Date.now() + 22000 });
+      const found = await findBestTrader({ markets: cfg.copy.markets, auto: cfg.copy.auto, deadline: Date.now() + 22000 });
       if (!found.best) { res.status(200).json({ ...server, found, changed: false }); return; }
-      const auto = applyPick(cfg.copy.auto, found.best, { reason: 'recherche manuelle' });
-      const next = { ...config, copy: { ...config.copy, auto, leaders: [auto.leader], leader: auto.leader } };
+      const auto = applyPick(cfg.copy.auto, found.picks, { reason: 'recherche manuelle' });
+      const leaders = auto.team.map((m) => m.address);
+      const next = { ...config, copy: { ...config.copy, auto, leaders, leader: leaders[0] || '' } };
       const j = await cj.request('GET', `/jobs/${job.jobId}`);
       const headers = j.jobDetails?.extendedData?.headers || {};
       await cj.upsert({ extendedData: { headers, body: JSON.stringify({ scheduled: true, config: next }) } }, job.jobId);
