@@ -8,6 +8,7 @@ import { TREND, DAY, newTrend, trendStep } from './turtle.js';
 import { GTREND, newGtrend, gtStep, held } from './goldtrend.js';
 import { newShadow, shadowStep } from './shadow.js';
 import { TRAIL, PIP, trailLevel } from './trail.js';
+import { vapidKeys, sendPush, cleanSub } from './push.js';
 // Garde-fous des signaux automatiques (modes Tendance et Tendance lente) :
 //  noSignalClose : aucun signal ne clôture un trade en cours (seuls les stops et le bouton Clôturer le font) ;
 //  sameDirOnly : une entrée est bloquée si au moins un trade du même marché est ouvert dans le sens inverse
@@ -18,6 +19,9 @@ export const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
 const MISSING_GRACE_MS = 20e3;
 const D = (dir) => (dir > 0 ? 'ACHAT' : 'VENTE');
+const hm = (t) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' });
+const EV_FR = [[/Non-Farm Employment Change/i, 'Emplois non agricoles (NFP)'], [/Unemployment Rate/i, 'Taux de chômage'], [/Core CPI/i, 'Inflation sous-jacente (CPI core)'], [/CPI/i, 'Inflation (CPI)'], [/Core PCE/i, 'PCE sous-jacent'], [/PPI/i, 'Prix à la production (PPI)'], [/Federal Funds Rate/i, 'Taux directeur de la Fed'], [/FOMC Statement/i, 'Communiqué de la Fed (FOMC)'], [/FOMC Meeting Minutes/i, 'Compte rendu de la Fed (FOMC)'], [/FOMC Press Conference/i, 'Conférence de presse de la Fed'], [/Fed Chair .* Speaks/i, 'Discours du président de la Fed'], [/Advance GDP|GDP/i, 'Croissance (PIB)'], [/Retail Sales/i, 'Ventes au détail'], [/ISM Manufacturing PMI/i, 'ISM manufacturier'], [/ISM Services PMI/i, 'ISM services'], [/JOLTS/i, 'Offres d\'emploi (JOLTS)'], [/Unemployment Claims/i, 'Inscriptions au chômage']];
+const evName = (t) => { for (const [re, fr] of EV_FR) if (re.test(t)) return fr; return t; };
 export const MODE_NAMES = { auto: 'Couverture auto', volatile: 'Marché volatil', trend: 'Tendance (Turtle)', gtrend: 'Tendance lente (EMA 50/200)' };
 // Le mode Tendance n'est proposé que là où il a tenu en backtest (bitcoin, 2018-2026).
 export const TREND_EPICS = ['BTCUSD'];
@@ -40,7 +44,9 @@ export class Bot {
     this.lastError = null;
     this.lastTick = 0;
     this.lastCron = 0;
-    this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
+    this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false, newsAlerts: false };
+    // notifications : clés VAPID (créées une fois), appareils abonnés, annonces déjà signalées
+    this.push = { keys: null, subs: [], sent: [] };
     this.sym = {};
     for (const epic of EPICS) {
       this.sym[epic] = { epic, cfg: { ...defaultConfig(epic), ...TRAIL, pipUsd: PIP[epic], ...GUARD }, enabled: false, basket: newBasket(epic), trend: newTrend(), gt: newGtrend(), shadow: newShadow(epic), attempt: null, days: [], daysAt: 0, m5: [], m5At: 0, h1: [], h1At: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
@@ -80,6 +86,7 @@ export class Bot {
     for (const k of ['account', 'hedgingMode', 'hedgingAt', 'status', 'lastError', 'lastTick', 'lastCron']) if (s[k] !== undefined) this[k] = s[k];
     this.broker.restore?.(s.broker);
     this.calendar.restore?.(s.calendar);
+    if (s.push) this.push = { keys: s.push.keys || null, subs: s.push.subs || [], sent: s.push.sent || [] };
     for (const t of Object.values(this.sym)) if (t.migrated) { delete t.migrated; this.log(t.epic, 'warn', 'Mode Smart Money supprimé : robot passé en Tendance lente et arrêté'); }
     if (this.broker.env === 'live' && !this.global.liveArmed) for (const t of Object.values(this.sym)) t.enabled = false;
     return this;
@@ -107,6 +114,7 @@ export class Bot {
       lastCron: this.lastCron,
       broker: this.broker.toJSON?.() || null,
       calendar: this.calendar.toJSON?.() || null,
+      push: this.push,
     };
   }
 
@@ -135,6 +143,7 @@ export class Bot {
   async cycle() {
     const now = Date.now();
     await this.calendar.refresh().catch(() => {});
+    await this.newsAlerts(now).catch(() => {});
     if (now - this.hedgingAt > 10 * 60e3) {
       const before = this.hedgingMode;
       this.hedgingMode = await this.broker.hedging().catch(() => this.hedgingMode);
@@ -605,6 +614,60 @@ export class Bot {
       if (patch[k] !== undefined && Number.isFinite(+patch[k])) this.global[k] = Math.max(0, +patch[k]);
     }
     if (patch.resetHalt) this.global.halted = false;
+    if (patch.newsAlerts !== undefined) {
+      this.global.newsAlerts = patch.newsAlerts === true;
+      // les annonces déjà publiées ne sont pas signalées d'un coup à l'activation
+      if (this.global.newsAlerts) for (const e of this.calendar.justReleased?.(Date.now()) || []) this.markSent(e);
+      this.log(null, 'info', this.global.newsAlerts ? 'Alertes des annonces majeures activées' : 'Alertes des annonces majeures désactivées');
+    }
+  }
+
+  // ---------- alertes des annonces majeures ----------
+  pushKeys() {
+    if (!this.push.keys) this.push.keys = vapidKeys();
+    return this.push.keys;
+  }
+
+  subscribe(sub) {
+    const s = cleanSub(sub);
+    if (!s) throw new Error('Abonnement aux notifications invalide');
+    this.push.subs = [...this.push.subs.filter((x) => x.endpoint !== s.endpoint), { ...s, at: Date.now() }].slice(-10);
+    this.log(null, 'info', `Notifications activées sur cet appareil (${this.push.subs.length} appareil(s))`);
+  }
+
+  unsubscribe(endpoint) {
+    this.push.subs = this.push.subs.filter((x) => x.endpoint !== endpoint);
+  }
+
+  markSent(e) {
+    const k = `${e.time}|${e.title}`;
+    if (!this.push.sent.includes(k)) this.push.sent.push(k);
+    this.push.sent = this.push.sent.filter((x) => +x.split('|')[0] > Date.now() - 48 * 3600e3).slice(-200);
+  }
+
+  async notify(msg) {
+    if (!this.push.subs.length) return { sent: 0, gone: [], errors: [] };
+    const r = await sendPush(this.push.subs, msg, this.pushKeys());
+    if (r.gone.length) this.push.subs = this.push.subs.filter((x) => !r.gone.includes(x.endpoint));
+    if (r.errors.length) this.log(null, 'warn', `Notification non remise : ${r.errors[0]}`);
+    return r;
+  }
+
+  /** Alerte pour chaque annonce à fort impact qui vient d'être publiée (une seule fois par annonce). */
+  async newsAlerts(now = Date.now()) {
+    if (!this.global.newsAlerts) return 0;
+    let n = 0;
+    for (const e of this.calendar.justReleased?.(now) || []) {
+      const k = `${e.time}|${e.title}`;
+      if (this.push.sent.includes(k)) continue;
+      this.markSent(e);
+      const title = `📢 ${evName(e.title)} · publié`;
+      const body = [`Annonce USD à FORT impact publiée à ${hm(e.time)}`, e.act ? `réel ${e.act}` : '', e.fcst ? `prévu ${e.fcst}` : '', e.prev ? `précédent ${e.prev}` : ''].filter(Boolean).join(' · ');
+      this.log(null, 'news', `${title} — ${body}`);
+      await this.notify({ title, body: `${body}. Forte volatilité possible sur l'or et le bitcoin.`, tag: k, url: './#calendar' });
+      n++;
+    }
+    return n;
   }
 
   async closeAll(epic) {
@@ -622,6 +685,45 @@ export class Bot {
     await this.broker.close(dealId);
     this.positions = this.positions.filter((p) => p.dealId !== dealId);
     this.log(null, 'order', `Position ${dealId} clôturée manuellement`);
+  }
+
+  /** dealId des positions ouvertes par le robot (paniers, Tendance, Tendance lente). */
+  robotIds() {
+    return new Set(Object.values(this.sym).flatMap((s) => [
+      ...(s.basket?.layers || []).map((l) => l.dealId),
+      ...(s.trend?.pos ? [s.trend.pos.dealId] : []),
+      ...(s.gt?.legs || []).map((l) => l.dealId),
+    ]));
+  }
+
+  /**
+   * Clôture manuelle groupée. which : 'win' (positions en gain) ou 'all' ; scope : 'all' | 'bot' | 'ext'.
+   * Lit d'abord les positions à jour chez le courtier (gain réel du moment), puis clôture une par une
+   * dans la limite de `budgetMs` ; `left` indique ce qu'il reste à clôturer (l'app relance).
+   */
+  async closeBulk({ which = 'win', scope = 'all', budgetMs = 20000 } = {}) {
+    if (!['win', 'all'].includes(which)) throw new Error('Choix de clôture inconnu');
+    if (!['all', 'bot', 'ext'].includes(scope)) throw new Error('Filtre inconnu');
+    const t0 = Date.now();
+    this.positions = await this.broker.positions();
+    const mine = this.robotIds();
+    const pick = this.positions.filter((p) => (scope === 'all' || (scope === 'bot') === mine.has(p.dealId)) && (which === 'all' || p.upl > 0));
+    let closed = 0; let pnl = 0; const errors = [];
+    for (const p of pick) {
+      if (Date.now() - t0 > budgetMs) break;
+      try {
+        await this.broker.close(p.dealId);
+        this.positions = this.positions.filter((x) => x.dealId !== p.dealId);
+        closed++; pnl += p.upl;
+      } catch (e) {
+        errors.push(`${p.dealId} : ${e.message}`);
+      }
+    }
+    const left = pick.length - closed - errors.length;
+    const what = which === 'win' ? 'en gain' : 'gains et pertes';
+    if (closed) this.log(null, 'order', `Clôture manuelle groupée (${what}) : ${closed} position(s), résultat ≈ ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} ${this.account?.currency || ''}`.trim());
+    if (errors.length) this.log(null, 'error', `Clôture groupée : ${errors.length} refus (${errors[0]})`);
+    return { found: pick.length, closed, pnl: +pnl.toFixed(2), left, errors: errors.length };
   }
 
   async enableHedging() {
@@ -651,7 +753,7 @@ export class Bot {
       orders: this.orders,
       history: this.history.slice(-50).reverse(),
       preds: this.preds.slice(-300),
-      calendar: { events: this.calendar.upcoming(now), next: this.calendar.nextHigh(now), block, error: this.calendar.error },
+      calendar: { events: this.calendar.upcoming(now), all: this.calendar.recent?.(now) || [], next: this.calendar.nextHigh(now), block, error: this.calendar.error, devices: this.push.subs.length },
       symbols: Object.fromEntries(Object.values(this.sym).map((s) => {
         const ids = new Set(s.basket.layers.map((l) => l.dealId));
         const floating = this.positions.filter((p) => ids.has(p.dealId)).reduce((x, p) => x + p.upl, 0);

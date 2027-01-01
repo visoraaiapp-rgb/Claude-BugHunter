@@ -102,7 +102,10 @@ export function createApp({ env = process.env, store }) {
         // stop suiveur : contrôles toutes les 5 s jusqu'à la fin de la minute, après la réponse
         const follow = r.bot && Object.values(r.bot.sym).some((s) => s.cfg.trailOn && r.bot.trailLegs(s).length);
         const bg = follow && waitUntil(trailLoop(t0, t0 + TRAIL_UNTIL));
-        return send(res, 200, { ok: true, ticked: !!r.out, busy: !!r.busy, status: r.bot?.status, error: r.bot?.lastError || null, trail: follow ? (bg ? 'toutes les 5 s' : 'chaque minute') : 'aucune position suivie' });
+        // annonce majeure dans la minute : alerte envoyée à la seconde officielle de publication
+        const due = r.bot?.global.newsAlerts && r.bot.calendar.dueWithin(Date.now(), TRAIL_UNTIL - 3000);
+        if (due) waitUntil(newsAt(due.time));
+        return send(res, 200, { ok: true, ticked: !!r.out, busy: !!r.busy, status: r.bot?.status, error: r.bot?.lastError || null, trail: follow ? (bg ? 'toutes les 5 s' : 'chaque minute') : 'aucune position suivie', news: due ? due.title : null });
       }
 
       if (p === '/api/login' && req.method === 'POST') {
@@ -129,6 +132,12 @@ export function createApp({ env = process.env, store }) {
         return send(res, 200, { ...r.bot.snapshot(), feed: r.bot.feed.slice(-120) });
       }
 
+      if (p === '/api/push/key') {
+        const r = await locked((bot) => ({ publicKey: bot.pushKeys().publicKey, devices: bot.push.subs.length, on: bot.global.newsAlerts }));
+        if (r.busy) return send(res, 409, { error: 'Le robot est occupé, réessaie dans un instant.' });
+        return send(res, 200, r.out);
+      }
+
       const m = p.match(/^\/api\/candles\/(GOLD|BTCUSD)$/);
       if (m) return send(res, 200, { candles: makeBot(await store.load()).candles(m[1]) });
 
@@ -140,11 +149,19 @@ export function createApp({ env = process.env, store }) {
         if ((x = p.match(/^\/api\/bot\/(GOLD|BTCUSD)\/(start|stop)$/))) bot.setEnabled(x[1], x[2] === 'start');
         else if ((x = p.match(/^\/api\/bot\/(GOLD|BTCUSD)\/config$/))) bot.setConfig(x[1], body);
         else if ((x = p.match(/^\/api\/bot\/(GOLD|BTCUSD)\/closeall$/))) await bot.closeAll(x[1]);
+        else if (p === '/api/positions/close-bulk') extra.bulk = await bot.closeBulk({ which: body.which, scope: body.scope });
         else if ((x = p.match(/^\/api\/positions\/([\w-]+)\/close$/))) await bot.closePosition(x[1]);
         else if (p === '/api/global') {
           if (body.liveArmed === true && body.confirm !== 'REEL') throw new Error('Confirmation « REEL » requise pour armer le trading réel.');
           bot.setGlobal(body);
         } else if (p === '/api/hedging/enable') extra.hedging = await bot.enableHedging();
+        else if (p === '/api/push/subscribe') bot.subscribe(body.subscription);
+        else if (p === '/api/push/unsubscribe') bot.unsubscribe(String(body.endpoint || ''));
+        else if (p === '/api/push/test') {
+          const out = await bot.notify({ title: '🔔 AURUM X4 · test', body: 'Les alertes des annonces majeures arriveront ainsi sur cet appareil.', tag: 'test', url: './#calendar' });
+          if (!out.sent) throw new Error(out.errors[0] ? `Notification non remise : ${out.errors[0]}` : 'Aucun appareil abonné : active d\'abord les notifications.');
+          extra.sent = out.sent;
+        }
         else throw Object.assign(new Error('Route inconnue'), { status: 404 });
       }, { wait: 12000 });
       if (r.busy) return send(res, 409, { error: 'Le robot est occupé, réessaie dans un instant.' });
@@ -152,6 +169,12 @@ export function createApp({ env = process.env, store }) {
     } catch (e) {
       return send(res, e.status || 400, { error: e.message });
     }
+  }
+
+  /** Attend l'heure officielle d'une annonce puis envoie l'alerte (un cycle normal la rattrape sinon). */
+  async function newsAt(time) {
+    await sleep(Math.max(0, time - Date.now() + 500));
+    return locked((bot) => bot.newsAlerts(Date.now()), { wait: 4000 }).catch(() => ({}));
   }
 
   /** Stop suiveur toutes les 5 s jusqu'à `until`, sous verrou (un cycle normal passe toujours en premier). */
@@ -169,5 +192,5 @@ export function createApp({ env = process.env, store }) {
     return passes;
   }
 
-  return { handle, tickIfDue, trailLoop, useCapital };
+  return { handle, tickIfDue, trailLoop, newsAt, useCapital };
 }

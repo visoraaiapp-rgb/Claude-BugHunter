@@ -126,6 +126,7 @@ async function boot() {
     const st = await api('/api/state');
     feed = st.feed || [];
     applyState(st, true);
+    if (location.hash === '#calendar') { history.replaceState(null, '', location.pathname); go('calendar'); }
     await loadCandles();
     poll();
   } catch {
@@ -146,6 +147,7 @@ function poll() {
       const st = await api('/api/state');
       pollFails = 0;
       feed = st.feed || feed;
+      watchNews();
       applyState(st);
     } catch {
       if (++pollFails > 1) setConn('err', 'RECONNEXION');
@@ -416,6 +418,16 @@ function renderExposure() {
       <button data-v="bot" class="${ui.posFilter === 'bot' ? 'on' : ''}">Robot (${nBot})</button>
       <button data-v="ext" class="${ui.posFilter === 'ext' ? 'on' : ''}">Externes (${all.length - nBot})</button>
     </div>
+    ${(() => {
+      const nWin = list.filter((p) => p.upl > 0).length;
+      const gain = list.filter((p) => p.upl > 0).reduce((a, p) => a + p.upl, 0);
+      const tot = list.reduce((a, p) => a + p.upl, 0);
+      const lab = { all: '', bot: 'du robot', ext: 'externes' }[ui.posFilter];
+      return list.length ? `<div class="closebar">
+        <button class="btn win" data-act="bulk" data-which="win" ${nWin ? '' : 'disabled'}><b>Clôturer les gains</b><small>${nWin} position(s) ${lab} · ${smoney(gain)}</small></button>
+        <button class="btn danger" data-act="bulk" data-which="all"><b>Tout clôturer</b><small>${list.length} position(s) ${lab} · ${smoney(tot)}</small></button>
+      </div>` : '';
+    })()}
     ${all.length - nBot > 0 ? '<div class="alert gold">Les positions <b>externes</b> n\'ont pas été ouvertes par AURUM X4 (autre robot ou trade manuel). Le robot ne les gère pas.</div>' : ''}
     <div class="card"><div class="list">${shown.map((p) => posCard(p, ids.has(p.dealId))).join('') || '<div class="empty">Aucune position</div>'}</div>
       ${list.length > shown.length ? `<button class="more" data-act="more">Afficher les ${list.length - shown.length} autres</button>` : ''}</div>`;
@@ -635,28 +647,92 @@ function renderJournal() {
 }
 
 // ---------------- Calendrier ----------------
-function renderCalendar() {
-  const c = S.calendar;
-  const g = S.global;
+const pushable = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let pushHere = null; // cet appareil est-il abonné ? (vérifié une fois)
+async function checkPushHere() {
+  if (!pushable()) return (pushHere = false);
+  try { const reg = await navigator.serviceWorker.ready; pushHere = !!(await reg.pushManager.getSubscription()) && Notification.permission === 'granted'; } catch { pushHere = false; }
+  render();
+}
+function evRow(e, now) {
+  const past = e.time <= now;
+  const left = past ? Math.max(0, e.time + 48 * 3600e3 - now) : 0;
+  return `<div class="li ev${past ? ' past' : ''}${e.impact === 'high' && !past && e.time - now < 3600e3 ? ' soon' : ''}"><span class="ev-time">${hm(e.time)}</span><div class="m"><b>${esc(evTitle(e.title))} <span class="badge ${e.impact === 'high' ? 'hi' : 'md'}">${e.impact === 'high' ? 'FORT' : 'MOYEN'}</span></b>
+    <small>précédent ${esc(e.prev || '—')} · prévu ${esc(e.fcst || '—')}${e.act ? ` · réel ${esc(e.act)}` : ''}${past ? ` · s'efface dans ${Math.ceil(left / 3600e3)} h` : ''}</small></div></div>`;
+}
+function evList(list, now) {
   let last = '';
-  const rows = c.events.map((e) => {
+  return list.map((e) => {
     const d = dayName(e.time);
     const head = d !== last ? `<div class="day-h">${d}</div>` : '';
     last = d;
-    const past = e.time < Date.now() - 30 * 60e3;
-    return `${head}<div class="li ev${past ? ' past' : ''}"><span class="ev-time">${hm(e.time)}</span><div class="m"><b>${esc(evTitle(e.title))} <span class="badge ${e.impact === 'high' ? 'hi' : 'md'}">${e.impact === 'high' ? 'FORT' : 'MOYEN'}</span></b>
-      <small>précédent ${esc(e.prev || '—')} · prévu ${esc(e.fcst || '—')} · réel ${esc(e.act || '—')}</small></div></div>`;
+    return head + evRow(e, now);
   }).join('');
+}
+function renderCalendar() {
+  const c = S.calendar;
+  const g = S.global;
+  const now = Date.now();
+  const all = c.all || c.events;
+  const next = all.filter((e) => e.time > now);
+  const past = all.filter((e) => e.time <= now && e.time > now - 48 * 3600e3).reverse();
+  if (pushHere === null) { pushHere = false; checkPushHere(); }
+  const canPush = pushable();
+  const devHint = !canPush
+    ? (/iPhone|iPad/.test(navigator.userAgent) && !standalone()
+      ? 'Sur iPhone, les notifications ne marchent que depuis l\'icône de l\'écran d\'accueil : Safari → Partager → « Sur l\'écran d\'accueil », puis ouvre AURUM X4 depuis l\'icône.'
+      : 'Ce navigateur ne gère pas les notifications push.')
+    : pushHere ? 'Cet appareil reçoit les alertes.' : 'Cet appareil ne reçoit pas encore les alertes.';
   $('#v-calendar').innerHTML = `
     <div class="vh"><h1>Calendrier</h1><span>annonces USD</span></div>
     <div class="card mini" style="padding:16px">
       <h2>${c.block ? 'Entrées bloquées' : 'Prochaine annonce majeure'}</h2>
       ${c.block ? `<div class="cd blk">BLOQUÉ</div><p>${esc(evTitle(c.block.title))}</p>` : c.next ? `<div class="cd" data-cd="${c.next.time}">${countdown(c.next.time)}</div><p>${esc(evTitle(c.next.title))} · ${dayName(c.next.time)} à ${hm(c.next.time)}</p>` : '<div class="cd dim">—</div><p>Aucune annonce à fort impact d\'ici la fin de la semaine.</p>'}
     </div>
+    <div class="sec">Alertes des annonces majeures</div>
+    <div class="card set">
+      <div class="it"><label>Alertes instantanées<small>Notification à la minute officielle de publication de chaque annonce USD à FORT impact</small></label><label class="sw"><input type="checkbox" data-news="1" ${g.newsAlerts ? 'checked' : ''}><span></span></label></div>
+      <div class="it"><label>Cet appareil<small>${devHint} ${c.devices ? `· ${c.devices} appareil(s) abonné(s)` : ''}</small></label></div>
+      ${canPush ? `<div class="pushbar">
+        <button class="btn ${pushHere ? '' : 'glow'}" data-act="push-on">${pushHere ? 'Réactiver sur cet appareil' : 'Activer les notifications'}</button>
+        <button class="btn" data-act="push-test" ${c.devices ? '' : 'disabled'}>Envoyer un test</button>
+      </div>` : ''}
+    </div>
     ${c.error ? `<div class="alert">Calendrier indisponible : ${esc(c.error)}</div>` : ''}
     <div class="alert info">La <b>garde des annonces</b> bloque toute nouvelle entrée ${g.newsBefore} min avant et ${g.newsAfter} min après chaque annonce USD à <b>fort</b> impact. Les paniers déjà ouverts restent gérés.</div>
-    <div class="card"><div class="list">${rows || '<div class="empty">Aucune annonce cette semaine</div>'}</div></div>`;
+    <div class="sec">À venir</div>
+    <div class="card"><div class="list">${evList(next, now) || '<div class="empty">Aucune annonce à venir cette semaine</div>'}</div></div>
+    <div class="sec">Déjà publiées · effacées après 48 h</div>
+    <div class="card"><div class="list">${evList(past, now) || '<div class="empty">Aucune annonce publiée ces dernières 48 h</div>'}</div></div>`;
 }
+
+async function pushOn() {
+  if (!pushable()) return toast('Notifications indisponibles sur ce navigateur', true);
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') return toast('Notifications refusées : autorise-les dans Réglages iPhone → Notifications → AURUM X4', true);
+  const { publicKey } = await api('/api/push/key');
+  const raw = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - publicKey.length % 4) % 4)), (ch) => ch.charCodeAt(0));
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && btoa(String.fromCharCode(...new Uint8Array(sub.options?.applicationServerKey || []))) !== btoa(String.fromCharCode(...raw))) { await sub.unsubscribe(); sub = null; }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+  await api('/api/push/subscribe', { subscription: sub.toJSON() });
+  if (!S.global.newsAlerts) await api('/api/global', { newsAlerts: true });
+  pushHere = true;
+  toast('Notifications activées sur cet appareil');
+  refresh();
+}
+
+// alerte visible aussi quand l'app est ouverte
+let lastNews = 0;
+function watchNews() {
+  const n = feed.filter((e) => e.kind === 'news').pop();
+  if (!n) return;
+  if (lastNews && n.t > lastNews) { toast(n.text); haptic(); }
+  lastNews = Math.max(lastNews, n.t);
+}
+navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.go) go(e.data.go); });
 
 // ---------------- Réglages ----------------
 function field(k, label, v, step = 'any', hint = '', attr = 'data-cfg') {
@@ -870,6 +946,31 @@ async function closePos(id) {
   try { await api(`/api/positions/${encodeURIComponent(id)}/close`, {}); toast('Position clôturée'); refresh(); } catch (err) { toast(err.message, true); }
 }
 
+async function closeBulk(which) {
+  const scope = ui.posFilter;
+  const lab = { all: '', bot: ' du robot', ext: ' externes' }[scope];
+  const ps = S.positions.filter((p) => scope === 'all' || (scope === 'bot') === robotIds().has(p.dealId));
+  const pick = which === 'win' ? ps.filter((p) => p.upl > 0) : ps;
+  const sum = pick.reduce((a, p) => a + p.upl, 0);
+  const msg = which === 'win'
+    ? `Clôturer les ${pick.length} position(s)${lab} en GAIN sur ton compte réel ?\n\nGain flottant actuel ≈ ${smoney(sum)}.\nLe gain exact est recalculé au moment de la clôture.`
+    : `Clôturer TOUTES les ${pick.length} position(s)${lab}, en gain ET en perte, sur ton compte réel ?\n\nRésultat flottant actuel ≈ ${smoney(sum)}.\nCette action est irréversible.`;
+  if (!pick.length || !confirm(msg)) return;
+  if (which === 'all' && pick.length >= 5 && prompt('Pour confirmer, écris TOUT') !== 'TOUT') return toast('Clôture annulée');
+  let closed = 0; let pnl = 0; let errors = 0;
+  toast('Clôture en cours…');
+  try {
+    for (let i = 0; i < 10; i++) {
+      const r = (await api('/api/positions/close-bulk', { which, scope })).bulk;
+      closed += r.closed; pnl += r.pnl; errors += r.errors;
+      if (!r.left || !r.closed) break;
+      toast(`Clôture en cours… ${closed} fermée(s)`);
+    }
+    toast(errors ? `${closed} position(s) clôturée(s), ${errors} refus (voir Journal)` : `${closed} position(s) clôturée(s) · ≈ ${smoney(pnl)}`, errors > 0);
+  } catch (err) { toast(err.message, true); }
+  refresh();
+}
+
 async function startStop() {
   const s = S.symbols[epic];
   const start = !s.enabled;
@@ -895,6 +996,9 @@ async function doAct(el) {
   const a = el.dataset.act;
   haptic();
   try {
+    if (a === 'bulk') return closeBulk(el.dataset.which);
+    if (a === 'push-on') return await pushOn();
+    if (a === 'push-test') { const r = await api('/api/push/test', {}); return toast(`Notification de test envoyée (${r.sent} appareil(s))`); }
     if (a === 'more') { ui.posMore = true; return render(); }
     if (a === 'pmore') { ui.pMore = true; return render(); }
     if (a === 'closeall') {
@@ -928,6 +1032,16 @@ async function doAct(el) {
 }
 
 // Champs numériques et interrupteurs des réglages.
+$('#v-calendar').addEventListener('change', async (e) => {
+  const t = e.target;
+  if (!t.dataset.news) return;
+  try {
+    await api('/api/global', { newsAlerts: t.checked });
+    toast(t.checked ? (pushHere ? 'Alertes activées' : 'Alertes activées · active aussi les notifications sur cet appareil') : 'Alertes désactivées');
+  } catch (err) { t.checked = !t.checked; toast(err.message, true); }
+  refresh();
+});
+
 $('#v-settings').addEventListener('change', async (e) => {
   const t = e.target;
   try {
