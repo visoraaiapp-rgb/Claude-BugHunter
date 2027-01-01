@@ -14,6 +14,7 @@
 import { checkAuth, parseConfig, tradingMode, capError, effectiveCap } from '../lib/server.js';
 import { capitalConfigured, capitalEnv } from '../lib/capital.js';
 import { CronJobClient, buildJob, buildWatchdog, extractSummary } from '../lib/scheduler.js';
+import { findBestTrader, applyPick } from '../lib/autopilot.js';
 
 function readBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
@@ -69,7 +70,7 @@ export default async function handler(req, res) {
 
     if (body.action === 'setup') {
       const config = parseConfig(body.config || {});
-      if (config.copy.enabled && !config.copy.leaders.length) throw new Error('Aucun portefeuille leader valide.');
+      if (config.copy.enabled && !config.copy.leaders.length && !config.copy.auto.enabled) throw new Error('Aucun portefeuille leader valide.');
       if (config.copy.enabled && !Object.keys(config.copy.markets).length) throw new Error('Aucun marché copié.');
       if (config.copy.enabled && tradingMode(config.copy) !== 'simulation' && !server.capital) {
         throw new Error('Identifiants Capital.com absents sur Vercel : impossible de trader en arrière-plan.');
@@ -79,7 +80,8 @@ export default async function handler(req, res) {
         if (err) throw new Error(err);
       }
       const bypass = String(body.bypass || process.env.VERCEL_AUTOMATION_BYPASS_SECRET || '').trim();
-      const def = buildJob({ url, secret: process.env.CRON_SECRET, bypass, config, enabled: true });
+      // la clé cron-job.org accompagne la tâche : le pilote automatique y enregistre le trader choisi
+      const def = buildJob({ url, secret: process.env.CRON_SECRET, bypass, config, enabled: true, key: config.copy.auto.enabled ? cronKey : '' });
       if (def.extendedData.body.length > 60000) throw new Error('Configuration trop volumineuse : réduis le nombre de marchés ou de portefeuilles.');
       const r = await cj.upsert(def, job?.jobId);
       // une seule tâche doit piloter le copy-trading : les doublons sont mis en pause
@@ -117,6 +119,22 @@ export default async function handler(req, res) {
         mode: cfg?.copy.enabled ? tradingMode(cfg.copy) : 'désactivé',
         duplicates: duplicates.map((d) => d.title || d.url),
       });
+      return;
+    }
+    if (body.action === 'autopilot') {
+      // recherche immédiate du meilleur trader du jour, enregistrée dans la tâche
+      if (!job) throw new Error('Active d\'abord le fonctionnement 24h/24.');
+      const { config } = await cj.config(job.jobId);
+      const cfg = parseConfig(config || {});
+      if (!cfg.copy.auto.enabled) throw new Error('Le pilote automatique est désactivé dans la tâche : active-le puis « Activer le fonctionnement 24h/24 ».');
+      const found = await findBestTrader({ markets: cfg.copy.markets, minAccount: cfg.copy.auto.minAccount, minVolume: cfg.copy.auto.minVolume, deadline: Date.now() + 22000 });
+      if (!found.best) { res.status(200).json({ ...server, found, changed: false }); return; }
+      const auto = applyPick(cfg.copy.auto, found.best, { reason: 'recherche manuelle' });
+      const next = { ...config, copy: { ...config.copy, auto, leaders: [auto.leader], leader: auto.leader } };
+      const j = await cj.request('GET', `/jobs/${job.jobId}`);
+      const headers = j.jobDetails?.extendedData?.headers || {};
+      await cj.upsert({ extendedData: { headers, body: JSON.stringify({ scheduled: true, config: next }) } }, job.jobId);
+      res.status(200).json({ ...server, found, auto, changed: true });
       return;
     }
     if (body.action === 'pause') {

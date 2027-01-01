@@ -5,6 +5,7 @@ import { hlState, hlFills, hlTriggerOrders, leaderStops, pmTrades, formatAlert, 
 import { CapitalClient, capitalEnv, capitalConfigured, roundSize } from './capital.js';
 import { isEpic } from './markets.js';
 import { tradeAmount } from '../js/copysim.js';
+import { normalizeAuto } from './autopilot.js';
 
 // ------------------------------------------------------------ sécurité
 
@@ -107,6 +108,14 @@ export function normalizeCopy(raw = {}) {
   const seen = new Set();
   copy.leaders = list.filter((a) => isAddress(a) && !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase())).slice(0, MAX_LEADERS);
   copy.leader = copy.leaders[0] || copy.leader;
+  // pilote automatique : un seul leader (le meilleur trader du jour), toutes ses positions
+  copy.auto = normalizeAuto(raw.auto);
+  if (copy.auto.enabled) {
+    copy.leaders = copy.auto.leader ? [copy.auto.leader] : [];
+    copy.leader = copy.auto.leader;
+    copy.minAgree = 1;
+    copy.joinExisting = true;
+  }
   copy.minAgree = Math.min(Math.max(1, copy.leaders.length), Math.max(1, Math.floor(+copy.minAgree || 1)));
   copy.amountUsd = Math.max(0, +copy.amountUsd || 0);
   copy.maxPositions = Math.min(50, Math.max(0, Math.floor(+copy.maxPositions || 0)));
@@ -154,7 +163,7 @@ export function capError(copy, env = process.env) {
  */
 export function manualCopy(body, env = process.env) {
   const copy = normalizeCopy({ ...(body?.copy || {}), enabled: true });
-  if (!copy.leaders.length) throw new Error('Aucun portefeuille leader valide.');
+  if (!copy.leaders.length) throw new Error(copy.auto.enabled ? 'Le pilote automatique n\'a pas encore choisi de trader : lance « Rechercher le meilleur trader maintenant ».' : 'Aucun portefeuille leader valide.');
   if (!Object.keys(copy.markets).length) throw new Error('Aucun marché associé : ajoute au moins une ligne ACTIF=EPIC.');
   if (!(copy.amountUsd > 0)) throw new Error('Montant par trade invalide.');
   const err = capError(copy, env);
@@ -228,6 +237,11 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const isFollowed = (f) => !f.leader || !followed.size || followed.has(String(f.leader).toLowerCase());
   const stopsSync = [];
   const candidates = [];
+  // pilote automatique : pendant 5 min après un changement de trader, les positions que le
+  // nouveau trader n'a pas sont fermées (copie uniquement du meilleur trader du jour)
+  const auto = copy.auto || {};
+  const switched = Boolean(auto.enabled && auto.prevLeader && auto.leader
+    && auto.prevLeader.toLowerCase() !== auto.leader.toLowerCase() && now - auto.since < 5 * 60e3);
 
   for (const [coin, epic] of Object.entries(copy.markets)) {
     // signaux de tous les leaders sur ce marché (un leader = une voix)
@@ -261,6 +275,12 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
     }
     if (ldir === mdir) continue;
 
+    if (ldir === 0 && my.length && switched) {
+      // le pilote vient de changer de trader : on ne garde que les positions du nouveau
+      for (const p of my) actions.push({ type: 'close', coin, epic, dealId: p.dealId, dir: p.dir, size: p.size, reason: 'changement de trader copié' });
+      epicsOpen.delete(epic);
+      continue;
+    }
     if (ldir === 0) {
       // Aucun signal en ce moment. On ne ferme QUE si un leader suivi vient réellement de clôturer
       // ce marché : jamais à cause d'une lecture manquée, d'un réglage différent ou d'un trade manuel.
@@ -387,7 +407,7 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   const t0 = Date.now();
   const copy = normalizeCopy(cfg.copy); // idempotent : bornes et liste des leaders garanties
   if (!copy.enabled) return { status: 'désactivé', actions: [] };
-  if (!copy.leaders?.length) return { status: 'erreur', error: 'Aucun portefeuille leader valide.', actions: [] };
+  if (!copy.leaders?.length) return { status: 'erreur', error: copy.auto?.enabled ? 'Le pilote automatique n\'a pas encore trouvé de trader actif à copier.' : 'Aucun portefeuille leader valide.', actions: [] };
   const capErr = capError(copy, env);
   if (capErr) return { status: 'erreur', error: capErr, actions: [] };
   const mode = tradingMode(copy, env, forceDry);
@@ -577,7 +597,9 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
     leaderErrors,
   };
   diag.timing = timing;
-  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag };
+  // clôtures du leader (gain ou perte) : le pilote relance la recherche après une perte
+  const leaderCloses = fills.filter((f) => f.closedPnl).map((f) => ({ leader: f.leader, time: f.time, coin: f.coin, closedPnl: f.closedPnl })).slice(0, 50);
+  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag, leaderCloses };
 }
 
 /**
