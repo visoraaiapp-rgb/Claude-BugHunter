@@ -488,3 +488,43 @@ test('stop suiveur : dès +60 pips, 50 % du gain verrouillé, jamais relâché',
   assert.deepEqual(calls, [['D1', { stopLevel: 90100 }]]);
   assert.ok(r.actions.some((a) => a.trail));
 });
+
+test('cron : passages répartis à 0, 20 et 40 s, les deux derniers en arrière-plan', async () => {
+  const { spreadPasses, vercelWaitUntil, summarize } = await import('../api/cron.js');
+  let clock = 1_000_000;
+  const t0 = clock;
+  const at = [];
+  const runPass = async (i) => { at.push([i, clock - t0]); clock += 3000; return true; };
+  const sleep = async (ms) => { clock += ms; };
+  const kept = [];
+  const bgWait = (p) => kept.push(p);
+  const r = await spreadPasses({ passes: 3, t0, period: 20000, end: t0 + 25000, bgEnd: t0 + 56000, bgWait, runPass, lastMs: () => 3000, now: () => clock, sleep });
+  // la réponse peut partir après le premier passage : les deux suivants sont confiés à waitUntil
+  assert.equal(r.background, 2);
+  assert.equal(at[0][0], 0);
+  await r.rest;
+  assert.deepEqual(at, [[0, 0], [1, 20000], [2, 40000]]);
+  assert.equal(summarize({ copy: {}, passes: [{ at: 900 }], background: 2 }).passes, 3);
+
+  // sans waitUntil : repli sur 0 / 10 / 20 s dans les 25 s de l'appel (le 3e seulement s'il tient)
+  clock = t0; at.length = 0;
+  const r2 = await spreadPasses({ passes: 3, t0, period: 10000, end: t0 + 25000, bgEnd: t0 + 56000, bgWait: null, runPass, lastMs: () => 3000, now: () => clock, sleep });
+  assert.equal(r2.background, 0);
+  assert.deepEqual(at, [[0, 0], [1, 10000]]);
+
+  // un passage lent ne déborde pas de la fonction (56 s) ; une erreur arrête la suite
+  clock = t0; at.length = 0;
+  const slow = async (i) => { at.push([i, clock - t0]); clock += 15000; return true; };
+  await (await spreadPasses({ passes: 3, t0, period: 20000, end: t0 + 25000, bgEnd: t0 + 56000, bgWait, runPass: slow, lastMs: () => 15000, now: () => clock, sleep })).rest;
+  assert.deepEqual(at.map((x) => x[0]), [0, 1]);
+  clock = t0; at.length = 0;
+  const r3 = await spreadPasses({ passes: 3, t0, period: 20000, end: t0 + 25000, bgEnd: t0 + 56000, bgWait, runPass: async (i) => { at.push(i); return false; }, now: () => clock, sleep });
+  assert.equal(r3.background, 0);
+
+  // waitUntil de Vercel détecté via le contexte de requête
+  assert.equal(vercelWaitUntil(), null);
+  const sym = Symbol.for('@vercel/request-context');
+  const got = [];
+  globalThis[sym] = { get: () => ({ waitUntil: (p) => got.push(p) }) };
+  try { vercelWaitUntil()(Promise.resolve(1)); assert.equal(got.length, 1); } finally { delete globalThis[sym]; }
+});

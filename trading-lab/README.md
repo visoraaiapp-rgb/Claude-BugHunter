@@ -220,7 +220,12 @@ vérifie l'envoi. Clique ensuite sur « Activer le fonctionnement 24h/24 » pour
   au-delà du prix d'entrée ; entre 0 et +60 pips, un breakeven à 30 pips (30 $ sur BTC, quelques secondes de bruit)
   fermait surtout à zéro des trades gagnants avant qu'ils se développent. Le trade garde le SL du leader, qui
   connaît sa propre marge de respiration.
-- **Vérification toutes les 20 s** (fixe) : 3 passages par minute. Le serveur ne réduit ce rythme que si la limite
+- **Vérification toutes les 20 s** (fixe) : 3 passages par minute, **répartis à 0, 20 et 40 s**. cron-job.org
+  appelle le serveur chaque minute et abandonne au bout de 30 s : le serveur répond après le premier passage et
+  fait les deux suivants en arrière-plan (`waitUntil` de Vercel, fonction limitée à 60 s). Un signal est donc pris
+  en 20 s au plus (contre 40 s avec trois passages serrés en début de minute). La fonction reste active ~50 s par
+  minute : surveille l'onglet Usage de Vercel ; `CRON_SPREAD=0` dans les variables Vercel revient aux passages
+  serrés. Une vérification toutes les 5 s dépasserait la limite de débit Hyperliquid (1 200 points par minute). Le serveur ne réduit ce rythme que si la limite
   de débit Hyperliquid est menacée (beaucoup de portefeuilles surveillés en plus des 3 leaders).
 
 L'onglet **Podium** (animé : marches qui montent de la 3e à la 1re, médailles qui pivotent, couronne ; toucher une

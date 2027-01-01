@@ -2,7 +2,7 @@ import { hlState, hlFills, isAddress, short, diffNew, formatAlert, fetchWalletEv
 import { simulateCopy, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2027-01-03c · stop suiveur sans breakeven';
+const APP_VERSION = '2027-01-03d · vérifications réparties toutes les 20 s';
 
 // ================================================================= utilitaires
 
@@ -1103,7 +1103,7 @@ function runReport(rep) {
       <span class="pill">${rep.mine} position(s) chez toi</span>
       <span class="pill ${rep.opened ? 'ok' : ''}">${rep.opened} ouverte(s)</span><span class="pill">${rep.closed} fermée(s)</span>
       ${rep.stops ? `<span class="pill">${rep.stops} TP/SL alignés</span>` : ''}
-      <span class="pill">${rep.passes} vérification(s) · ${esc((rep.ms || []).map((x) => `${Math.round(x / 1000)} s`).join(', '))}</span></div>`);
+      <span class="pill">${rep.passes} vérification(s) · ${esc([...(rep.ms || []).map((x) => `${Math.round(x / 1000)} s`), ...(rep.background === 2 ? ['20 s', '40 s'] : rep.background === 1 ? ['30 s'] : [])].join(', '))}${rep.background ? ' (arrière-plan)' : ''}</span></div>`);
   }
   for (const e of rep.leaderErrors || []) p.push(`<p class="neg">Hyperliquid : ${esc(e)}</p>`);
   for (const f of rep.failed || []) p.push(`<p class="neg">Ordre refusé : ${esc(f)}</p>`);

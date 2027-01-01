@@ -62,7 +62,8 @@ export function summarize(report) {
     status: c.status || 'désactivé',
     mode: c.mode || null,
     error: c.error || null,
-    passes: (report.passes || []).length,
+    passes: (report.passes || []).length + (report.background || 0),
+    background: report.background || 0,
     ms: (report.passes || []).map((p) => p.at),
     totalMs: report.ms || null,
     alerts: (report.alerts || []).length,
@@ -86,6 +87,18 @@ export function summarize(report) {
 }
 
 const HARD_MS = 25000;
+const BG_MS = 56000; // fin des passages en arrière-plan (maxDuration 60 s dans vercel.json)
+
+/**
+ * waitUntil de Vercel (même accès que le paquet @vercel/functions) : garde la fonction en vie
+ * après la réponse. null hors Vercel.
+ */
+export function vercelWaitUntil() {
+  try {
+    const ctx = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
+    return typeof ctx?.waitUntil === 'function' ? (p) => ctx.waitUntil(p) : null;
+  } catch { return null; }
+}
 
 /** Résultat de la promesse, ou `fallback` si elle n'a pas abouti à temps. */
 const HL_BUDGET = 800; // points Hyperliquid par minute qu'on s'autorise (sur 1 200)
@@ -104,6 +117,28 @@ export function withTimeout(promise, ms, fallback) {
     promise,
     new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), Math.max(0, ms)); }),
   ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Enchaîne les passages de copie aux instants i × period depuis t0. Le premier est attendu ;
+ * avec `bgWait`, les suivants continuent après la réponse (jusqu'à bgEnd) et `rest` les porte,
+ * sinon ils sont attendus ici (jusqu'à end). Un passage en erreur arrête les suivants ; un
+ * passage qui ne finirait pas avant l'échéance n'est pas lancé.
+ */
+export async function spreadPasses({ passes, t0, period, end, bgEnd, bgWait, runPass, lastMs = () => 0, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const later = async (from) => {
+    for (let i = from; i < passes; i++) {
+      const stop = bgWait ? bgEnd : end;
+      const wait = Math.max(0, t0 + i * period - now());
+      if (now() + wait + Math.max(lastMs(), 4000) > stop - 2000) break;
+      if (wait > 0) await sleep(wait);
+      if (!(await runPass(i))) break;
+    }
+  };
+  const ok = await runPass(0);
+  if (!ok || passes < 2) return { background: 0, rest: Promise.resolve() };
+  if (!bgWait) { await later(1); return { background: 0, rest: Promise.resolve() }; }
+  return { background: passes - 1, rest: later(1).catch(() => {}) };
 }
 
 export default async function handler(req, res) {
@@ -171,17 +206,23 @@ export default async function handler(req, res) {
     let last = 0;
     const remind = manual || new Date().getUTCMinutes() % 30 === 0;
     report.passes = [];
-    for (let i = 0; i < passes; i++) {
-      if (i > 0) {
-        // passes suivantes (toutes les 30 / 20 s) seulement si elles finissent à temps
-        const at = (i * 30000) / passes;
-        const wait = Math.max(0, at - (Date.now() - t0));
-        if (wait + Math.max(last, 4000) > left() - 2000) break;
-        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      }
+    // passages répartis sur toute la minute (0, 20, 40 s) : la réponse part après le premier,
+    // les suivants continuent en arrière-plan (waitUntil de Vercel, fonction limitée à 60 s).
+    // Sans waitUntil (hors Vercel), repli : passages serrés dans les 25 s de l'appel.
+    // CRON_SPREAD=0 sur Vercel : revient aux passages serrés (si le quota de fonctions est juste)
+    const bgWait = scheduled && passes > 1 && process.env.CRON_SPREAD !== '0' ? vercelWaitUntil() : null;
+    const period = bgWait ? 60000 / passes : 30000 / passes;
+    const bgEnd = t0 + BG_MS;
+    report.spread = Boolean(bgWait);
+    const runPass = async (i) => {
       const p0 = Date.now();
+      const end = i > 0 && bgWait ? bgEnd : deadline;
       // Hyperliquid : 12 s au plus après le début de la passe ; ordres : jusqu'à 21 s
-      const copy = await runCopy(cfg, { forceDry: dry, deadline: t0 + 21000, readDeadline: Math.min(p0 + 12000, t0 + 17000) });
+      const copy = await runCopy(cfg, {
+        forceDry: dry,
+        deadline: i > 0 && bgWait ? Math.min(p0 + 21000, end - 1500) : t0 + 21000,
+        readDeadline: i > 0 && bgWait ? Math.min(p0 + 12000, end - 5000) : Math.min(p0 + 12000, t0 + 17000),
+      });
       last = Date.now() - p0;
       const messages = copy.actions.map((x) => describeAction(x, copy.mode, ctx));
       if (copy.error) messages.push(`⚠️ Copy-trading : ${copy.error}`);
@@ -193,7 +234,6 @@ export default async function handler(req, res) {
         report.copy.messages.push(...acts.map((x) => describeAction(x, copy.mode, ctx)));
       }
       report.passes.push({ at: Date.now() - t0, actions: copy.actions.filter((x) => x.type !== 'skip').length });
-
       // une erreur persistante se répète à chaque minute : en automatique, on ne la signale
       // qu'à :00 et :30 (et une seule fois) ; les ordres réussis partent toujours.
       const acts = copy.actions.filter((x) => x.type !== 'skip' && (!x.error || (remind && i === 0)));
@@ -201,7 +241,12 @@ export default async function handler(req, res) {
       if (copy.error && remind && i === 0) texts.push(`⚠️ Copy-trading : ${copy.error}`);
       const n = notifyAll(texts);
       if (n) pending.push(n);
-      if (copy.error || copy.status !== 'ok') break;
+      return !(copy.error || copy.status !== 'ok');
+    };
+    const sched = await spreadPasses({ passes, t0, period, end: deadline, bgEnd, bgWait, runPass, lastMs: () => last });
+    if (sched.background) {
+      report.background = sched.background;
+      bgWait(sched.rest.then(() => withTimeout(Promise.allSettled(pending), Math.max(0, bgEnd - Date.now()), null)));
     }
     report.alerts = (await withTimeout(alertsP, Math.max(0, left() - 2500), [])).map((x) => x.text);
     const na = notifyAll(report.alerts);
