@@ -169,14 +169,27 @@ export class CapitalBroker {
     throw new Error(`Confirmation introuvable pour ${ref}`);
   }
 
-  async open(epic, dir, size, stopLevel) {
+  async open(epic, dir, size, stopLevel, profitLevel) {
     const body = { epic, direction: dir > 0 ? 'BUY' : 'SELL', size, guaranteedStop: false };
     if (Number.isFinite(stopLevel)) body.stopLevel = stopLevel;
+    if (Number.isFinite(profitLevel)) body.profitLevel = profitLevel;
     const j = await this.request('POST', '/positions', body);
     const c = await this.confirm(j.dealReference);
     if (c.dealStatus !== 'ACCEPTED') throw new Error(`Ordre refusé : ${c.reason || c.dealStatus}`);
     const deal = (c.affectedDeals || []).find((d) => /OPEN/i.test(d.status || '')) || c.affectedDeals?.[0] || {};
     return { dealId: deal.dealId || c.dealId, level: +c.level, size: +c.size || size, time: Date.now() };
+  }
+
+  /** Déplace le stop (et l'objectif) d'une position ouverte. */
+  async updatePosition(dealId, stopLevel, profitLevel) {
+    const body = { guaranteedStop: false };
+    if (Number.isFinite(stopLevel)) body.stopLevel = stopLevel;
+    if (Number.isFinite(profitLevel)) body.profitLevel = profitLevel;
+    const j = await this.request('PUT', `/positions/${encodeURIComponent(dealId)}`, body);
+    if (j.dealReference) {
+      const c = await this.confirm(j.dealReference);
+      if (c.dealStatus !== 'ACCEPTED') throw new Error(`Modification refusée : ${c.reason || c.dealStatus}`);
+    }
   }
 
   async close(dealId) {

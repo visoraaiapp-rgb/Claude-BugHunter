@@ -195,3 +195,39 @@ stop à 0,25, 0,5 ou 1 × la volatilité horaire ; objectif à 1 ou 2 × le stop
   par trade).
 - Or : 5 sur 24 positives en apprentissage, 0 en test (≈ −2,2 points de base par trade).
 - Le TP est touché environ 50 % du temps, comme à pile ou face : il ne reste que les frais.
+
+## Stratégies « Smart Money » de la vidéo D.A.B Academy (or, 30 décembre)
+
+Source : vidéo TikTok « +666,2 pips en 2 trades sur le GOLD » (2 ventes, 0 stop, TP3 touchés).
+Script : `scripts/ict.py` (bougies 1 min PAXG regroupées en M5 / H1). Moteur du robot : `lib/ict.js`.
+
+**Règles relevées dans la vidéo** (heures de Paris, UTC+1 en hiver)
+- **A · FVG H1 + Asian High liquidé + IFVG M5** (vente 7h35) : un FVG H1 baissier de la veille (16 h)
+  reste ouvert au-dessus ; l'Asian High et ses stops vendeurs sont juste dessous ; Londres liquide
+  l'Asian High pile dans le FVG H1 ; un FVG M5 haussier se forme puis le prix clôture dessous (IFVG) → vente.
+- **B · OTE H1 + IFVG M5** (vente 16h20) : jambe baissière du jour, du plus haut de Londres au plus bas ;
+  Fibonacci sur la jambe → OTE 62-79 % ; le prix remonte dans l'OTE, un FVG M5 haussier est cassé → vente.
+- TP1 / TP2 / TP3, « TP final » = bas de la jambe (B).
+
+**Ce que la vidéo ne précise pas (règles ICT standard retenues)** : Asie = 01h-07h Paris, Londres 07h-12h,
+setup B entre 13h et 18h ; FVG H1 intact jusqu'à l'Asie ; jambe B ≥ 3 ATR H1 ; stop 0,5 $ au-delà du plus
+haut de la chasse / de la remontée ; objectif A = Asian Low ; TP au tiers, deux tiers et objectif, 1/3 de la
+position à chacun, stop à l'entrée après TP1 ; gain/risque ≥ 1,5 ; 1 trade par setup et par jour ; clôture à 21 h.
+
+**Contrôle** : sur les données du 30/12/2026, le moteur reproduit les 2 trades de la vidéo à la minute près
+(clôtures M5 de 7h35 et 16h20, ventes, TP3 touchés). Le moteur JS du robot retrouve les 122 signaux du backtest Python.
+
+**Résultats 2024-2026** (écart 0,4 $, stop prioritaire si stop et TP dans la même minute, 1 R = risque initial)
+
+| | Trades | Réussite | TP3 | R moyen | Compte à 1 %/trade | Baisse max. |
+|---|---|---|---|---|---|---|
+| A · FVG H1 + Asian + IFVG | 40 | 50 % | 10 % | −0,03 | −1,6 % | 7,1 % |
+| B · OTE H1 + IFVG | 82 | 43 % | 13 % | −0,13 | −10,6 % | 14,9 % |
+| Les deux | 122 | 45 % | 12 % | −0,10 | −12,1 % | 18,3 % |
+
+Robustesse (toutes négatives ou nulles) : sans TP partiels −0,18 / −0,13 R ; gain/risque ≥ 1 ou ≥ 3 ;
+jambe 2 ou 4 ATR (meilleur cas B : +0,007 R sur 33 trades) ; écart 0,2 à 0,6 $.
+
+**Conclusion** : les 2 trades de la vidéo existent bien, mais ce sont des gagnants choisis ; sur 3 ans, les
+mêmes règles ne gagnent pas. Mode disponible dans le robot de l'or (« Smart Money »), non activé.
+« Pips » de la vidéo : 1 pip = 0,10 $ (363,9 pips = 36,39 $ par once).

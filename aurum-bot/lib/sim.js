@@ -79,12 +79,17 @@ export class SimBroker {
       const level = o.dir > 0 ? Math.max(o.level, q.ask) : Math.min(o.level, q.bid);
       this.pos.push({ dealId: String(++this.seq), epic: o.epic, dir: o.dir, size: o.size, level, time: Date.now() });
     }
-    // stops de protection simulés
+    // stops et objectifs simulés
     for (const p of [...this.pos]) {
       const q = out[p.epic];
-      if (!q || !Number.isFinite(p.stop) || !((p.dir > 0 && q.bid <= p.stop) || (p.dir < 0 && q.ask >= p.stop))) continue;
-      this.balance += p.dir * (p.stop - p.level) * p.size;
-      this.pos = this.pos.filter((x) => x !== p);
+      if (!q) continue;
+      const x = p.dir > 0 ? q.bid : q.ask;
+      let exit = null;
+      if (Number.isFinite(p.stop) && p.dir * (x - p.stop) <= 0) exit = p.stop;
+      else if (Number.isFinite(p.tp) && p.dir * (x - p.tp) >= 0) exit = p.tp;
+      if (exit === null) continue;
+      this.balance += p.dir * (exit - p.level) * p.size;
+      this.pos = this.pos.filter((y) => y !== p);
     }
     return out;
   }
@@ -102,7 +107,19 @@ export class SimBroker {
 
   rules() { return { minSize: 0.01, step: 0.01 }; }
 
-  async candles(epic) {
+  async candles(epic, max = 300, resolution = 'MINUTE') {
+    const iv = { MINUTE_5: '5m', HOUR: '1h' }[resolution];
+    if (iv) {
+      try {
+        const k = await this.get(`/api/v3/klines?symbol=${SOURCES[epic]}&interval=${iv}&limit=${max}`);
+        return k.map((r) => ({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4] }));
+      } catch {
+        const ms = iv === '5m' ? 300e3 : 3600e3;
+        const s = randomSeries(SEED[epic], epic === 'GOLD' ? (iv === '5m' ? 1.5 : 4) : 300);
+        const end = Math.floor(Date.now() / ms) * ms;
+        return s.slice(-max).map((c, i, a) => ({ ...c, t: end - (a.length - 1 - i) * ms }));
+      }
+    }
     if (!this.series[epic]) await this.loadKlines(epic);
     return this.series[epic].map((c) => ({ ...c }));
   }
@@ -124,12 +141,20 @@ export class SimBroker {
     return { id: 'SIM', name: 'Simulation', currency: 'USD', balance: this.balance, equity, floating, available: equity - margin, margin };
   }
 
-  async open(epic, dir, size, stop) {
+  async open(epic, dir, size, stop, tp) {
     const q = this.last?.[epic] || (await this.quotes([epic]))[epic];
     const p = { dealId: String(++this.seq), epic, dir, size, level: dir > 0 ? q.ask : q.bid, time: Date.now() };
     if (Number.isFinite(stop)) p.stop = stop;
+    if (Number.isFinite(tp)) p.tp = tp;
     this.pos.push(p);
     return { dealId: p.dealId, level: p.level, size, time: p.time };
+  }
+
+  async updatePosition(dealId, stop, tp) {
+    const p = this.pos.find((x) => x.dealId === dealId);
+    if (!p) throw new Error('Position introuvable');
+    if (Number.isFinite(stop)) p.stop = stop;
+    if (Number.isFinite(tp)) p.tp = tp;
   }
 
   async close(dealId) {
