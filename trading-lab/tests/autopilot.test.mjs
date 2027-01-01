@@ -66,14 +66,36 @@ test('normalizeCopy : le pilote impose un seul leader et toutes ses positions', 
   assert.deepEqual(c2.leaders, []);
 });
 
-test('planCopy : après un changement de trader, les positions de l\'ancien sont fermées', () => {
-  const copy = normalizeCopy({ markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' }, maxPositions: 3, auto: { enabled: true, leader: A('d'), prevLeader: A('c'), since: now - 60e3 } });
+test('planCopy : après un changement de trader, seules les positions ouvertes par le pilote sont fermées', () => {
+  const copy = normalizeCopy({ markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' }, maxPositions: 3, owned: ['X'], auto: { enabled: true, leader: A('d'), prevLeader: A('c'), since: now - 60e3 } });
   const pos = [{ coin: 'ETH', size: 1, value: 5000, leader: A('d'), account: 1e5 }];
-  const acts = planCopy({ copy, leaderPositions: pos, leaderFills: [], mine: [{ epic: 'BTCUSD', dir: 1, dealId: 'X', size: 1 }], now });
-  assert.ok(acts.some((a) => a.type === 'close' && a.epic === 'BTCUSD' && /changement/.test(a.reason)));
+  const mine = [{ epic: 'BTCUSD', dir: 1, dealId: 'X', size: 1 }, { epic: 'BTCUSD', dir: 1, dealId: 'MANUEL', size: 2 }];
+  const acts = planCopy({ copy, leaderPositions: pos, leaderFills: [], mine, now });
+  assert.deepEqual(acts.filter((a) => a.type === 'close').map((a) => a.dealId), ['X']); // la position ouverte à la main reste
+  assert.ok(acts.some((a) => a.type === 'skip' && /1 position\(s\) non ouverte\(s\) par le pilote/.test(a.reason)));
   assert.ok(!acts.some((a) => a.type === 'open')); // position déjà ouverte du nouveau trader : pas rejointe
   const acts2 = planCopy({ copy, leaderPositions: pos, leaderFills: [{ ...fill('ETH', now - 30e3), leader: A('d') }], mine: [], now });
   assert.ok(acts2.some((a) => a.type === 'open' && a.epic === 'ETHUSD')); // nouveau signal copié
+  // aucune position connue du pilote (liste vide) : rien n'est fermé
+  const acts3 = planCopy({ copy: { ...copy, owned: [] }, leaderPositions: pos, leaderFills: [], mine, now });
+  assert.ok(!acts3.some((a) => a.type === 'close'));
+});
+
+test('positions du pilote : ajout des ouvertures, retrait des positions fermées, écriture en un appel', async () => {
+  const { nextOwned, jobWriter } = await import('../api/cron.js');
+  assert.deepEqual(nextOwned(['A', 'B'], ['C'], ['B', 'C', 'Z']), ['B', 'C']);
+  assert.deepEqual(nextOwned(['A'], [], null), ['A']); // positions illisibles : on ne retire rien
+  const calls = [];
+  class Fake {
+    async findAll() { calls.push('GET /jobs'); return { job: { jobId: 7 } }; }
+    async upsert(job, id) { calls.push(`PATCH ${id}`); this.last = job; Fake.body = JSON.parse(job.extendedData.body); }
+  }
+  const w = jobWriter({ headers: { 'x-cronjob-key': 'K', host: 'w.app' } }, { config: { copy: { markets: { BTC: 'BTCUSD' } } } }, { Client: Fake });
+  await w.owned(['D1']);
+  await w.auto({ team: [{ address: A('e') }] });
+  assert.deepEqual(calls, ['GET /jobs', 'PATCH 7', 'PATCH 7']); // identifiant gardé : un appel par écriture
+  assert.deepEqual(Fake.body.config.copy.owned, ['D1']); // l'état du pilote garde la liste
+  assert.deepEqual(Fake.body.config.copy.leaders, [A('e')]);
 });
 
 test('autopilotStep (day) : perte → recherche, nouveau trader enregistré dans la tâche', async () => {

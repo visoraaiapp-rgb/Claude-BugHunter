@@ -172,8 +172,11 @@ officiel Hyperliquid. Deux stratégies :
   après chaque trade perdant et après 2 h d'inactivité.
 
 Le pilote copie 1 trader, ou 3 avec un vote à la majorité (une position n'est ouverte que si
-2 des 3 sont dans le même sens). Toutes leurs positions sont copiées, y compris celles déjà
-ouvertes ; au changement d'équipe, les positions qu'elle n'a pas sont fermées. L'équipe et
+2 des 3 sont dans le même sens). Seuls leurs nouveaux signaux sont copiés. Au changement d'équipe,
+les positions que la nouvelle équipe n'a pas sont fermées, **mais seulement celles ouvertes par le
+copy-trading** : le serveur mémorise l'identifiant Capital.com de chaque position qu'il ouvre (liste
+enregistrée dans la tâche, un appel cron-job.org après chaque ouverture). Une position ouverte à la main,
+ou ouverte avant cette version, est conservée. L'équipe et
 l'historique sont enregistrés dans la tâche cron-job.org : après une mise à jour, clique une fois
 sur « Activer le fonctionnement 24h/24 ». Chaque changement est signalé sur Telegram.
 

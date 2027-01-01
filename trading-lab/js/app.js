@@ -2,7 +2,7 @@ import { hlState, hlFills, isAddress, short, sendTelegram } from './smartmoney.j
 import { simulateCopy, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2027-01-04b · quota cron-job.org ménagé';
+const APP_VERSION = '2027-01-04c · changement de trader : seules les positions du pilote sont fermées';
 
 // ================================================================= utilitaires
 
@@ -211,6 +211,8 @@ function copySettings() {
     minLeaderNotional: +$('#cp-minlead').value || 0,
     sizing: $('#cp-sizing').value,
     maxMult: +$('#cp-maxmult').value || 3,
+    // positions ouvertes par le copy-trading : seules fermées au changement de trader
+    owned: store.get('owned', []),
     ...FIXED_RULES,
   };
 }
@@ -449,6 +451,11 @@ async function launchCopy() {
     const run = await serverCall('api/cron', { copy, execute: true });
     if (run.error) throw new Error(run.error);
     const rc = run.copy || {};
+    // positions ouvertes par ce lancement : ajoutées à la liste du pilote (envoyée avec la tâche)
+    if (rc.opened?.length) {
+      store.set('owned', [...new Set([...store.get('owned', []).filter((x) => !rc.mineIds || rc.mineIds.includes(x)), ...rc.opened])].slice(-200));
+      markBgDirty();
+    }
     const failed = (rc.actions || []).filter((a) => a.error).length;
     out.innerHTML = `${diffHtml}${outCard(`${MODE_LABEL[rc.mode] || ''} · exécuté le ${dt(run.at || Date.now())}${failed ? ` · ${failed} échec(s)` : ''}`,
       actionsHtml(rc), failed || rc.error ? 'bad' : 'good')}`;
@@ -1087,6 +1094,7 @@ async function searchMarkets() {
 
 /** Remplit le formulaire du copy-trading avec des réglages (locaux ou ceux de la tâche). */
 function applyCopySettings(saved) {
+  if (Array.isArray(saved.owned)) store.set('owned', saved.owned);
   $('#cp-enabled').checked = !!saved.enabled;
   $('#cp-leaders').value = (saved.leaders?.length ? saved.leaders : [saved.leader].filter(Boolean)).join('\n');
   if (saved.minAgree) $('#cp-minagree').value = saved.minAgree;

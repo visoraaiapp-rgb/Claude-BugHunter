@@ -276,6 +276,7 @@ test('runCopy : un ordre refusé ne bloque plus une place, la plus récente pass
   assert.deepEqual(r.actions.filter((a) => a.type === 'open').map((a) => [a.epic, a.error ? 'échec' : 'ok']),
     [['APEX', 'échec'], ['MELANIAUSD', 'échec'], ['BTCUSD', 'ok'], ['ETHUSD', 'ok']]);
   assert.deepEqual(log, ['BTCUSD', 'ETHUSD']);
+  assert.deepEqual(r.opened, ['BTCUSD', 'ETHUSD']); // identifiants mémorisés comme positions du pilote
 });
 
 test('runCopy : stop garanti exigé par le compte → nouvel essai avec un stop garanti', async () => {

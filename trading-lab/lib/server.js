@@ -125,6 +125,9 @@ export function normalizeCopy(raw = {}) {
   copy.leader = copy.leaders[0] || copy.leader;
   // pilote automatique : l'équipe choisie (1 trader, ou 3 avec un vote 2 sur 3), toutes ses positions
   copy.auto = normalizeAuto(raw.auto);
+  // positions ouvertes par le copy-trading (identifiants Capital.com) : seules celles-ci sont
+  // fermées quand le pilote change de trader, les positions ouvertes à la main sont gardées
+  copy.owned = [...new Set((Array.isArray(raw.owned) ? raw.owned : []).map((x) => String(x || '').trim()).filter((x) => x && x.length <= 64))].slice(-200);
   if (copy.auto.enabled) {
     copy.leaders = copy.auto.team.map((m) => m.address);
     copy.leader = copy.leaders[0] || '';
@@ -189,8 +192,8 @@ export async function telegram(text, env = process.env, fetchImpl = globalThis.f
  * Réconciliation sans état : on compare la direction du leader (Hyperliquid)
  * avec tes positions Capital.com sur chaque marché associé, puis on calcule
  * les actions pour aligner la direction (pas la taille : montant fixe par trade).
- * Toutes les positions ouvertes sur un epic associé sont considérées comme
- * gérées par le copy-trading : utilise un compte dédié.
+ * Les positions ouvertes sur un epic associé sont alignées sur les leaders ; au changement
+ * de trader, seules celles ouvertes par le copy-trading (copy.owned) sont fermées.
  */
 export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const actions = [];
@@ -203,7 +206,8 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const stopsSync = [];
   const candidates = [];
   // pilote automatique : pendant 5 min après un changement de trader, les positions que le
-  // nouveau trader n'a pas sont fermées (copie uniquement du meilleur trader du jour)
+  // nouveau trader n'a pas sont fermées, mais seulement celles ouvertes par le copy-trading
+  const owned = new Set(copy.owned || []);
   const auto = copy.auto || {};
   const switched = Boolean(auto.enabled && ((auto.changedAt && now - auto.changedAt < 5 * 60e3)
     || (auto.prevLeader && auto.leader && auto.prevLeader.toLowerCase() !== auto.leader.toLowerCase() && now - auto.since < 5 * 60e3)));
@@ -242,8 +246,11 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
 
     if (ldir === 0 && my.length && switched) {
       // le pilote vient de changer de trader : on ne garde que les positions du nouveau
-      for (const p of my) actions.push({ type: 'close', coin, epic, dealId: p.dealId, dir: p.dir, size: p.size, reason: 'changement de trader copié' });
-      epicsOpen.delete(epic);
+      const mineOwned = my.filter((p) => owned.has(String(p.dealId)));
+      for (const p of mineOwned) actions.push({ type: 'close', coin, epic, dealId: p.dealId, dir: p.dir, size: p.size, reason: 'changement de trader copié' });
+      const kept = my.length - mineOwned.length;
+      if (kept) actions.push({ type: 'skip', coin, epic, dir: 0, reason: `changement de trader : ${kept} position(s) non ouverte(s) par le pilote, conservée(s)` });
+      else epicsOpen.delete(epic);
       continue;
     }
     if (ldir === 0) {
@@ -596,7 +603,11 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   diag.timing = timing;
   // clôtures du leader (gain ou perte) : le pilote relance la recherche après une perte
   const leaderCloses = fills.filter((f) => f.closedPnl).map((f) => ({ leader: f.leader, time: f.time, coin: f.coin, closedPnl: f.closedPnl })).slice(0, 50);
-  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag, leaderCloses };
+  // positions ouvertes pendant ce passage (ordres réels) et positions encore présentes :
+  // mémorisées dans la tâche pour ne fermer, au changement de trader, que celles du pilote
+  const opened = mode === 'simulation' ? [] : actions.filter((a) => a.type === 'open' && a.done && a.dealId).map((a) => String(a.dealId));
+  const mineIds = mine.map((p) => String(p.dealId));
+  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag, leaderCloses, opened, mineIds };
 }
 
 /**
