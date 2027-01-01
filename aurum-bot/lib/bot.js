@@ -398,7 +398,8 @@ export class Bot {
       if (s.basket.layers.length) throw new Error('Un panier est ouvert : clôture-le avant de changer de mode.');
       if (s.trend.pos) throw new Error('Une position tendance est ouverte : clôture-la avant de changer de mode.');
       // une entrée par jour : l'écart compte peu, on tolère un écart plus large qu'en scalping
-      if (patch.mode === 'trend') Object.assign(next, TREND, { mode: 'trend', maxSpread: Math.max(next.maxSpread, 150) });
+      // les réglages Tendance déjà personnalisés (risque max., canaux…) sont conservés
+      if (patch.mode === 'trend') Object.assign(next, TREND, Object.fromEntries(Object.keys(TREND).filter((k) => Number.isFinite(s.cfg[k])).map((k) => [k, s.cfg[k]])), { mode: 'trend', maxSpread: Math.max(next.maxSpread, 150) });
       else Object.assign(next, MODES[patch.mode], { mode: patch.mode }, s.cfg.mode === 'trend' ? { maxSpread: SYMBOLS[epic].maxSpread } : {});
       s.trend = newTrend();
       s.daysAt = 0;

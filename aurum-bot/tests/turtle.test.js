@@ -115,8 +115,11 @@ test('robot : mode Tendance réservé au bitcoin', () => {
   assert.equal(bot.sym.BTCUSD.cfg.mode, 'trend');
   assert.equal(bot.sym.BTCUSD.cfg.entryDays, 20);
   assert.equal(bot.sym.BTCUSD.cfg.maxSpread, 150);
+  bot.setConfig('BTCUSD', { maxRiskPct: 3 });
   bot.setConfig('BTCUSD', { mode: 'auto' });
   assert.equal(bot.sym.BTCUSD.cfg.maxSpread, 60, 'écart max. du scalping restauré');
+  bot.setConfig('BTCUSD', { mode: 'trend' });
+  assert.equal(bot.sym.BTCUSD.cfg.maxRiskPct, 3, 'réglage Tendance personnalisé conservé');
 });
 
 test('robot : entrée sur cassure avec stop chez le courtier, stop touché, aucune réouverture', async () => {
