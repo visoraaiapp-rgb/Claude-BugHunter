@@ -10,7 +10,7 @@
 //   POST { copy, execute: true }   exécution (simulation, démo ou réel selon le mode)
 
 import {
-  checkAuth, loadConfig, parseConfig, runAlerts, runCopy, telegram, describeAction, manualCopy, normalizeCopy,
+  checkAuth, loadConfig, parseConfig, runAlerts, runCopy, telegram, tgEnv, normalizeNotify, describeAction, manualCopy, normalizeCopy,
 } from '../lib/server.js';
 import { hlPassWeight } from '../js/smartmoney.js';
 import { autopilotStep, describeAuto } from '../lib/autopilot.js';
@@ -134,8 +134,17 @@ export default async function handler(req, res) {
     // (« Échec (délai d'attente) ») et désactive la tâche après une série d'échecs.
     const deadline = t0 + HARD_MS;
     const left = () => deadline - Date.now();
+    const tg = tgEnv(cfg);
+    const notify = cfg.notify || { leaders: true, signals: true, closes: true };
     const notifyAll = (texts) => (dry || !texts.length ? null
-      : Promise.allSettled(texts.map((t) => telegram(t))));
+      : Promise.allSettled(texts.map((t) => telegram(t, tg))));
+    // noms des leaders dans les messages « signal copié »
+    const names = {};
+    for (const w of cfg.alerts?.wallets || []) if (w.label) names[w.address.toLowerCase()] = w.label;
+    for (const m of cfg.copy?.auto?.team || []) if (m.name) names[m.address.toLowerCase()] = m.name;
+    const ctx = { names, breakevenPips: cfg.copy?.breakevenPips };
+    // préférences Telegram : ouvertures = « signaux », clôtures et breakeven = « clôtures »
+    const tgWanted = (x) => Boolean(x.error) || (x.type === 'open' ? notify.signals : notify.closes);
     const pending = [];
 
     // pilote automatique : meilleur trader du jour (nouvelle journée, perte, inactivité > 2 h)
@@ -147,7 +156,7 @@ export default async function handler(req, res) {
       );
       if (report.auto?.searched && !persist && report.auto.changed) report.auto.saved = { error: 'clé cron-job.org absente de la tâche : clique sur « Activer le fonctionnement 24h/24 »' };
       const msg = describeAuto(report.auto);
-      if (msg && !dry) pending.push(Promise.allSettled([telegram(msg)]));
+      if (msg && !dry && (notify.leaders || report.auto?.error)) pending.push(Promise.allSettled([telegram(msg, tg)]));
     }
 
     // alertes en parallèle de la première passe, jamais plus de 12 s
@@ -174,23 +183,23 @@ export default async function handler(req, res) {
       // Hyperliquid : 12 s au plus après le début de la passe ; ordres : jusqu'à 21 s
       const copy = await runCopy(cfg, { forceDry: dry, deadline: t0 + 21000, readDeadline: Math.min(p0 + 12000, t0 + 17000) });
       last = Date.now() - p0;
-      const messages = copy.actions.map((x) => describeAction(x, copy.mode));
+      const messages = copy.actions.map((x) => describeAction(x, copy.mode, ctx));
       if (copy.error) messages.push(`⚠️ Copy-trading : ${copy.error}`);
       if (i === 0) report.copy = { ...copy, messages };
       else {
         // seules les actions réelles des passes suivantes sont ajoutées au rapport
         const acts = copy.actions.filter((x) => x.type !== 'skip');
         report.copy.actions.push(...acts);
-        report.copy.messages.push(...acts.map((x) => describeAction(x, copy.mode)));
+        report.copy.messages.push(...acts.map((x) => describeAction(x, copy.mode, ctx)));
       }
       report.passes.push({ at: Date.now() - t0, actions: copy.actions.filter((x) => x.type !== 'skip').length });
 
       // une erreur persistante se répète à chaque minute : en automatique, on ne la signale
       // qu'à :00 et :30 (et une seule fois) ; les ordres réussis partent toujours.
       const acts = copy.actions.filter((x) => x.type !== 'skip' && (!x.error || (remind && i === 0)));
-      const notify = acts.map((x) => describeAction(x, copy.mode));
-      if (copy.error && remind && i === 0) notify.push(`⚠️ Copy-trading : ${copy.error}`);
-      const n = notifyAll(notify);
+      const texts = acts.filter(tgWanted).map((x) => describeAction(x, copy.mode, ctx));
+      if (copy.error && remind && i === 0) texts.push(`⚠️ Copy-trading : ${copy.error}`);
+      const n = notifyAll(texts);
       if (n) pending.push(n);
       if (copy.error || copy.status !== 'ok') break;
     }
@@ -204,7 +213,7 @@ export default async function handler(req, res) {
     res.status(200).json(report);
   } catch (e) {
     report.summary = { error: e.message };
-    if (!dry && !manual && new Date().getUTCMinutes() % 30 === 0) await withTimeout(telegram(`⚠️ Trading Lab : ${e.message}`).catch(() => false), 4000, false);
+    if (!dry && !manual && new Date().getUTCMinutes() % 30 === 0) await withTimeout(telegram(`⚠️ Trading Lab : ${e.message}`, tgEnv({ notify: normalizeNotify(body.config?.notify) })).catch(() => false), 4000, false);
     // en automatique, une erreur passagère ne doit pas compter comme un échec pour cron-job.org
     // (qui désactive la tâche après une série d'échecs) : elle figure dans le rapport et Telegram
     res.status(manual ? 400 : scheduled ? 200 : 500).json({ ...report, error: e.message });

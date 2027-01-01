@@ -11,7 +11,7 @@
 // POST { action: 'config', resume? }            réglages enregistrés dans la tâche ;
 //                                               resume: réactive une tâche désactivée par cron-job.org
 
-import { checkAuth, parseConfig, tradingMode, capError, effectiveCap } from '../lib/server.js';
+import { checkAuth, parseConfig, tradingMode, capError, effectiveCap, telegram, tgEnv, normalizeNotify } from '../lib/server.js';
 import { capitalConfigured, capitalEnv } from '../lib/capital.js';
 import { CronJobClient, buildJob, buildWatchdog, extractSummary } from '../lib/scheduler.js';
 import { findBestTrader, applyPick } from '../lib/autopilot.js';
@@ -56,6 +56,18 @@ export default async function handler(req, res) {
     telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
   };
   try {
+    if (body.action === 'telegram') {
+      // test des alertes du serveur : bot Vercel, sinon celui des réglages de l'application
+      const vercel = server.telegram;
+      const env = tgEnv({ notify: normalizeNotify(body.notify) });
+      if (!env.TELEGRAM_BOT_TOKEN) {
+        res.status(200).json({ ...server, sent: false, error: 'aucun bot : renseigne le jeton et le chat ID (ou TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID sur Vercel)' });
+        return;
+      }
+      const sent = await telegram('✅ Trading Lab : les alertes du serveur arrivent bien ici.\nTu seras prévenu des leaders copiés et de chaque signal copié.', env);
+      res.status(200).json({ ...server, sent, source: vercel ? 'vercel' : 'app', error: sent ? undefined : 'Telegram a refusé le message : vérifie le jeton et le chat ID (et envoie /start à ton bot)' });
+      return;
+    }
     const cronKey = req.headers['x-cronjob-key'] || process.env.CRONJOB_API_KEY;
     const cj = new CronJobClient(cronKey);
     const { job, duplicates, watchdog } = await cj.findAll(url);
@@ -96,8 +108,17 @@ export default async function handler(req, res) {
       for (const d of duplicates) {
         if (await cj.upsert({ enabled: false }, d.jobId).then(() => true, () => false)) paused.push(d.title || d.url);
       }
+      // confirmation Telegram : combien de leaders sont copiés, lesquels, et dans quel mode
+      const tg = tgEnv(config);
+      if (tg.TELEGRAM_BOT_TOKEN && config.notify.leaders && config.copy.enabled) {
+        const team = config.copy.auto.enabled ? config.copy.auto.team : config.copy.leaders.map((address) => ({ address }));
+        const n = team.length;
+        const who = team.map((m, i) => `${i + 1}. ${m.name ? `${m.name} ` : ''}${m.address.slice(0, 6)}…${m.address.slice(-4)}`).join('\n');
+        const mode = tradingMode(config.copy);
+        await telegram(`✅ Copy-trading 24h/24 activé (${mode})\n👥 ${n > 1 ? `${n} leaders copiés` : n === 1 ? '1 leader copié' : 'leaders : recherche automatique en cours'}${who ? `\n${who}` : ''}`, tg).catch(() => false);
+      }
       res.status(200).json({
-        ...server, ...r, enabled: true, bypass: Boolean(bypass), pausedDuplicates: paused, watchdog: guard, passes: config.copy.passes, stopsMode: config.copy.stopsMode,
+        ...server, telegram: Boolean(tg.TELEGRAM_BOT_TOKEN), ...r, enabled: true, bypass: Boolean(bypass), pausedDuplicates: paused, watchdog: guard, passes: config.copy.passes, stopsMode: config.copy.stopsMode,
         mode: config.copy.enabled ? tradingMode(config.copy) : 'désactivé',
         leaders: config.copy.leaders.length, markets: Object.keys(config.copy.markets).length, capUsd: effectiveCap(config.copy), wallets: config.alerts.wallets.length,
       });
@@ -115,7 +136,7 @@ export default async function handler(req, res) {
       }
       const cfg = config ? parseConfig(config) : null;
       res.status(200).json({
-        ...server, jobId: job.jobId, enabled: enabled || resumed, resumed, config,
+        ...server, telegram: server.telegram || Boolean(cfg?.notify?.tg), jobId: job.jobId, enabled: enabled || resumed, resumed, config,
         mode: cfg?.copy.enabled ? tradingMode(cfg.copy) : 'désactivé',
         duplicates: duplicates.map((d) => d.title || d.url),
       });

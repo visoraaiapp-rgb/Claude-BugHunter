@@ -1,13 +1,11 @@
 # Trading Lab
 
-Application web de **backtesting de stratégies** et de **suivi des portefeuilles « smart money »**
-(Hyperliquid et Polymarket), avec des alertes dans le navigateur ou sur Telegram.
+Application web de **copy-trading automatique** : elle choisit les meilleurs traders du classement officiel
+Hyperliquid et recopie leurs positions sur ton compte **Capital.com**, 24h/24, avec des **alertes Telegram**
+(leaders copiés, chaque signal copié, clôtures et breakeven) et une surveillance de portefeuilles.
 
-Elle s'exécute entièrement dans le navigateur, sans compte, sans clé API ni base de données :
-elle appelle directement les API publiques. Rien n'est envoyé ailleurs.
-
-> ⚠️ C'est un outil d'analyse, pas un conseil en investissement. Un bon backtest ou un portefeuille
-> rentable par le passé ne garantit rien pour la suite.
+> ⚠️ C'est un outil d'analyse, pas un conseil en investissement. Un trader rentable par le passé ne garantit
+> rien pour la suite. Les CFD sont des produits à effet de levier.
 
 ## Lancer l'application
 
@@ -23,9 +21,7 @@ Sur Vercel, les fonctions du dossier `api/` sont déployées automatiquement. El
 charger les classements sur mobile. En local, l'application télécharge le classement directement, ce qui ne
 fonctionne que si le navigateur l'autorise.
 
-Il n'y a aucune dépendance à installer : la seule bibliothèque utilisée,
-[Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), est fournie dans `vendor/`.
-Le site étant statique, on peut aussi l'héberger tel quel sur Vercel, Netlify ou GitHub Pages.
+Il n'y a aucune dépendance à installer.
 
 ## Interface
 
@@ -33,61 +29,23 @@ Le site étant statique, on peut aussi l'héberger tel quel sur Vercel, Netlify 
   traders copiés, étapes de mise en route et accès rapides.
 - **Copy-trading** en 4 étapes guidées (barre d'étapes) : 1. Traders (pilote), 2. Réglages, 3. Activer
   (lancement et serveur 24h/24), 4. Suivi (journal).
+- **Connexions ⚙** (bouton en haut à droite) : CRON_SECRET, clé API cron-job.org, contournement Vercel,
+  bot Telegram et configuration avancée (variables Vercel, TL_CONFIG). Les clés ne s'affichent plus dans les
+  pages : la carte « Lancer le copy-trading » montre seulement une pastille d'état.
+- Thème « HOLO » : verre fumé, coins de visée, titres Orbitron, palette cyan / violet / magenta.
 - Sur téléphone, la navigation est une barre d'icônes en bas de l'écran. Les effets lumineux (aurore,
   liserés néon, dégradés animés) restent légers sur mobile et s'arrêtent si « réduire les animations »
   est activé sur l'appareil.
 
-## 1. Backtest
+## 1. Surveillance et alertes
 
-| | |
-|---|---|
-| **Données** | Hyperliquid (perps, ex. `BTC`, `ETH`, `SOL`, `HYPE`), Binance spot (`BTCUSDT`…), fichier CSV ou série de démonstration hors ligne |
-| **Stratégies** | Croisement de moyennes mobiles (SMA/EMA), RSI, Bollinger, cassure de Donchian, MACD, achat et conservation |
-| **Exécution réaliste** | Signal pris à la clôture et exécuté à l'ouverture suivante (aucun regard vers le futur), frais et slippage, taille de position, stop-loss et take-profit intra-barre (le stop l'emporte si les deux sont touchés), sortie à l'ouverture en cas de gap |
-| **Résultats** | Rendement, CAGR, drawdown max., Sharpe, Sortino, Calmar, taux de réussite, profit factor, exposition, comparaison à l'achat-conservation, graphiques synchronisés, export CSV des transactions |
-| **Optimisation** | Recherche en grille sur deux paramètres. Les paramètres sont choisis *in-sample*, puis **vérifiés hors échantillon** sur la fin de l'historique, jamais vue. Un verdict signale le surapprentissage. |
-
-Format CSV accepté : un en-tête contenant `date` (ou `time`, `timestamp`), `open`, `high`, `low`, `close` et,
-facultativement, `volume`. Séparateur `,` ou `;`. Le temps peut être une date ISO ou un timestamp en secondes ou en millisecondes.
-
-**Tous les symboles** : le champ Symbole propose la liste complète des actifs de la source (tous les perps Hyperliquid,
-y compris les marchés HIP-3 comme `xyz:GOLD`, ou toutes les paires Binance en USDT), triée par volume.
-
-**Mode automatique** (activé par défaut) : changer d'actif, d'intervalle, de stratégie ou d'un paramètre recharge les
-données si besoin et relance le backtest, sans clic. Les bougies téléchargées restent en cache 10 minutes.
-
-**Scanner automatique** : teste toutes les stratégies cochées sur les 10 à 80 actifs les plus échangés (ou ta liste).
-Les paramètres sont optimisés sur le début de l'historique, puis le classement se fait sur le Sharpe **hors échantillon**.
-Le bouton « Ouvrir » charge la combinaison dans le backtest.
-
-**Funding des perps** : avec la source Hyperliquid, le backtest applique les taux de funding horaires réels.
-Un long paie quand le taux est positif, un short encaisse. Le montant total apparaît dans l'indicateur « Funding ».
-Pour les autres sources, tu peux choisir un taux annuel fixe, ou ignorer le funding.
-
-## 2. Smart money
-
-- **Hyperliquid** : classement public filtré pour ne garder que des comptes sérieux, selon la taille du compte, le ROI,
-  le volume et la **régularité** (rentables sur la semaine, le mois *et* depuis le début, pour écarter les coups de chance).
-- **Polymarket** : classement par PnL sur le jour, la semaine, le mois ou depuis le début.
-- **Analyse d'un portefeuille** : positions ouvertes (levier, prix de liquidation), PnL réalisé net de frais,
-  taux de clôtures gagnantes, actifs favoris et dernières exécutions.
-- **Copiabilité** : « Si tu l'avais copié » rejoue l'historique d'un portefeuille comme le ferait le copy-trading
-  (entrée quand il ouvre, sortie quand il ferme), avec le spread, le retard et les frais de nuit de Capital.com, sur tes
-  marchés associés. Une note de 0 à 100 résume le résultat. « Noter la copiabilité » fait de même pour les 20 premiers
-  du classement et les reclasse.
-- **Copier une adresse** : chaque adresse du classement et de l'analyse se copie d'un clic ; « Copier toutes les adresses »
-  copie la liste entière, une par ligne.
-- **Passerelle vers le backtest** : le bouton « Backtester » à côté d'un actif d'un portefeuille lance le backtest sur cet actif.
-
-## 3. Surveillance et alertes
-
-Ajoute des portefeuilles avec « + Suivre », puis démarre la surveillance. Chaque nouvel ordre au-dessus du montant
+Ajoute des portefeuilles (adresse dans « Ajouter un portefeuille » ou depuis le Podium), puis démarre la surveillance. Chaque nouvel ordre au-dessus du montant
 minimum s'affiche dans le flux et, selon tes réglages, déclenche une **notification du navigateur** et/ou un **message Telegram**.
 
 Pour Telegram :
 1. crée un bot avec [@BotFather](https://t.me/BotFather) et copie son jeton ;
 2. écris un message à ton bot, puis récupère ton chat ID (par exemple avec [@userinfobot](https://t.me/userinfobot)) ;
-3. colle les deux dans l'onglet Surveillance et clique sur « Envoyer un message test ».
+3. colle les deux dans **Connexions ⚙ → Alertes Telegram** et clique sur « Tester depuis ce téléphone » ou « Tester depuis le serveur ».
 
 ### Surveillance 24h/24 avec `watcher.py`
 
@@ -104,7 +62,7 @@ python3 watcher.py watchlist.json --once     # une seule passe (pour cron)
 Le script n'utilise que la bibliothèque standard de Python 3.9 ou plus. Au premier passage, il mémorise l'historique
 existant sans envoyer d'alerte. Son état est conservé dans `.watcher-state.json`.
 
-## 4. Serveur 24h/24 et copy-trading vers Capital.com
+## 2. Serveur 24h/24 et copy-trading vers Capital.com
 
 ### Activer le fonctionnement 24h/24 (téléphone éteint)
 
@@ -234,6 +192,20 @@ ouvertes ; au changement d'équipe, les positions qu'elle n'a pas sont fermées.
 l'historique sont enregistrés dans la tâche cron-job.org : après une mise à jour, clique une fois
 sur « Activer le fonctionnement 24h/24 ». Chaque changement est signalé sur Telegram.
 
+### Alertes Telegram du serveur
+
+Dans **Connexions ⚙ → Alertes Telegram**, trois interrupteurs :
+
+- **Leaders copiés** : à l'activation du 24h/24 (« ✅ Copy-trading 24h/24 activé — 3 leaders copiés »), puis à chaque
+  sélection, changement ou retrait (« 👥 2 leaders copiés (inactivité) … »).
+- **Signal copié** : chaque ouverture sur Capital.com, avec le leader, le lot, le prix, le SL, le TP et le niveau
+  de déclenchement du breakeven.
+- **Clôtures et breakeven** : position clôturée, stop remonté au prix d'entrée.
+
+Les échecs d'ordre sont toujours signalés. Le serveur utilise `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` de Vercel ;
+sinon, le bot renseigné dans Connexions (enregistré dans la tâche cron-job.org). « Tester depuis le serveur »
+vérifie l'envoi. Clique ensuite sur « Activer le fonctionnement 24h/24 » pour envoyer les préférences.
+
 ### Taille, TP/SL et breakeven
 
 - **Taille proportionnelle au capital** (par défaut) : même part du capital que le leader. S'il
@@ -249,7 +221,7 @@ sur « Activer le fonctionnement 24h/24 ». Chaque changement est signalé sur T
 L'onglet **Podium** affiche les 3 meilleurs traders (puis les suivants) par gain moyen par jour, sur le jour,
 la semaine, le mois, depuis le début, ou en moyenne des trois, ainsi que l'historique des traders copiés.
 
-## 5. Application mobile
+## 3. Application mobile
 
 Le site s'installe comme une application :
 - **iOS** (Safari) : Partager → « Sur l'écran d'accueil » ;
@@ -263,17 +235,15 @@ Le bouton en haut à droite bascule entre les thèmes automatique, clair et somb
 ## Tests
 
 ```bash
-npm test     # node --test : moteur, funding, stops, optimisation, CSV, smart money, serveur, copy-trading, client Capital.com
+npm test     # node --test : données Hyperliquid/Polymarket, pilote, serveur, copy-trading, Telegram, client Capital.com
 ```
 
 ## Structure
 
 ```
-index.html            interface (4 onglets)
-css/style.css         thème clair/sombre automatique, responsive
-js/indicators.js      SMA, EMA, RSI, Bollinger, Donchian, MACD
-js/backtest.js        stratégies, simulateur, métriques, optimisation IS/OOS (fonctions pures)
-js/data.js            bougies Hyperliquid / Binance / CSV / démo
+index.html            interface (Accueil, Copy-trading, Podium, Surveillance) + panneau Connexions
+css/style.css         thème HOLO clair/sombre, responsive
+js/data.js            API Hyperliquid : univers des perps, noms exacts des actifs
 js/smartmoney.js      classements, portefeuilles, détection des nouveaux ordres, Telegram
 js/copysim.js         simulation réaliste de la copie d'un leader, taille selon la conviction
 js/app.js             logique de l'interface
@@ -284,12 +254,10 @@ api/scheduler.js      fonction Vercel : création et suivi de la tâche cron-job
 api/capital.js        fonction Vercel : état du compte, détection et recherche de marchés Capital.com
 lib/                  code serveur : client Capital.com, copy-trading, correspondance des marchés
 watcher.py            surveillance sans navigateur
-vendor/               Lightweight Charts v4.1.3 (Apache 2.0)
 ```
 
 ## Limites à connaître
 
-- Le backtest ne modélise ni les liquidations, ni la profondeur du carnet d'ordres.
 - L'intégration Capital.com suit leur API REST publique mais n'a pas pu être testée sur un vrai compte depuis
   l'environnement de développement : commence par le compte démo.
 - Copier un portefeuille se fait toujours **en retard** et à un moins bon prix. Une baleine peut aussi couvrir

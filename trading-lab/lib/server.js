@@ -95,7 +95,29 @@ export function parseConfig(raw = {}) {
   return {
     alerts: { minNotional: Math.max(0, +alerts.minNotional || 0), wallets },
     copy: normalizeCopy(raw.copy || {}),
+    notify: normalizeNotify(raw.notify),
   };
+}
+
+/**
+ * Alertes Telegram du serveur : leaders copiés (sélection, changement, retrait), signaux
+ * copiés (ouvertures), clôtures et breakeven. `tg` : bot de secours enregistré dans la
+ * tâche si Vercel n'a pas TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.
+ */
+export function normalizeNotify(raw = {}) {
+  const n = raw && typeof raw === 'object' ? raw : {};
+  const out = { leaders: n.leaders !== false, signals: n.signals !== false, closes: n.closes !== false };
+  const token = String(n.tg?.token || '').trim();
+  const chat = String(n.tg?.chat || '').trim();
+  if (/^\d+:[\w-]{20,}$/.test(token) && /^-?\d{3,}$|^@\w{4,}$/.test(chat)) out.tg = { token, chat };
+  return out;
+}
+
+/** Identifiants Telegram à utiliser : variables Vercel, sinon le bot des réglages. */
+export function tgEnv(cfg, env = process.env) {
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) return env;
+  const tg = cfg?.notify?.tg;
+  return tg ? { TELEGRAM_BOT_TOKEN: tg.token, TELEGRAM_CHAT_ID: tg.chat } : {};
 }
 
 /** Normalise des réglages de copy-trading (valeurs bornées, marchés valides). */
@@ -680,22 +702,42 @@ export function breakevenLevel(p, pips) {
   return p.level;
 }
 
-export function describeAction(a, mode) {
+const fmt = (x) => (Number.isFinite(+x) && +x !== 0 ? (+x).toLocaleString('fr-FR', { maximumFractionDigits: +x >= 1000 ? 1 : +x >= 1 ? 4 : 6 }) : '—');
+
+/**
+ * Message d'une action de copie. ctx : { names: {adresse → nom}, breakevenPips }.
+ * Les ouvertures (« signal copié ») détaillent lot, prix, SL, TP et breakeven.
+ */
+export function describeAction(a, mode, ctx = {}) {
   const tag = mode === 'simulation' ? '🧪 [SIMULATION]' : mode === 'réel' ? '💶 [RÉEL]' : '🎓 [DÉMO]';
   const side = a.dir > 0 ? 'ACHAT' : 'VENTE';
+  const fail = a.error ? `\n❌ ÉCHEC : ${a.error}` : '';
   if (a.type === 'open') {
-    const who = a.leaders?.length > 1 ? ` [${a.leaders.length} leaders d'accord]` : '';
-    const prot = a.stops ? [a.stops.stopLevel && `stop ${a.stops.stopLevel}`, a.stops.trailingStop && `stop suiveur ${a.stops.stopDistance}`, a.stops.profitLevel && `objectif ${a.stops.profitLevel}`].filter(Boolean).join(', ') : '';
-    const detail = (a.size ? `${a.size} @ ${a.price} (≈ ${Math.round(a.amountUsd)} $)` : `${a.amountUsd} $`) + (prot ? ` · ${prot}` : '');
-    return `${tag} Copy-trading : ouverture ${side} ${a.epic} ${detail}${who}${a.note ? ` (${a.note})` : ''}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
+    const names = ctx.names || {};
+    const who = (a.leaders || []).map((x) => `${names[x.toLowerCase()] ? `${names[x.toLowerCase()]} ` : ''}${x.slice(0, 6)}…${x.slice(-4)}`);
+    const st = a.stops || {};
+    const lines = [`📡 ${tag} Signal copié : ${side} ${a.epic}${a.coin && a.coin !== a.epic ? ` (${a.coin})` : ''}`];
+    if (who.length) lines.push(`👤 Leader${who.length > 1 ? `s d'accord (${who.length})` : ''} : ${who.join(', ')}`);
+    lines.push(a.size ? `📦 Lot ${a.size} @ ${fmt(a.price)} · ≈ ${Math.round(a.amountUsd).toLocaleString('fr-FR')} $` : `📦 ≈ ${Math.round(a.amountUsd)} $`);
+    const prot = [
+      st.stopLevel ? `🛑 SL ${fmt(st.stopLevel)}` : st.trailingStop ? `🛑 stop suiveur ${fmt(st.stopDistance)}` : '🛑 SL aucun',
+      st.profitLevel ? `🎯 TP ${fmt(st.profitLevel)}` : '🎯 TP aucun',
+    ];
+    if (ctx.breakevenPips > 0 && a.price > 0) {
+      const lvl = a.price + a.dir * ctx.breakevenPips * pipSize(a.price);
+      prot.push(`⚖️ breakeven à ${fmt(lvl)} (+${ctx.breakevenPips} pips)`);
+    }
+    lines.push(prot.join(' · '));
+    if (a.note) lines.push(`ℹ️ ${a.note}`);
+    return lines.join('\n') + fail;
   }
   if (a.type === 'stops') {
-    const parts = [a.stops?.stopLevel && `stop ${a.stops.stopLevel}`, a.stops?.profitLevel && `objectif ${a.stops.profitLevel}`].filter(Boolean).join(', ');
-    const what = a.breakeven ? `breakeven (stop au prix d'entrée ${a.entry})` : 'TP/SL alignés sur le leader';
-    return `${tag} Copy-trading : ${what}, ${a.epic} → ${parts}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
+    const parts = [a.stops?.stopLevel && `SL ${fmt(a.stops.stopLevel)}`, a.stops?.profitLevel && `TP ${fmt(a.stops.profitLevel)}`].filter(Boolean).join(' · ');
+    const what = a.breakeven ? `⚖️ ${tag} Breakeven : stop remonté au prix d'entrée ${fmt(a.entry)}` : `🔧 ${tag} TP/SL alignés sur le leader`;
+    return `${what}, ${a.epic}${parts ? ` → ${parts}` : ''}${fail}`;
   }
   if (a.type === 'close') {
-    return `${tag} Copy-trading : clôture ${a.epic} (${a.reason})${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
+    return `🔚 ${tag} Position clôturée : ${a.epic} (${a.reason})${fail}`;
   }
   return `${tag} Copy-trading : ${a.epic} ignoré (${a.reason})`;
 }

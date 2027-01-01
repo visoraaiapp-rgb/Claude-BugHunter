@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import { baseName, epicCandidates, existingEpics, matchMarkets } from '../lib/markets.js';
 import { normalizeMarketList } from '../lib/capital.js';
 import { normalizeCopy, manualCopy, runCopy, planCopy, DEFAULT_COPY } from '../lib/server.js';
-import { scanStrategy } from '../js/backtest.js';
-import { demoCandles } from '../js/data.js';
 
 const LEADER = '0x' + 'ab'.repeat(20);
 
@@ -85,15 +83,6 @@ test('runCopy : positions HIP-3 lues sur leur plateforme', async () => {
   });
   assert.deepEqual(asked.sort(), ['', 'xyz']);
   assert.deepEqual(r.actions.map((a) => [a.type, a.epic, a.dir]), [['open', 'GOLD', 1]]);
-});
-
-test('scanStrategy : score hors échantillon, avec et sans optimisation', () => {
-  const c = demoCandles(800);
-  const tuned = scanStrategy(c, 'maCross', {}, false, { tune: true, steps: 3 });
-  assert.ok(Number.isFinite(tuned.oos.sharpe) && Number.isFinite(tuned.ins.sharpe));
-  assert.ok(tuned.params.fast < tuned.params.slow);
-  const plain = scanStrategy(c, 'rsiReversion', {}, true, { tune: false });
-  assert.equal(plain.params.period, 14);
 });
 
 import { buildJob, CronJobClient } from '../lib/scheduler.js';

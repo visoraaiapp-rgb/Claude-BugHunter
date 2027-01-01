@@ -437,3 +437,33 @@ test('CapitalClient : une seule connexion pour plusieurs passages, pause après 
   await assert.rejects(new CapitalClient(ENV, fake).positions(), /pause de sécurité/);
   assert.equal(logins, 3);
 });
+
+test('Telegram : signal copié détaillé, préférences et bot de secours', async () => {
+  const { describeAction, normalizeNotify, tgEnv, parseConfig } = await import('../lib/server.js');
+  const L = '0x1111111111111111111111111111111111111111';
+  const msg = describeAction({ type: 'open', epic: 'BTCUSD', coin: 'BTC', dir: 1, size: 0.02, price: 95000, amountUsd: 1900, leaders: [L], stops: { stopLevel: 93000, profitLevel: 99000 } }, 'réel', { names: { [L]: 'Alpha' }, breakevenPips: 30 });
+  assert.match(msg, /Signal copié : ACHAT BTCUSD/);
+  assert.match(msg, /Alpha 0x1111…1111/);
+  assert.match(msg, /Lot 0.02 @ 95/);
+  assert.match(msg, /SL 93[\s\u202f]000/);
+  assert.match(msg, /TP 99[\s\u202f]000/);
+  assert.match(msg, /breakeven à 95[\s\u202f]030 \(\+30 pips\)/);
+  assert.match(describeAction({ type: 'stops', epic: 'BTCUSD', breakeven: true, entry: 95000, stops: { stopLevel: 95000 } }, 'réel'), /Breakeven/);
+  // préférences : tout activé par défaut, bot de secours validé
+  assert.deepEqual(normalizeNotify(undefined), { leaders: true, signals: true, closes: true });
+  const n = normalizeNotify({ signals: false, tg: { token: '123456:ABCdefGHIjklMNOpqrSTUvwx', chat: '987654321' } });
+  assert.equal(n.signals, false);
+  assert.deepEqual(n.tg, { token: '123456:ABCdefGHIjklMNOpqrSTUvwx', chat: '987654321' });
+  assert.equal(normalizeNotify({ tg: { token: 'nope', chat: '1' } }).tg, undefined);
+  const cfg = parseConfig({ notify: n });
+  assert.equal(tgEnv(cfg, {}).TELEGRAM_CHAT_ID, '987654321');
+  assert.equal(tgEnv(cfg, { TELEGRAM_BOT_TOKEN: 'v', TELEGRAM_CHAT_ID: 'c' }).TELEGRAM_BOT_TOKEN, 'v');
+});
+
+test('Telegram : nombre de leaders copiés', async () => {
+  const { describeAuto } = await import('../lib/autopilot.js');
+  const m = (i) => ({ address: `0x${String(i).repeat(40)}`, name: `T${i}`, roiMonth: 0.2, roiWeek: 0.05, pnlDay: 100, accountValue: 2e5 });
+  assert.match(describeAuto({ searched: true, changed: true, reason: 'sélection hebdomadaire', team: [m(1), m(2), m(3)] }), /3 leaders copiés .* vote 2 sur 3/);
+  assert.match(describeAuto({ searched: true, changed: true, reason: 'inactivité', team: [m(1), m(2)] }), /2 leaders copiés/);
+  assert.match(describeAuto({ searched: true, changed: true, reason: 'x', team: [m(1)] }), /1 leader copié/);
+});
