@@ -2,7 +2,7 @@ import { hlState, hlFills, isAddress, short, diffNew, formatAlert, fetchWalletEv
 import { simulateCopy, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2027-01-03b · stop suiveur, ordres réels, podium animé';
+const APP_VERSION = '2027-01-03c · stop suiveur sans breakeven';
 
 // ================================================================= utilitaires
 
@@ -336,10 +336,10 @@ const CP_FIELDS = ['cp-enabled', 'cp-leaders', 'cp-minagree', 'cp-markets', 'cp-
 
 /**
  * Règles fixes de protection, identiques pour tous les leaders copiés : ordres réels, sans
- * plafond par trade, TP/SL du leader, breakeven à 30 pips, stop suiveur après +60 pips,
+ * plafond par trade, TP/SL du leader, stop suiveur dès +60 pips (sans breakeven),
  * vérification toutes les 20 s, seulement les nouveaux signaux.
  */
-const FIXED_RULES = { dryRun: false, joinExisting: false, stopsMode: 'leader', breakevenPips: 30, trail: true, passes: 3, slPct: 0, tpPct: 0, trailing: false };
+const FIXED_RULES = { dryRun: false, joinExisting: false, stopsMode: 'leader', breakevenPips: 0, trail: true, passes: 3, slPct: 0, tpPct: 0, trailing: false };
 
 function parseMarkets(text) {
   const out = {};
@@ -1029,7 +1029,7 @@ async function setupBg({ silent = false } = {}) {
   }
   if (!silent && cfg.copy.enabled && !confirm(
     `Le serveur va copier AUTOMATIQUEMENT, chaque minute, les trades de tes leaders sur ton compte Capital.com `
-    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.leaders.length} leader(s), lot proportionnel sans plafond, TP/SL du leader, breakeven 30 pips, stop suiveur, vérification toutes les 20 s, ${cfg.copy.maxPositions} position(s) max., `
+    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.leaders.length} leader(s), lot proportionnel sans plafond, TP/SL du leader, stop suiveur dès +60 pips, vérification toutes les 20 s, ${cfg.copy.maxPositions} position(s) max., `
     + `${Object.keys(cfg.copy.markets).length} marché(s), même téléphone éteint.\n\nActiver ?`)) return null;
   if (!silent) out.innerHTML = '<div class="skeleton"></div>';
   const r = await bgCall('setup', { config: cfg, bypass: $('#bg-bypass').value.trim() });
@@ -1728,7 +1728,7 @@ function renderHome() {
     { k: 'Mode', v: 'Ordres réels', d: 'vérification toutes les 20 s', c: 'live' },
     { k: 'Serveur 24h/24', v: bgOn ? 'Actif' : 'Inactif', d: bgOn ? (bg.dirty ? 'réglages à renvoyer' : 'chaque minute, téléphone éteint') : 'à activer (étape 3)', c: bgOn ? (bg.dirty ? 'warn' : 'ok') : 'off' },
     { k: 'Pilote', v: a.enabled ? (pro ? 'Pro · 30 jours' : 'Meilleur du jour') : 'Manuel', d: a.enabled ? `${a.count === 3 ? '3 traders · vote 2 sur 3' : '1 trader'} · retiré après ${a.inactiveH} h sans trade` : `${s.leaders.length} portefeuille(s) suivi(s)`, c: a.enabled ? 'ok' : 'off' },
-    { k: 'Protection', v: SIZING_LABEL[s.sizing] || s.sizing, d: 'TP/SL du leader · breakeven 30 pips · stop suiveur', c: 'ok' },
+    { k: 'Protection', v: SIZING_LABEL[s.sizing] || s.sizing, d: 'TP/SL du leader · stop suiveur dès +60 pips', c: 'ok' },
   ];
   $('#home-kpis').innerHTML = tiles.map((t) => `<div class="hk ${t.c}"><span class="hk-k">${t.k}</span><b class="hk-v">${esc(t.v)}</b><span class="hk-d">${esc(t.d)}</span></div>`).join('');
   $('#home-sub').textContent = !s.enabled

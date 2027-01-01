@@ -199,7 +199,7 @@ test('breakeven : 30 pips de gain → stop au prix d\'entrée, jamais relâché'
   assert.equal(breakevenLevel(long, 0), null);
 });
 
-test('runCopy : taille proportionnelle au capital et breakeven envoyé à Capital.com', async () => {
+test('runCopy : taille proportionnelle au capital, plus de breakeven à 30 pips', async () => {
   const calls = [];
   const capital = {
     positions: async () => [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01, level: 90000, bid: 90040, offer: 90041, stopLevel: 88000, profitLevel: null, trailing: false }],
@@ -224,7 +224,7 @@ test('runCopy : taille proportionnelle au capital et breakeven envoyé à Capita
   assert.ok(open, 'ouverture ETH');
   // 60 000 $ sur un compte de 1 M$ = 6 % ; 6 % de 10 000 = 600 $ → 0,19 ETH à 3 001
   assert.equal(open[1].size, 0.19); // arrondi vers le bas au pas de 0,01
-  const be = calls.find((c) => c[0] === 'stops');
-  assert.deepEqual(be, ['stops', 'D1', { stopLevel: 90000 }]);
-  assert.ok(r.actions.some((a) => a.breakeven));
+  // +40 pips : ni breakeven (retiré) ni stop suiveur (dès +60 pips) → stop du leader inchangé
+  assert.equal(calls.find((c) => c[0] === 'stops'), undefined);
+  assert.ok(!r.actions.some((a) => a.breakeven));
 });

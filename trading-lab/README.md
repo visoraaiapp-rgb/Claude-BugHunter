@@ -2,7 +2,7 @@
 
 Application web de **copy-trading automatique** : elle choisit les meilleurs traders du classement officiel
 Hyperliquid et recopie leurs positions sur ton compte **Capital.com**, 24h/24, avec des **alertes Telegram**
-(leaders copiés, chaque signal copié, clôtures et breakeven) et une surveillance de portefeuilles.
+(leaders copiés, chaque signal copié, clôtures et stop suiveur) et une surveillance de portefeuilles.
 
 > ⚠️ C'est un outil d'analyse, pas un conseil en investissement. Un trader rentable par le passé ne garantit
 > rien pour la suite. Les CFD sont des produits à effet de levier.
@@ -196,14 +196,14 @@ Dans **Connexions ⚙ → Alertes Telegram**, trois interrupteurs :
 - **Leaders copiés** : à l'activation du 24h/24 (« ✅ Copy-trading 24h/24 activé — 3 leaders copiés »), puis à chaque
   sélection, changement ou retrait (« 👥 2 leaders copiés (inactivité) … »).
 - **Signal copié** : chaque ouverture sur Capital.com, avec le leader, le lot, le prix, le SL, le TP et le niveau
-  de déclenchement du breakeven.
-- **Clôtures et breakeven** : position clôturée, stop remonté au prix d'entrée.
+  de déclenchement du stop suiveur.
+- **Clôtures et stop suiveur** : position clôturée, stop remonté par le stop suiveur.
 
 Les échecs d'ordre sont toujours signalés. Le serveur utilise `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` de Vercel ;
 sinon, le bot renseigné dans Connexions (enregistré dans la tâche cron-job.org). « Tester depuis le serveur »
 vérifie l'envoi. Clique ensuite sur « Activer le fonctionnement 24h/24 » pour envoyer les préférences.
 
-### Taille, TP/SL et breakeven
+### Taille, TP/SL et stop suiveur
 
 - **Taille proportionnelle au capital** (par défaut) : même part du capital que le leader. S'il
   engage 6 % de son compte, la position copiée vaut 6 % de ton capital Capital.com (solde + P&L
@@ -211,16 +211,15 @@ vérifie l'envoi. Clique ensuite sur « Activer le fonctionnement 24h/24 » pour
   conversion EUR/USD.
 - **TP/SL comme le leader** : mêmes distances au prix que ses ordres TP/SL, réalignées s'il les
   déplace.
-- **Breakeven à 30 pips** (fixe) : dès 30 pips de gain, le stop passe au prix
-  d'entrée et n'est plus jamais relâché, même si le leader élargit le sien. 1 pip = 0,0001 sous 10,
-  0,01 de 10 à 1 000, 1 au-delà (30 pips = 30 $ sur BTC ou l'or, 0,30 $ sur une action à 150 $).
-- **Stop suiveur** (toutes les copies, y compris avec 3 leaders) : dès **60 pips** de gain (2 × le breakeven),
-  le serveur remonte le stop pour **verrouiller 50 % du gain maximal atteint**, puis le suit à chaque vérification
-  (mise à jour seulement si elle gagne au moins 7,5 pips). Il ne recule jamais et le TP du leader reste en place.
-  C'est un stop suiveur géré par le serveur, pas celui de Capital.com, qui remplacerait le SL du leader.
-  Pourquoi c'est avantageux : avant +60 pips, le trade garde de l'air (SL du leader puis breakeven), donc le stop
-  suiveur ne coupe pas les bons trades trop tôt ; ensuite, un retournement ne peut plus effacer plus de la moitié
-  du gain, et un trade qui file vers le TP le laisse courir.
+- **Stop suiveur** (toutes les copies, y compris avec 3 leaders) : dès **60 pips** de gain, le serveur remonte
+  le stop pour **verrouiller 50 % du gain maximal atteint** (donc déjà +30 pips au déclenchement), puis le suit à
+  chaque vérification (mise à jour seulement si elle gagne au moins 7,5 pips). Il ne recule jamais et le TP du
+  leader reste en place. C'est un stop suiveur géré par le serveur, pas celui de Capital.com, qui remplacerait le
+  SL du leader. 1 pip = 0,0001 sous 10, 0,01 de 10 à 1 000, 1 au-delà (60 pips = 60 $ sur BTC ou l'or).
+- **Plus de breakeven à 30 pips** : le stop suiveur le rend inutile. Dès qu'il se déclenche, le stop est déjà
+  au-delà du prix d'entrée ; entre 0 et +60 pips, un breakeven à 30 pips (30 $ sur BTC, quelques secondes de bruit)
+  fermait surtout à zéro des trades gagnants avant qu'ils se développent. Le trade garde le SL du leader, qui
+  connaît sa propre marge de respiration.
 - **Vérification toutes les 20 s** (fixe) : 3 passages par minute. Le serveur ne réduit ce rythme que si la limite
   de débit Hyperliquid est menacée (beaucoup de portefeuilles surveillés en plus des 3 leaders).
 

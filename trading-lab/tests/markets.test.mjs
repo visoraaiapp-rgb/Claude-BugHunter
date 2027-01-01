@@ -56,18 +56,19 @@ test('normalizeCopy / manualCopy : validation des réglages envoyés par la page
   assert.equal(c.maxPositions, 50);
   assert.equal(c.dryRun, false); // plus de mode simulation : ordres réels
   assert.equal(c.stopsMode, 'leader');
-  assert.equal(c.breakevenPips, 30);
+  assert.equal(c.breakevenPips, 0); // breakeven retiré : le stop suiveur suffit
+  assert.equal(c.trail, true);
   assert.equal(c.passes, 3);
   assert.equal(c.joinExisting, false);
   assert.throws(() => manualCopy({ copy: { leader: 'x', markets: { BTC: 'BTCUSD' } } }), /leader/);
   assert.throws(() => manualCopy({ copy: { leader: LEADER, markets: {} } }), /marché/);
   const base = { leader: LEADER, markets: { BTC: 'BTCUSD' } };
   // plus de plafond par trade : un montant élevé est accepté, réglages forcés malgré la page
-  const ok = manualCopy({ copy: { ...base, amountUsd: 250000, capUsd: 100, dryRun: true, stopsMode: 'none', breakevenPips: 0, passes: 1, joinExisting: true } }, { COPY_MAX_USD: '2000' });
+  const ok = manualCopy({ copy: { ...base, amountUsd: 250000, capUsd: 100, dryRun: true, stopsMode: 'none', breakevenPips: 30, passes: 1, joinExisting: true } }, { COPY_MAX_USD: '2000' });
   assert.equal(ok.enabled, true);
   assert.equal(ok.amountUsd, 250000);
   assert.equal(ok.capUsd, undefined);
-  assert.deepEqual([ok.dryRun, ok.stopsMode, ok.breakevenPips, ok.passes, ok.joinExisting], [false, 'leader', 30, 3, false]);
+  assert.deepEqual([ok.dryRun, ok.stopsMode, ok.breakevenPips, ok.passes, ok.joinExisting], [false, 'leader', 0, 3, false]);
 });
 
 test('runCopy : positions HIP-3 lues sur leur plateforme', async () => {

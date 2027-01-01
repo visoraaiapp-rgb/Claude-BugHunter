@@ -271,8 +271,7 @@ SOL=SOLUSD</textarea>
         <p class="hint" id="cp-sizing-hint"></p>
         <ul class="rules-lock" aria-label="Protection appliquée à chaque copie">
           <li><span class="rl-ico">🎯</span><b>TP / SL comme le leader</b><small>même distance au prix, réalignés s'il les déplace</small></li>
-          <li><span class="rl-ico">⚖️</span><b>Breakeven à 30 pips</b><small>stop au prix d'entrée, jamais relâché</small></li>
-          <li><span class="rl-ico">📈</span><b>Stop suiveur</b><small>dès +60 pips, verrouille 50 % du gain maximal</small></li>
+          <li><span class="rl-ico">📈</span><b>Stop suiveur</b><small>dès +60 pips, verrouille 50 % du gain maximal, ne recule jamais</small></li>
           <li><span class="rl-ico">⏱</span><b>Vérification toutes les 20 s</b><small>3 passages par minute, 24h/24</small></li>
           <li><span class="rl-ico">💶</span><b>Ordres réels, sans plafond</b><small>lot proportionnel à ton capital</small></li>
           <li><span class="rl-ico">🆕</span><b>Nouveaux signaux seulement</b><small>les positions déjà ouvertes du leader ne sont pas rejointes</small></li>
@@ -376,8 +375,8 @@ SOL=SOLUSD</textarea>
       <h3><span class="set-ico">✈️</span> Alertes Telegram</h3>
       <p class="hint">Le serveur te prévient quand il choisit les leaders copiés (1, 2 ou 3) et à chaque signal copié sur Capital.com.</p>
       <label class="check"><input type="checkbox" id="tg-leaders" checked> Leaders copiés : sélection, changement, retrait</label>
-      <label class="check"><input type="checkbox" id="tg-signals" checked> Signal copié : ouverture avec lot, SL, TP et breakeven</label>
-      <label class="check"><input type="checkbox" id="tg-closes" checked> Clôtures et breakeven appliqué</label>
+      <label class="check"><input type="checkbox" id="tg-signals" checked> Signal copié : ouverture avec lot, SL, TP et stop suiveur</label>
+      <label class="check"><input type="checkbox" id="tg-closes" checked> Clôtures et stop suiveur remonté</label>
       <label>Jeton du bot <input id="w-tg-token" type="password" placeholder="123456:ABC…" autocomplete="off"></label>
         <label>Chat ID <input id="w-tg-chat" placeholder="ex. 123456789" autocomplete="off"></label>
         <div class="actions"><button type="button" id="w-tg-test" class="ghost">Tester depuis ce téléphone</button><button type="button" id="tg-server-test" class="secondary">Tester depuis le serveur</button></div>

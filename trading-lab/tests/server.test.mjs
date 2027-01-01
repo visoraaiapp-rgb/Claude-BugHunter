@@ -468,17 +468,17 @@ test('Telegram : nombre de leaders copiés', async () => {
   assert.match(describeAuto({ searched: true, changed: true, reason: 'x', team: [m(1)] }), /1 leader copié/);
 });
 
-test('stop suiveur : après 2 × 30 pips, 50 % du gain verrouillé, jamais relâché', async () => {
+test('stop suiveur : dès +60 pips, 50 % du gain verrouillé, jamais relâché', async () => {
   const { trailLevel } = await import('../lib/server.js');
   const long = { dir: 1, level: 90000, stopLevel: 90000, bid: 90050, offer: 90051 };
-  assert.equal(trailLevel(long, 30), null); // +50 pips : pas encore
-  assert.equal(trailLevel({ ...long, bid: 90100 }, 30), 90050); // +100 → stop à +50
-  assert.equal(trailLevel({ ...long, bid: 90100, stopLevel: 90045 }, 30), null); // gain de 5 < 7,5 pips : pas d'appel
-  assert.equal(trailLevel({ ...long, bid: 90100, stopLevel: 90060 }, 30), null); // jamais en arrière
+  assert.equal(trailLevel(long, 60), null); // +50 pips : pas encore
+  assert.equal(trailLevel({ ...long, bid: 90100 }, 60), 90050); // +100 → stop à +50
+  assert.equal(trailLevel({ ...long, bid: 90100, stopLevel: 90045 }, 60), null); // gain de 5 < 7,5 pips : pas d'appel
+  assert.equal(trailLevel({ ...long, bid: 90100, stopLevel: 90060 }, 60), null); // jamais en arrière
   const short = { dir: -1, level: 1.1, stopLevel: 1.1, bid: 1.0919, offer: 1.092 }; // EUR/USD, +80 pips
-  assert.equal(trailLevel(short, 30), 1.096);
-  assert.equal(trailLevel({ ...long, trailing: true, bid: 91000 }, 30), null);
-  // dans runCopy : le stop suiveur remplace le breakeven s'il protège plus
+  assert.equal(trailLevel(short, 60), 1.096);
+  assert.equal(trailLevel({ ...long, trailing: true, bid: 91000 }, 60), null);
+  // dans runCopy : le stop suiveur remonte le stop du leader
   const calls = [];
   const capital = {
     positions: async () => [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01, level: 90000, bid: 90200, offer: 90201, stopLevel: 88000, profitLevel: null, trailing: false }],
