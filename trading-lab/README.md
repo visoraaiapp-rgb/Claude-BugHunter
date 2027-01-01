@@ -25,7 +25,7 @@ Il n'y a aucune dépendance à installer.
 
 ## Interface
 
-- **Accueil** (tableau de bord) : mode (simulation ou réel), état du serveur 24h/24, pilote, protection,
+- **Accueil** (tableau de bord) : mode (démo ou réel), état du serveur 24h/24, pilote, protection,
   traders copiés, étapes de mise en route et accès rapides.
 - **Copy-trading** en 4 étapes guidées (barre d'étapes) : 1. Traders (pilote), 2. Réglages, 3. Activer
   (lancement et serveur 24h/24), 4. Suivi (journal).
@@ -75,7 +75,7 @@ L'application crée (ou met à jour) une tâche cron-job.org qui appelle le serv
 « Vérifier les exécutions » affiche les derniers appels. « Mettre en pause » désactive la tâche.
 Après une modification des réglages, clique à nouveau sur « Activer » pour les envoyer.
 
-Pour le **compte réel** : `CAPITAL_ENV=live` sur Vercel (puis Redeploy) et « Mode simulation » décoché.
+Pour le **compte réel** : `CAPITAL_ENV=live` sur Vercel (puis Redeploy). Il n'y a plus de mode simulation.
 Une erreur persistante n'est signalée sur Telegram qu'à :00 et :30, pour ne pas t'inonder de messages.
 
 ### Fonctionnement
@@ -94,7 +94,7 @@ L'onglet **Copy-trading** génère la configuration et liste les étapes.
   ceux qui ont un epic Capital.com (cryptos, actions, or, pétrole, indices…). Tu coches ceux à copier. Une recherche
   Capital.com permet d'ajouter un marché à la main.
 - **Lancer le copy-trading** : le bouton calcule les ordres sans rien envoyer, les affiche, puis demande une confirmation
-  qui précise le mode (simulation, démo ou **réel**). Par défaut, il copie aussi les positions déjà ouvertes du leader.
+  qui précise le mode (simulation, démo ou **réel**). Seuls les nouveaux signaux sont copiés : les positions déjà ouvertes du leader ne sont pas rejointes.
   La passe de chaque minute prend ensuite le relais avec `TL_CONFIG` : copie la nouvelle valeur sur Vercel après un lancement. Les variables Vercel nécessaires :
 
 | Variable | Rôle |
@@ -105,7 +105,6 @@ L'onglet **Copy-trading** génère la configuration et liste les étapes.
 | `CAPITAL_API_KEY`, `CAPITAL_IDENTIFIER`, `CAPITAL_PASSWORD` | accès API Capital.com, stockés uniquement sur Vercel |
 | `CAPITAL_ENV` | `demo` par défaut ; `live` pour le compte réel |
 | `CRONJOB_API_KEY` | facultatif : clé API cron-job.org, si tu préfères ne pas la saisir dans l'application |
-| `COPY_MAX_USD` | facultatif : abaisse le plafond serveur par trade (100 000 $ maximum absolu) |
 
 **Plusieurs leaders en même temps :** colle jusqu'à 20 adresses Hyperliquid (une par ligne), ou clique sur
 « Ajouter tous les portefeuilles suivis ». Le serveur lit tous les leaders à chaque minute. Ton compte n'ayant qu'une
@@ -117,12 +116,11 @@ position par marché, il suit la **majorité** des leaders positionnés sur ce m
 
 **Taille et protection :**
 - **Montant fixe** ou **selon la conviction du leader** : 10 % de son compte engagé = montant de base, jusqu'à ×3
-  (réglable) quand il engage beaucoup plus, ×0,25 au minimum. Toujours sous le plafond.
+  (réglable) quand il engage beaucoup plus, ×0,25 au minimum.
 - **TP / SL identiques aux leaders** (par défaut) : le serveur lit les ordres take-profit et stop-loss posés par le
   leader sur Hyperliquid, les transpose à la même distance du prix sur Capital.com à l'ouverture, puis les réaligne
-  (5 positions max. par passage) si le leader les déplace. Si le leader n'en a pas, repli sur les % ci-dessous ;
-  si Capital.com refuse les niveaux (distance minimale), la position est ouverte sans eux et c'est signalé.
-- Mode **pourcentages fixes** : **stop-loss**, **take-profit** et **stop suiveur** en % du prix d'entrée. Mode **aucun**.
+  (5 positions max. par passage) si le leader les déplace. Si Capital.com refuse les niveaux (distance minimale),
+  la position est ouverte sans eux et c'est signalé. Ce réglage est **fixe** pour toutes les copies.
 
 **Clôtures :** une position copiée n'est fermée que si un leader suivi **vient réellement de clôturer** ce marché
 (exécution de clôture de moins de 3 minutes) ou s'il **se retourne**. Une position sans leader en face mais sans
@@ -158,10 +156,9 @@ permanent ; le délai typique est de 10 à 30 s. À l'activation, les autres tâ
 ou 90 jours, comparés à la copie théorique du leader sur la même période.
 
 **Garde-fous :**
-- **Plafond par trade** : le serveur refuse tout ordre au-dessus de **100 000 $**, quoi qu'il arrive. Dans l'application,
-  le sélecteur « Plafond par trade » permet de choisir un plafond plus bas (100 $ à 100 000 $). Le plus petit
-  des deux s'applique, et la valeur réelle de chaque ordre est revérifiée avant l'envoi.
-- La **simulation** est activée par défaut. Le compte **démo** est utilisé tant que `CAPITAL_ENV` ne vaut pas `live`.
+- **Aucun plafond par trade** et **plus de mode simulation** : les ordres partent sur le compte démo tant que
+  `CAPITAL_ENV` ne vaut pas `live`, sur le compte réel ensuite. Le bouton « Lancer le copy-trading » montre toujours
+  un aperçu avant d'envoyer quoi que ce soit.
 - Le copy-trading n'entre pas sur une position ouverte par le leader depuis plus de N minutes. Il respecte un nombre
   maximal de positions et envoie au plus 10 actions par passage.
 - Il refuse un ordre dont la taille serait sous le minimum du marché, au lieu de l'augmenter.
@@ -210,15 +207,25 @@ vérifie l'envoi. Clique ensuite sur « Activer le fonctionnement 24h/24 » pour
 
 - **Taille proportionnelle au capital** (par défaut) : même part du capital que le leader. S'il
   engage 6 % de son compte, la position copiée vaut 6 % de ton capital Capital.com (solde + P&L
-  du compte préféré), toujours sous le plafond par trade. Le capital est compté tel quel, sans
+  du compte préféré), sans plafond. Le capital est compté tel quel, sans
   conversion EUR/USD.
 - **TP/SL comme le leader** : mêmes distances au prix que ses ordres TP/SL, réalignées s'il les
   déplace.
-- **Breakeven à 30 pips** (réglable, 0 = désactivé) : dès 30 pips de gain, le stop passe au prix
+- **Breakeven à 30 pips** (fixe) : dès 30 pips de gain, le stop passe au prix
   d'entrée et n'est plus jamais relâché, même si le leader élargit le sien. 1 pip = 0,0001 sous 10,
   0,01 de 10 à 1 000, 1 au-delà (30 pips = 30 $ sur BTC ou l'or, 0,30 $ sur une action à 150 $).
+- **Stop suiveur** (toutes les copies, y compris avec 3 leaders) : dès **60 pips** de gain (2 × le breakeven),
+  le serveur remonte le stop pour **verrouiller 50 % du gain maximal atteint**, puis le suit à chaque vérification
+  (mise à jour seulement si elle gagne au moins 7,5 pips). Il ne recule jamais et le TP du leader reste en place.
+  C'est un stop suiveur géré par le serveur, pas celui de Capital.com, qui remplacerait le SL du leader.
+  Pourquoi c'est avantageux : avant +60 pips, le trade garde de l'air (SL du leader puis breakeven), donc le stop
+  suiveur ne coupe pas les bons trades trop tôt ; ensuite, un retournement ne peut plus effacer plus de la moitié
+  du gain, et un trade qui file vers le TP le laisse courir.
+- **Vérification toutes les 20 s** (fixe) : 3 passages par minute. Le serveur ne réduit ce rythme que si la limite
+  de débit Hyperliquid est menacée (beaucoup de portefeuilles surveillés en plus des 3 leaders).
 
-L'onglet **Podium** affiche les 3 meilleurs traders (puis les suivants) par gain moyen par jour, sur le jour,
+L'onglet **Podium** (animé : marches qui montent de la 3e à la 1re, médailles qui pivotent, couronne ; toucher une
+marche lance une célébration propre à sa place : confettis dorés pour le 1er, étincelles argent, braises bronze) affiche les 3 meilleurs traders (puis les suivants) par gain moyen par jour, sur le jour,
 la semaine, le mois, depuis le début, ou en moyenne des trois, ainsi que l'historique des traders copiés.
 
 ## 3. Application mobile

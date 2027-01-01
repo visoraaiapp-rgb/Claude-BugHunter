@@ -61,16 +61,19 @@ test('normalizeCopy : le pilote impose un seul leader et toutes ses positions', 
   const c = normalizeCopy({ leaders: [A('1'), A('2')], minAgree: 2, auto: { enabled: true, leader: A('9') } });
   assert.deepEqual(c.leaders, [A('9')]);
   assert.equal(c.minAgree, 1);
-  assert.equal(c.joinExisting, true);
+  assert.equal(c.joinExisting, false); // nouveaux signaux seulement
   const c2 = normalizeCopy({ leaders: [A('1')], auto: { enabled: true } });
   assert.deepEqual(c2.leaders, []);
 });
 
 test('planCopy : après un changement de trader, les positions de l\'ancien sont fermées', () => {
   const copy = normalizeCopy({ markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' }, maxPositions: 3, auto: { enabled: true, leader: A('d'), prevLeader: A('c'), since: now - 60e3 } });
-  const acts = planCopy({ copy, leaderPositions: [{ coin: 'ETH', size: 1, value: 5000, leader: A('d'), account: 1e5 }], leaderFills: [], mine: [{ epic: 'BTCUSD', dir: 1, dealId: 'X', size: 1 }], now });
+  const pos = [{ coin: 'ETH', size: 1, value: 5000, leader: A('d'), account: 1e5 }];
+  const acts = planCopy({ copy, leaderPositions: pos, leaderFills: [], mine: [{ epic: 'BTCUSD', dir: 1, dealId: 'X', size: 1 }], now });
   assert.ok(acts.some((a) => a.type === 'close' && a.epic === 'BTCUSD' && /changement/.test(a.reason)));
-  assert.ok(acts.some((a) => a.type === 'open' && a.epic === 'ETHUSD')); // position existante du nouveau trader rejointe
+  assert.ok(!acts.some((a) => a.type === 'open')); // position déjà ouverte du nouveau trader : pas rejointe
+  const acts2 = planCopy({ copy, leaderPositions: pos, leaderFills: [{ ...fill('ETH', now - 30e3), leader: A('d') }], mine: [], now });
+  assert.ok(acts2.some((a) => a.type === 'open' && a.epic === 'ETHUSD')); // nouveau signal copié
 });
 
 test('autopilotStep (day) : perte → recherche, nouveau trader enregistré dans la tâche', async () => {
@@ -213,7 +216,7 @@ test('runCopy : taille proportionnelle au capital et breakeven envoyé à Capita
     deps: {
       capital,
       hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 1, value: 90000 }, { coin: 'ETH', size: 20, value: 60000 }] }),
-      hlFills: async () => [],
+      hlFills: async () => [fill('ETH', now - 20e3)],
     },
   });
   assert.equal(r.status, 'ok');

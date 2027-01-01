@@ -142,7 +142,7 @@ export default async function handler(req, res) {
     const names = {};
     for (const w of cfg.alerts?.wallets || []) if (w.label) names[w.address.toLowerCase()] = w.label;
     for (const m of cfg.copy?.auto?.team || []) if (m.name) names[m.address.toLowerCase()] = m.name;
-    const ctx = { names, breakevenPips: cfg.copy?.breakevenPips };
+    const ctx = { names, breakevenPips: cfg.copy?.breakevenPips, trail: cfg.copy?.trail };
     // préférences Telegram : ouvertures = « signaux », clôtures et breakeven = « clôtures »
     const tgWanted = (x) => Boolean(x.error) || (x.type === 'open' ? notify.signals : notify.closes);
     const pending = [];

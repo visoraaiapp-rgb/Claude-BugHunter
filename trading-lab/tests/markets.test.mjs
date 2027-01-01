@@ -54,31 +54,30 @@ test('normalizeCopy / manualCopy : validation des réglages envoyés par la page
   const c = normalizeCopy({ markets: { BTC: 'btcusd', 'bad coin': 'X', ETH: 'ET H' }, maxPositions: 999 });
   assert.deepEqual(c.markets, { BTC: 'BTCUSD' });
   assert.equal(c.maxPositions, 50);
-  assert.equal(c.dryRun, true);
+  assert.equal(c.dryRun, false); // plus de mode simulation : ordres réels
+  assert.equal(c.stopsMode, 'leader');
+  assert.equal(c.breakevenPips, 30);
+  assert.equal(c.passes, 3);
+  assert.equal(c.joinExisting, false);
   assert.throws(() => manualCopy({ copy: { leader: 'x', markets: { BTC: 'BTCUSD' } } }), /leader/);
   assert.throws(() => manualCopy({ copy: { leader: LEADER, markets: {} } }), /marché/);
   const base = { leader: LEADER, markets: { BTC: 'BTCUSD' } };
-  // plafond absolu de 100 000 $, même si COPY_MAX_USD est plus haut ou capUsd trafiqué
-  assert.throws(() => manualCopy({ copy: { ...base, amountUsd: 100001 } }, {}), /plafond/);
-  assert.throws(() => manualCopy({ copy: { ...base, amountUsd: 150000, capUsd: 1e9 } }, { COPY_MAX_USD: '1e9' }), /100000 \$/);
-  assert.equal(manualCopy({ copy: { ...base, amountUsd: 100000 } }, {}).capUsd, 100000);
-  // plafond choisi dans l'application
-  assert.throws(() => manualCopy({ copy: { ...base, amountUsd: 5000, capUsd: 1000 } }, {}), /plafond choisi de 1000/);
-  // plafond serveur plus bas
-  assert.throws(() => manualCopy({ copy: { ...base, amountUsd: 5000 } }, { COPY_MAX_USD: '2000' }), /COPY_MAX_USD/);
-  const ok = manualCopy({ copy: { ...base, amountUsd: 5000, capUsd: 10000, dryRun: false } }, {});
+  // plus de plafond par trade : un montant élevé est accepté, réglages forcés malgré la page
+  const ok = manualCopy({ copy: { ...base, amountUsd: 250000, capUsd: 100, dryRun: true, stopsMode: 'none', breakevenPips: 0, passes: 1, joinExisting: true } }, { COPY_MAX_USD: '2000' });
   assert.equal(ok.enabled, true);
-  assert.equal(ok.dryRun, false);
+  assert.equal(ok.amountUsd, 250000);
+  assert.equal(ok.capUsd, undefined);
+  assert.deepEqual([ok.dryRun, ok.stopsMode, ok.breakevenPips, ok.passes, ok.joinExisting], [false, 'leader', 30, 3, false]);
 });
 
 test('runCopy : positions HIP-3 lues sur leur plateforme', async () => {
   const asked = [];
-  const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, leader: LEADER, joinExisting: true, markets: { 'xyz:GOLD': 'GOLD' } } }, {
-    env: {}, now: Date.now(),
+  const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, leader: LEADER, markets: { 'xyz:GOLD': 'GOLD' } } }, {
+    env: {}, now: Date.now(), forceDry: true,
     deps: {
       hlOrders: async () => [],
       hlState: async (_a, dex = '') => { asked.push(dex); return { positions: dex === 'xyz' ? [{ coin: 'xyz:GOLD', size: 2, value: 8000 }] : [] }; },
-      hlFills: async () => [],
+      hlFills: async () => [{ coin: 'xyz:GOLD', dir: 'Open Long', time: Date.now() - 30e3 }],
     },
   });
   assert.deepEqual(asked.sort(), ['', 'xyz']);
@@ -131,19 +130,19 @@ test('CronJobClient : création puis mise à jour de la même tâche', async () 
   await assert.rejects(bad.find('u'), /clé API refusée/);
 });
 
-test('runCopy : la valeur de l\'ordre envoyé reste sous le plafond', async () => {
+test('runCopy : plus de plafond par trade, la taille suit le montant calculé', async () => {
   const log = [];
-  const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, dryRun: false, leader: LEADER, joinExisting: true, amountUsd: 100, capUsd: 100, markets: { BTC: 'BTCUSD' } } }, {
+  const r = await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, leader: LEADER, sizing: 'fixed', amountUsd: 250000, capUsd: 100, markets: { BTC: 'BTCUSD' } } }, {
     env: { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, now: Date.now(),
     deps: {
       hlOrders: async () => [],
       hlState: async () => ({ positions: [{ coin: 'BTC', size: 1, value: 1e5 }] }),
-      hlFills: async () => [],
+      hlFills: async () => [{ coin: 'BTC', dir: 'Open Long', time: Date.now() - 30e3 }],
       capital: { positions: async () => [], market: async () => ({ status: 'TRADEABLE', bid: 5e4, offer: 5e4, minSize: 0.001, maxSize: 10 }), open: async (o) => { log.push(o); return {}; } },
     },
   });
   assert.equal(log.length, 1);
-  assert.ok(log[0].size * 5e4 <= 100);
+  assert.equal(log[0].size, 5); // 250 000 $ / 50 000 $, sans plafond
   assert.ok(!r.actions[0].error);
 });
 
@@ -198,14 +197,14 @@ test('stopLevels : stop et objectif dans le bon sens, stop suiveur', () => {
   assert.deepEqual(stopLevels({ dir: 1, price: 100 }), {});
 });
 
-test('runCopy : stop-loss envoyé avec l\'ordre et taille selon la conviction', async () => {
+test('runCopy : stop-loss du leader envoyé avec l\'ordre et taille selon la conviction', async () => {
   const sent = [];
-  await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, dryRun: false, leader: LEADER, joinExisting: true, amountUsd: 100, sizing: 'conviction', slPct: 5, markets: { BTC: 'BTCUSD' } } }, {
+  await runCopy({ copy: { ...DEFAULT_COPY, enabled: true, leader: LEADER, amountUsd: 100, sizing: 'conviction', markets: { BTC: 'BTCUSD' } } }, {
     env: { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, now: Date.now(),
     deps: {
-      hlOrders: async () => [],
+      hlOrders: async () => [{ coin: 'BTC', side: -1, triggerPx: 47500, kind: 'sl' }],
       hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 4, value: 2e5 }] }),
-      hlFills: async () => [],
+      hlFills: async () => [{ coin: 'BTC', dir: 'Open Long', time: Date.now() - 30e3 }],
       capital: { positions: async () => [], market: async () => ({ status: 'TRADEABLE', bid: 5e4, offer: 5e4, minSize: 0.001, maxSize: 10, decimals: 1 }), open: async (o) => { sent.push(o); return {}; } },
     },
   });

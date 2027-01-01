@@ -11,7 +11,7 @@
 // POST { action: 'config', resume? }            réglages enregistrés dans la tâche ;
 //                                               resume: réactive une tâche désactivée par cron-job.org
 
-import { checkAuth, parseConfig, tradingMode, capError, effectiveCap, telegram, tgEnv, normalizeNotify } from '../lib/server.js';
+import { checkAuth, parseConfig, tradingMode, telegram, tgEnv, normalizeNotify } from '../lib/server.js';
 import { capitalConfigured, capitalEnv } from '../lib/capital.js';
 import { CronJobClient, buildJob, buildWatchdog, extractSummary } from '../lib/scheduler.js';
 import { findBestTrader, applyPick } from '../lib/autopilot.js';
@@ -87,10 +87,6 @@ export default async function handler(req, res) {
       if (config.copy.enabled && tradingMode(config.copy) !== 'simulation' && !server.capital) {
         throw new Error('Identifiants Capital.com absents sur Vercel : impossible de trader en arrière-plan.');
       }
-      if (config.copy.enabled) {
-        const err = capError(config.copy);
-        if (err) throw new Error(err);
-      }
       const bypass = String(body.bypass || process.env.VERCEL_AUTOMATION_BYPASS_SECRET || '').trim();
       // la clé cron-job.org accompagne la tâche : le pilote automatique y enregistre le trader choisi
       const def = buildJob({ url, secret: process.env.CRON_SECRET, bypass, config, enabled: true, key: config.copy.auto.enabled ? cronKey : '' });
@@ -120,7 +116,7 @@ export default async function handler(req, res) {
       res.status(200).json({
         ...server, telegram: Boolean(tg.TELEGRAM_BOT_TOKEN), ...r, enabled: true, bypass: Boolean(bypass), pausedDuplicates: paused, watchdog: guard, passes: config.copy.passes, stopsMode: config.copy.stopsMode,
         mode: config.copy.enabled ? tradingMode(config.copy) : 'désactivé',
-        leaders: config.copy.leaders.length, markets: Object.keys(config.copy.markets).length, capUsd: effectiveCap(config.copy), wallets: config.alerts.wallets.length,
+        leaders: config.copy.leaders.length, markets: Object.keys(config.copy.markets).length, wallets: config.alerts.wallets.length,
       });
       return;
     }

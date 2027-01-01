@@ -209,12 +209,11 @@
   <details class="card warn-card fold">
     <summary class="card-head"><h2>⚠️ Avant d'activer le copy-trading</h2><span class="muted">risques et modes</span></summary>
     <p>Le serveur recopie la <b>direction</b> des positions d'un portefeuille Hyperliquid (le « leader ») sur ton compte Capital.com,
-      avec un montant fixe par trade. Tu arrives toujours après le leader, à un prix moins bon, et une position copiée peut
+      avec un lot proportionnel à ton capital. Tu arrives toujours après le leader, à un prix moins bon, et une position copiée peut
       perdre alors que la sienne gagne. Les CFD sont des produits à effet de levier : la majorité des comptes particuliers perdent de l'argent.</p>
     <ol class="steps-inline">
-      <li><b>Simulation</b> (par défaut) : rien n'est envoyé, tu lis ce qui aurait été fait.</li>
-      <li><b>Démo</b> : vrais ordres sur le compte démo Capital.com (argent virtuel).</li>
-      <li><b>Réel</b> : uniquement si tu ajoutes <code>CAPITAL_ENV=live</code> sur Vercel <i>et</i> décoches la simulation.</li>
+      <li><b>Démo</b> : ordres sur le compte démo Capital.com (argent virtuel), tant que <code>CAPITAL_ENV</code> n'est pas <code>live</code>.</li>
+      <li><b>Réel</b> : avec <code>CAPITAL_ENV=live</code> sur Vercel, chaque signal est copié sur ton compte réel, sans plafond par trade.</li>
     </ol>
   </details>
 
@@ -223,7 +222,6 @@
       <div class="card" id="cp-settings">
         <h2><span class="step-no">2</span> Réglages · comment copier</h2>
         <label class="check"><input type="checkbox" id="cp-enabled"> Activer le copy-trading</label>
-        <label class="check"><input type="checkbox" id="cp-dry" checked> Mode simulation (aucun ordre envoyé)</label>
         <div id="cp-manual-leaders">
         <label>Portefeuilles leaders (Hyperliquid) <span class="muted">— une adresse par ligne, 20 au maximum</span>
           <textarea id="cp-leaders" rows="3" placeholder="0x…" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
@@ -259,11 +257,6 @@ SOL=SOLUSD</textarea>
           <label>Fraîcheur (min) <input id="cp-fresh" type="number" value="15" min="1"></label>
           <label>Position leader min. ($) <input id="cp-minlead" type="number" value="1000" min="0"></label>
         </div>
-        <div class="cap-wrap">
-          <span class="field-label">Plafond par trade <span class="muted">— le serveur refuse tout ordre au-dessus</span></span>
-          <div id="cp-cap" class="chips cap-chips" role="radiogroup" aria-label="Plafond par trade"></div>
-          <p id="cp-cap-msg" class="hint"></p>
-        </div>
         <h3>Taille et protection</h3>
         <div class="row2">
           <label>Taille des positions
@@ -274,27 +267,16 @@ SOL=SOLUSD</textarea>
             </select>
           </label>
           <label id="cp-maxmult-wrap">Multiplicateur max. <input id="cp-maxmult" type="number" value="3" min="1" max="10" step="0.5"></label>
-          <label>TP / SL copiés
-            <select id="cp-stops">
-              <option value="leader">Comme le leader</option>
-              <option value="fixed">% fixes</option>
-              <option value="none">Aucun</option>
-            </select>
-          </label>
-          <label>Vérification
-            <select id="cp-passes">
-              <option value="3">Toutes les 20 s</option>
-              <option value="2" selected>Toutes les 30 s</option>
-              <option value="1">Toutes les 60 s</option>
-            </select>
-          </label>
-          <label>Stop-loss (%) <input id="cp-sl" type="number" value="0" min="0" max="50" step="0.5"></label>
-          <label>Take-profit (%) <input id="cp-tp" type="number" value="0" min="0" max="500" step="0.5"></label>
-          <label>Breakeven à (pips, 0 = non) <input id="cp-be" type="number" value="30" min="0" max="10000" step="1" inputmode="numeric"></label>
         </div>
-        <label class="check"><input type="checkbox" id="cp-trailing"> Stop suiveur (le stop suit le prix quand il évolue en ta faveur)</label>
         <p class="hint" id="cp-sizing-hint"></p>
-        <label class="check"><input type="checkbox" id="cp-join"> Rejoindre aussi les positions déjà ouvertes du leader</label>
+        <ul class="rules-lock" aria-label="Protection appliquée à chaque copie">
+          <li><span class="rl-ico">🎯</span><b>TP / SL comme le leader</b><small>même distance au prix, réalignés s'il les déplace</small></li>
+          <li><span class="rl-ico">⚖️</span><b>Breakeven à 30 pips</b><small>stop au prix d'entrée, jamais relâché</small></li>
+          <li><span class="rl-ico">📈</span><b>Stop suiveur</b><small>dès +60 pips, verrouille 50 % du gain maximal</small></li>
+          <li><span class="rl-ico">⏱</span><b>Vérification toutes les 20 s</b><small>3 passages par minute, 24h/24</small></li>
+          <li><span class="rl-ico">💶</span><b>Ordres réels, sans plafond</b><small>lot proportionnel à ton capital</small></li>
+          <li><span class="rl-ico">🆕</span><b>Nouveaux signaux seulement</b><small>les positions déjà ouvertes du leader ne sont pas rejointes</small></li>
+        </ul>
         <p class="hint">La fraîcheur évite d'entrer sur une position que le leader a ouverte il y a longtemps.</p>
       </div>
     </aside>
@@ -303,7 +285,6 @@ SOL=SOLUSD</textarea>
       <div class="card launch-card neon" id="cp-activate">
         <div class="card-head"><h2><span class="step-no">3</span> Lancer le copy-trading</h2><span id="cp-mode" class="pill"></span></div>
         <div class="conn-strip" data-open-settings><span id="conn-state" class="conn-dot"></span><span id="conn-text">Connexion serveur</span><span class="conn-go">Connexions ⚙</span></div>
-        <label class="check"><input type="checkbox" id="cp-launch-join" checked> Copier dès maintenant les positions déjà ouvertes du leader</label>
         <div class="actions">
           <button id="cp-launch" class="primary">Lancer le copy-trading</button>
           <button id="cp-status" class="secondary">État du compte Capital.com</button>

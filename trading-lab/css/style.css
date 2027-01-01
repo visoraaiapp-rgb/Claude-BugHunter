@@ -1002,3 +1002,105 @@ details.fold-lite[open] > summary { margin-bottom: 10px; }
 @media (prefers-reduced-motion: reduce) {
   .settings-inner, .top::after, dialog.settings[open] { animation: none; }
 }
+
+
+/* =====================================================================
+   Podium animé : entrée 3 → 2 → 1, couronne, reflets, célébration au toucher
+   ===================================================================== */
+.podium { position: relative; perspective: 900px; padding-top: 26px; }
+.pd-step { cursor: pointer; transform-origin: 50% 100%; transition: transform .5s var(--ease), filter .4s, opacity .4s; outline: none; overflow: visible; }
+.pd-step:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.pd-step:hover { transform: translateY(-4px); }
+.pd-step.dim { filter: saturate(.5) brightness(.75); opacity: .75; transform: scale(.97); }
+.podium.in .pd-step { animation: pd-rise .8s var(--ease) both; }
+.podium.in .pd-step.p3 { animation-delay: .05s; }
+.podium.in .pd-step.p2 { animation-delay: .3s; }
+.podium.in .pd-step.p1 { animation-delay: .6s; }
+@keyframes pd-rise { from { opacity: 0; transform: translateY(60px) rotateX(25deg); } }
+.podium.in .pd-base { animation: pd-grow .9s var(--ease) both; animation-delay: inherit; transform-origin: 50% 100%; }
+@keyframes pd-grow { from { transform: scaleY(0); } }
+.podium.in .pd-medal { animation: pd-flip 1s var(--ease) both; }
+.podium.in .p3 .pd-medal { animation-delay: .35s; }
+.podium.in .p2 .pd-medal { animation-delay: .6s; }
+.podium.in .p1 .pd-medal { animation-delay: .9s; }
+@keyframes pd-flip { from { opacity: 0; transform: rotateY(540deg) scale(.3); } }
+
+/* marches : hauteur, reflet métallique animé, numéro gravé */
+.pd-step.p1 { --h: 92px; }
+.pd-step.p2 { --h: 62px; }
+.pd-step.p3 { --h: 40px; }
+.pd-base { position: relative; overflow: hidden; display: grid; place-items: center; }
+.pd-base::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, color-mix(in srgb, #fff 45%, transparent) 50%, transparent 65%);
+  transform: translateX(-120%); animation: pd-shine 4.5s ease-in-out infinite; }
+.p1 .pd-base::after { animation-duration: 3s; }
+.p3 .pd-base::after { animation-delay: 1.5s; }
+@keyframes pd-shine { 60%, 100% { transform: translateX(120%); } }
+.pd-base-no { font: 800 clamp(20px, 4vw, 34px)/1 var(--font-hud); color: color-mix(in srgb, var(--m) 70%, transparent); text-shadow: 0 0 18px var(--m); opacity: .9; }
+.pd-floor { grid-column: 1 / -1; height: 18px; margin: -6px 6% 0; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 35%, transparent), transparent); filter: blur(2px); }
+
+/* médailles */
+.pd-medal { position: relative; transform-style: preserve-3d; }
+.pd-medal span { position: relative; z-index: 1; font-family: var(--font-hud); }
+.pd-medal::before { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--m) 70%, transparent); animation: turn 12s linear infinite; }
+.p1 .pd-medal::before { animation-duration: 6s; border-style: solid; border-color: transparent; background: conic-gradient(from 0deg, transparent, #ffd447, transparent 40%, #ff3df2, transparent 70%) border-box;
+  -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+.p1 .pd-medal { animation: pd-glow 2.4s ease-in-out infinite; }
+@keyframes pd-glow { 50% { box-shadow: 0 0 40px 2px #f5b301; } }
+.pd-crown { position: absolute; top: -30px; left: 50%; font-size: 30px; line-height: 1; color: #ffd447; text-shadow: 0 0 18px #f5b301, 0 0 4px #fff;
+  transform: translateX(-50%); animation: pd-float 2.6s ease-in-out infinite; pointer-events: none; }
+@keyframes pd-float { 50% { transform: translate(-50%, -6px) rotate(-6deg); } }
+.p1::before { content: ""; position: absolute; left: 50%; top: -60px; width: 70%; height: 80%; transform: translateX(-50%); pointer-events: none; z-index: -1;
+  background: conic-gradient(from 160deg at 50% 0, transparent, color-mix(in srgb, #ffd447 22%, transparent), transparent 40deg); filter: blur(6px); opacity: .8; }
+
+/* célébrations au toucher, selon la place */
+.pd-step.party-1 { animation: pd-jump1 1.1s var(--ease); z-index: 2; }
+.pd-step.party-2 { animation: pd-jump2 .9s var(--ease); z-index: 2; }
+.pd-step.party-3 { animation: pd-jump3 .7s var(--ease); z-index: 2; }
+@keyframes pd-jump1 { 20% { transform: translateY(-26px) scale(1.06); } 45% { transform: translateY(0) scale(.98); } 65% { transform: translateY(-10px) scale(1.02); } }
+@keyframes pd-jump2 { 25% { transform: translateY(-16px) scale(1.04); } 55% { transform: translateY(0); } 75% { transform: translateY(-5px); } }
+@keyframes pd-jump3 { 30% { transform: translateY(-9px) rotate(-1.5deg); } 60% { transform: translateY(0) rotate(1deg); } }
+.party-1 .pd-medal { animation: pd-spin1 1.1s var(--ease); }
+.party-2 .pd-medal { animation: pd-spin2 .9s var(--ease); }
+.party-3 .pd-medal { animation: pd-wobble .7s var(--ease); }
+@keyframes pd-spin1 { to { transform: rotateY(720deg) scale(1); } 40% { transform: rotateY(360deg) scale(1.35); } }
+@keyframes pd-spin2 { to { transform: rotateY(360deg); } 40% { transform: rotateY(180deg) scale(1.2); } }
+@keyframes pd-wobble { 25% { transform: rotate(-18deg) scale(1.1); } 50% { transform: rotate(14deg); } 75% { transform: rotate(-6deg); } }
+.party-1 .pd-crown { animation: pd-crown .9s var(--ease), pd-float 2.6s ease-in-out .9s infinite; }
+@keyframes pd-crown { 40% { transform: translate(-50%, -22px) rotate(12deg) scale(1.4); } }
+.party-1 .pd-base { box-shadow: 0 0 60px -6px #f5b301 inset; }
+.party-1 { box-shadow: 0 0 90px -20px #f5b301, 0 20px 60px -30px #f5b301; }
+.party-2 { box-shadow: 0 0 60px -20px #b8c4d9; }
+.party-3 { box-shadow: 0 0 40px -18px #d08a4a; }
+
+.pd-burst { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; z-index: 5; }
+.pd-burst i { position: absolute; left: calc(var(--s) / -2); top: calc(var(--s) / -2); width: var(--s); height: calc(var(--s) * .45); background: var(--c); border-radius: 2px;
+  box-shadow: 0 0 8px var(--c); animation: pd-burst 1.3s cubic-bezier(.15, .7, .3, 1) both; }
+.pd-burst i.dot { height: var(--s); border-radius: 50%; }
+@keyframes pd-burst {
+  0% { transform: translate(0, 0) rotate(0) scale(.4); opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: translate(var(--dx), calc(var(--dy) + 80px)) rotate(var(--r)) scale(1); opacity: 0; }
+}
+.pd-ring { position: absolute; left: -30px; top: -30px; width: 60px; height: 60px; border-radius: 50%; border: 2px solid var(--m); animation: pd-ring .9s ease-out both; }
+@keyframes pd-ring { to { transform: scale(4.5); opacity: 0; border-width: .5px; } }
+
+@media (max-width: 720px) {
+  .pd-crown { font-size: 24px; top: -24px; }
+  .pd-step.p1 { --h: 70px; } .pd-step.p2 { --h: 48px; } .pd-step.p3 { --h: 30px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .podium.in .pd-step, .podium.in .pd-base, .podium.in .pd-medal, .pd-base::after, .pd-medal::before, .pd-crown, .p1 .pd-medal,
+  .pd-step[class*="party-"], [class*="party-"] .pd-medal, .party-1 .pd-crown { animation: none !important; }
+}
+
+/* règles de protection fixes (copy-trading) */
+.rules-lock { list-style: none; margin: 10px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.rules-lock li { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; align-items: center; padding: 10px 12px;
+  border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.rules-lock li::after { content: "🔒"; position: absolute; top: 6px; right: 8px; font-size: 10px; opacity: .5; }
+.rules-lock li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: linear-gradient(180deg, var(--accent), var(--neon-3)); }
+.rl-ico { grid-row: span 2; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; font-size: 15px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: 0 0 14px -6px var(--accent); }
+.rules-lock b { font-size: 13px; }
+.rules-lock small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.side .rules-lock { grid-template-columns: 1fr; }
