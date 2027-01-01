@@ -20,7 +20,7 @@ test('stop suiveur : rien avant 60 pips, puis la moitié du gain max., jamais en
   assert.equal(trailLevel({ ...b, price: 89950, stop: 89900 }), null);
   assert.equal(trailLevel({ ...g, price: 3600, startPips: 0 }), null);
   assert.deepEqual(TRAIL, { trailOn: true, trailPips: 60, trailKeep: 50 });
-  assert.deepEqual(PIP, { GOLD: 0.1, BTCUSD: 1 });
+  assert.deepEqual(PIP, { GOLD: 1, BTCUSD: 1 });
 });
 
 test('robot : stops remontés sur Tendance et Tendance lente, TP conservé, paniers ignorés', async () => {
@@ -33,20 +33,20 @@ test('robot : stops remontés sur Tendance et Tendance lente, TP conservé, pani
   bot.sym.GOLD.gt.legs = [{ dealId: 'G', size: 0.3, level: 3500, time: 1 }];
   bot.positions = [
     { dealId: 'B', epic: 'BTCUSD', dir: 1, level: 90000, bid: 90080, ask: 90100, stop: 88000, tp: null },
-    { dealId: 'G', epic: 'GOLD', dir: 1, level: 3500, bid: 3506, ask: 3506.4, stop: null, tp: 3600 },
+    { dealId: 'G', epic: 'GOLD', dir: 1, level: 3500, bid: 3560, ask: 3560.4, stop: null, tp: 3650 },
   ];
   await bot.trailStops();
-  assert.deepEqual(calls.sort(), [['B', 90040, undefined], ['G', 3503, 3600]]);
+  assert.deepEqual(calls.sort(), [['B', 90040, undefined], ['G', 3530, 3650]]);
   assert.equal(bot.sym.GOLD.gt.legs[0].trailed, true);
   assert.ok(bot.feed.some((e) => /Stop suiveur activé/.test(e.text)));
   // recul du prix : aucun ordre
   calls.length = 0;
-  bot.positions[0].bid = 90050; bot.positions[1].bid = 3504;
+  bot.positions[0].bid = 90050; bot.positions[1].bid = 3540;
   await bot.trailStops();
   assert.equal(calls.length, 0);
   // désactivé : rien
   bot.setConfig('GOLD', { trailOn: false });
-  bot.positions[1].bid = 3520;
+  bot.positions[1].bid = 3600;
   await bot.trailStops();
   assert.ok(!calls.some((c) => c[0] === 'G'));
   // réglages bornés

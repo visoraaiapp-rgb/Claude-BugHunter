@@ -3,10 +3,10 @@
 //  - Ensuite, le stop garantit `trailKeep` % (la moitié par défaut) du gain maximal atteint :
 //    stop = entrée + trailKeep % × gain. Il ne recule jamais : le stop en place est la mémoire du
 //    meilleur gain déjà vu, un niveau moins protecteur est ignoré.
-// Le take-profit éventuel n'est jamais modifié. Pip : 0,10 $ sur l'or, 1 $ sur le bitcoin (réglable).
+// Le take-profit éventuel n'est jamais modifié. Pip : 1 $ sur l'or et sur le bitcoin (réglable).
 
 export const TRAIL = { trailOn: true, trailPips: 60, trailKeep: 50 };
-export const PIP = { GOLD: 0.1, BTCUSD: 1 };
+export const PIP = { GOLD: 1, BTCUSD: 1 };
 
 /**
  * Nouveau niveau de stop, ou null s'il ne faut rien changer.

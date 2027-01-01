@@ -328,3 +328,5 @@ rachat le lendemain si la tendance EMA 50/200 est toujours haussière (comportem
 | Stop suiveur dès 60 $ | +2 264 | 55 |
 
 Le robot contrôle toutes les 5 s ; le test utilise les plus hauts / plus bas de chaque minute (approximation).
+
+Réglage retenu (01/01/2027) : 1 pip = 1 $ sur l'or comme sur le bitcoin, donc stop suiveur dès 60 $ de gain.

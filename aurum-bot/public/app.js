@@ -740,7 +740,7 @@ function renderSettings() {
       ${toggle('trailOn', 'Stop suiveur sur gain', c.trailOn, 'Remplace le breakeven sur les trades automatiques')}
       ${field('trailPips', 'Actif à partir de (pips de gain)', c.trailPips, '1', `1 pip = ${fmtN(c.pipUsd, c.pipUsd < 1 ? 2 : 0)} $ · ${fmtN(c.trailPips * c.pipUsd, 2)} $ de mouvement`)}
       ${field('trailKeep', 'Part du gain max. gardée (%)', c.trailKeep, '5')}
-      ${field('pipUsd', 'Valeur d\'un pip ($ de prix)', c.pipUsd, '0.01', 'Or : 0,10 $ · Bitcoin : 1 $')}
+      ${field('pipUsd', 'Valeur d\'un pip ($ de prix)', c.pipUsd, '0.01', 'Or et bitcoin : 1 $ par défaut')}
     </div>
     <div class="alert info"><b>Stop suiveur</b> : jusqu'à +${c.trailPips} pips, le stop ne bouge pas. À partir de +${c.trailPips} pips, le serveur remonte le stop pour garder ${c.trailKeep} % du gain maximal atteint (+${c.trailPips} → stop à +${Math.round(c.trailPips * c.trailKeep / 100)} ; +${c.trailPips * 2} → +${Math.round(c.trailPips * 2 * c.trailKeep / 100)}). Contrôle toutes les 5 s, jamais de recul ; le TP éventuel ne change pas.</div>` : ''}
 
