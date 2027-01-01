@@ -117,10 +117,16 @@ exécutions de chaque leader (un leader très actif n'est plus « en retard »),
 n'empêche plus de copier ses autres signaux.
 
 **Toujours actif :** la tâche tourne sur cron-job.org et Vercel ; fermer l'application, effacer la page ou éteindre le
-téléphone n'arrête rien. À l'activation, une seconde tâche « gardien » (une fois par heure) réactive la tâche principale
+téléphone n'arrête rien. À l'activation, une seconde tâche « gardien » (toutes les 4 heures) réactive la tâche principale
 si cron-job.org l'a désactivée après des échecs ; « Mettre en pause » arrête les deux. À l'ouverture, l'application
 reprend les réglages enregistrés dans la tâche (jamais l'inverse : rouvrir l'app ne modifie pas la tâche), même si iOS a
 effacé le stockage de la page — il suffit que le CRON_SECRET et la clé cron-job.org soient encore renseignés.
+
+**Quota de l'API cron-job.org (100 appels par jour) :** l'application mémorise l'identifiant de la tâche et ne la
+relit qu'une fois par heure au plus ; le gardien ne fait qu'une lecture toutes les 4 h. « Rechercher le meilleur trader
+maintenant » fait la recherche avant tout appel à cron-job.org : si le quota est atteint, l'équipe trouvée est gardée
+dans l'application et envoyée au serveur avec « Activer le fonctionnement 24h/24 » une fois le quota rétabli. Le
+quota ne touche que le pilotage de la tâche : les exécutions de chaque minute continuent normalement.
 
 **Places et ordres refusés :** les ouvertures sont classées (la plus récente d'abord, puis le nombre de leaders
 d'accord, puis la taille). Un ordre refusé (marché fermé, minimum, stop…) ne bloque plus une place : un candidat de

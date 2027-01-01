@@ -29,7 +29,7 @@ export class CronJobClient {
     if (!r.ok) {
       const why = r.status === 401 ? 'clé API refusée'
         : r.status === 403 ? 'accès refusé (vérifie la liste d\'IP autorisées de la clé API, laisse-la vide)'
-          : r.status === 429 ? 'trop de requêtes, réessaie dans quelques minutes (100 par jour maximum)'
+          : r.status === 429 ? 'quota de l\'API cron-job.org atteint (100 appels par jour). Le copy-trading continue de tourner ; les réglages seront envoyés plus tard'
             : txt.slice(0, 200) || 'sans détail';
       throw new Error(`cron-job.org ${r.status} : ${why}`);
     }
@@ -51,6 +51,20 @@ export class CronJobClient {
     const duplicates = jobs.filter((j) => j !== job && j.enabled && /\/api\/cron(\?|$)/.test(String(j.url || '')));
     const watchdog = jobs.find((j) => j.title === WATCHDOG_TITLE) || null;
     return { job, duplicates, watchdog };
+  }
+
+  /**
+   * Une tâche par son identifiant (1 appel, au lieu de lister toutes les tâches) :
+   * même forme que les éléments de GET /jobs, ou null si elle n'existe plus.
+   */
+  async get(jobId) {
+    try {
+      const d = (await this.request('GET', `/jobs/${jobId}`)).jobDetails || null;
+      return d ? { ...d, jobId: d.jobId || Number(jobId) } : null;
+    } catch (e) {
+      if (/cron-job\.org 404/.test(e.message)) return null;
+      throw e;
+    }
   }
 
   async history(jobId) {
@@ -138,7 +152,7 @@ export function extractSummary(body) {
  * tâche principale si cron-job.org l'a désactivée après des échecs. 1 à 2 appels à l'API
  * cron-job.org par heure. Mis en pause avec la tâche principale.
  */
-export function buildWatchdog({ url, secret, key, bypass, enabled = true, minute = 7 }) {
+export function buildWatchdog({ url, secret, key, bypass, enabled = true, minute = 7, jobId = 0 }) {
   const headers = { Authorization: `Bearer ${secret}`, 'x-cronjob-key': key, 'Content-Type': 'application/json' };
   if (bypass) headers['x-vercel-protection-bypass'] = bypass;
   return {
@@ -148,8 +162,9 @@ export function buildWatchdog({ url, secret, key, bypass, enabled = true, minute
     saveResponses: false,
     requestTimeout: 30,
     requestMethod: 1,
-    schedule: { ...EVERY_MINUTE, minutes: [minute] },
+    // toutes les 4 h (6 appels par jour) : l'API cron-job.org est limitée à 100 appels par jour
+    schedule: { ...EVERY_MINUTE, hours: [0, 4, 8, 12, 16, 20], minutes: [minute] },
     notification: { onFailure: false, onSuccess: false, onDisable: true },
-    extendedData: { headers, body: JSON.stringify({ action: 'watchdog' }) },
+    extendedData: { headers, body: JSON.stringify({ action: 'watchdog', ...(jobId ? { jobId } : {}) }) },
   };
 }
