@@ -93,10 +93,8 @@ test('parseConfig : config envoyée par le planificateur, nettoyée', () => {
     alerts: { minNotional: '5000', wallets: [{ address: LEADER, platform: 'x', label: 'a'.repeat(99) }, { address: 'bad' }] },
     copy: { enabled: true, dryRun: false, leader: LEADER, markets: { BTC: 'BTCUSD' } },
   });
-  assert.equal(c.alerts.minNotional, 5000);
-  assert.equal(c.alerts.wallets.length, 1);
-  assert.equal(c.alerts.wallets[0].platform, 'hyperliquid');
-  assert.equal(c.alerts.wallets[0].label.length, 40);
+  // surveillance retirée : l'ancienne liste de la tâche est ignorée
+  assert.deepEqual(c.alerts, { minNotional: 0, wallets: [] });
   assert.equal(c.copy.dryRun, false);
 });
 

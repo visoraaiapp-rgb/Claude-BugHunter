@@ -64,7 +64,7 @@ export default async function handler(req, res) {
         res.status(200).json({ ...server, sent: false, error: 'aucun bot : renseigne le jeton et le chat ID (ou TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID sur Vercel)' });
         return;
       }
-      const sent = await telegram('✅ Trading Lab : les alertes du serveur arrivent bien ici.\nTu seras prévenu des leaders copiés et de chaque signal copié.', env);
+      const sent = await telegram('✅ Trading Lab : les notifications du serveur arrivent bien ici.\nTu seras prévenu des leaders copiés et de chaque signal copié.', env);
       res.status(200).json({ ...server, sent, source: vercel ? 'vercel' : 'app', error: sent ? undefined : 'Telegram a refusé le message : vérifie le jeton et le chat ID (et envoie /start à ton bot)' });
       return;
     }

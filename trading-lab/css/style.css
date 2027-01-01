@@ -948,21 +948,7 @@ h2 { font-weight: 600; letter-spacing: .04em; }
 .top { gap: 12px; }
 .top .tabs { margin-right: auto; }
 
-dialog.settings {
-  width: min(640px, calc(100vw - 20px)); max-height: min(88dvh, 900px); padding: 0; border: 0; border-radius: 22px;
-  color: var(--text); background: transparent; overflow: visible;
-}
-dialog.settings::backdrop { background: rgba(2, 3, 10, .62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-dialog.settings[open] { animation: popin .45s var(--ease); }
 @keyframes popin { from { opacity: 0; transform: translateY(14px) scale(.97); } }
-.settings-inner {
-  max-height: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 22px; border-radius: 22px;
-  border: 1.5px solid transparent;
-  background: linear-gradient(var(--surface-solid), var(--surface-solid)) padding-box,
-    conic-gradient(from var(--ang), var(--accent), var(--accent-2), var(--neon-3), var(--accent)) border-box;
-  box-shadow: 0 30px 80px -30px #000, 0 0 60px -30px var(--accent);
-  animation: spin 9s linear infinite;
-}
 .settings-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .settings-head h2 { font-size: 17px; margin: 6px 0 4px; text-transform: uppercase; letter-spacing: .06em; }
 .icon-btn { flex: none; width: 38px; height: 38px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: 15px; cursor: pointer; }
@@ -978,8 +964,6 @@ details.fold-lite > summary h3 { margin: 0; }
 details.fold-lite > summary h3::after { content: "▾"; margin-left: auto; transition: transform .3s; }
 details.fold-lite[open] > summary h3::after { transform: rotate(180deg); }
 details.fold-lite[open] > summary { margin-bottom: 10px; }
-.settings-foot { position: sticky; bottom: -22px; margin: 16px -22px -22px; padding: 14px 22px 18px; background: linear-gradient(180deg, transparent, var(--surface-solid) 35%); }
-.settings-foot .primary { width: 100%; }
 .ok-text { color: var(--up); }
 
 /* pastille de connexion dans « Lancer le copy-trading » */
@@ -993,14 +977,12 @@ details.fold-lite[open] > summary { margin-bottom: 10px; }
 .conn-go { font-size: 12px; color: var(--accent); font-weight: 600; white-space: nowrap; }
 
 @media (max-width: 720px) {
-  .settings-inner { padding: 18px; }
-  .set-block .row2 { grid-template-columns: 1fr; }
-  .settings-foot { bottom: -18px; margin: 14px -18px -18px; padding: 12px 18px 16px; }
-  .card:not(.neon)::after { inset: 5px; }
+    .set-block .row2 { grid-template-columns: 1fr; }
+    .card:not(.neon)::after { inset: 5px; }
   .bg-grid { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .settings-inner, .top::after, dialog.settings[open] { animation: none; }
+  .top::after { animation: none; }
 }
 
 
@@ -1104,3 +1086,13 @@ details.fold-lite[open] > summary { margin-bottom: 10px; }
 .rules-lock b { font-size: 13px; }
 .rules-lock small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
 .side .rules-lock { grid-template-columns: 1fr; }
+
+/* onglet Paramètres (connexion et notifications) */
+.settings-page { max-width: 860px; margin: 0 auto; }
+.settings-page > .hint { margin: 4px 4px 0; }
+.settings-page .settings-head { align-items: center; }
+.settings-page .settings-head .muted { margin: 0; }
+.settings-page .set-block { margin-top: 14px; padding: 18px; background: var(--surface); }
+.settings-page .set-block h3 { font-size: 15px; }
+.tabs .set-dot { position: absolute; top: 6px; right: 10px; }
+.tabs button { position: relative; }

@@ -1,6 +1,6 @@
 // /api/cron — protégé par `Authorization: Bearer <CRON_SECRET>`.
 //
-// Passe automatique (alertes Telegram + copy-trading), chaque minute :
+// Passe automatique (copy-trading + notifications Telegram), chaque minute :
 //   GET                                   réglages lus dans TL_CONFIG
 //   POST { scheduled: true, config }      réglages envoyés par le planificateur
 //                                         (tâche cron-job.org créée depuis l'application)
@@ -10,7 +10,7 @@
 //   POST { copy, execute: true }   exécution (simulation, démo ou réel selon le mode)
 
 import {
-  checkAuth, loadConfig, parseConfig, runAlerts, runCopy, telegram, tgEnv, normalizeNotify, describeAction, manualCopy, normalizeCopy,
+  checkAuth, loadConfig, parseConfig, runCopy, telegram, tgEnv, normalizeNotify, describeAction, manualCopy, normalizeCopy,
 } from '../lib/server.js';
 import { hlPassWeight } from '../js/smartmoney.js';
 import { autopilotStep, describeAuto } from '../lib/autopilot.js';
@@ -66,7 +66,6 @@ export function summarize(report) {
     background: report.background || 0,
     ms: (report.passes || []).map((p) => p.at),
     totalMs: report.ms || null,
-    alerts: (report.alerts || []).length,
     leaders: c.leaders ? `${c.leaders.length - (d.leaderErrors || []).filter((x) => !x.partial).length}/${c.leaders.length}` : null,
     leaderErrors: (d.leaderErrors || []).slice(0, 3).map((x) => `${String(x.leader).slice(0, 8)}… ${String(x.error).slice(0, 120)}`),
     leaderPositions: (d.leaderPositions || []).length,
@@ -105,10 +104,9 @@ const HL_BUDGET = 800; // points Hyperliquid par minute qu'on s'autorise (sur 1 
 
 /** Nombre de passages de copie qui tiennent dans le budget Hyperliquid de la minute. */
 export function hlPasses(cfg, manual = false) {
-  const alerts = manual ? 0 : (cfg.alerts?.wallets || []).filter((w) => w.platform !== 'polymarket').length * 21;
   const pass = hlPassWeight(normalizeCopy(cfg.copy || {}));
   if (!pass) return 3;
-  return Math.max(1, Math.min(3, Math.floor((HL_BUDGET - alerts) / pass)));
+  return Math.max(1, Math.min(3, Math.floor(HL_BUDGET / pass)));
 }
 
 export function withTimeout(promise, ms, fallback) {
@@ -175,7 +173,6 @@ export default async function handler(req, res) {
       : Promise.allSettled(texts.map((t) => telegram(t, tg))));
     // noms des leaders dans les messages « signal copié »
     const names = {};
-    for (const w of cfg.alerts?.wallets || []) if (w.label) names[w.address.toLowerCase()] = w.label;
     for (const m of cfg.copy?.auto?.team || []) if (m.name) names[m.address.toLowerCase()] = m.name;
     const ctx = { names, breakevenPips: cfg.copy?.breakevenPips, trail: cfg.copy?.trail };
     // préférences Telegram : ouvertures = « signaux », clôtures et breakeven = « clôtures »
@@ -194,12 +191,9 @@ export default async function handler(req, res) {
       if (msg && !dry && (notify.leaders || report.auto?.error)) pending.push(Promise.allSettled([telegram(msg, tg)]));
     }
 
-    // alertes en parallèle de la première passe, jamais plus de 12 s
-    const alertsP = manual ? Promise.resolve([])
-      : withTimeout(runAlerts(cfg, { deadline: t0 + 12000 }), 12500, []).catch(() => []);
 
     // limite de débit Hyperliquid (1 200 points / minute / IP, IP Vercel partagée) : on garde
-    // une marge et on réduit le nombre de passages si les leaders et alertes coûtent trop
+    // une marge et on réduit le nombre de passages si les leaders coûtent trop
     const wanted = scheduled ? Math.min(3, Math.max(1, Math.floor(+cfg.copy?.passes || 1))) : 1;
     const passes = Math.min(wanted, hlPasses(cfg, manual));
     report.hlWeight = { passes, wanted };
@@ -248,9 +242,6 @@ export default async function handler(req, res) {
       report.background = sched.background;
       bgWait(sched.rest.then(() => withTimeout(Promise.allSettled(pending), Math.max(0, bgEnd - Date.now()), null)));
     }
-    report.alerts = (await withTimeout(alertsP, Math.max(0, left() - 2500), [])).map((x) => x.text);
-    const na = notifyAll(report.alerts);
-    if (na) pending.push(na);
     // les messages Telegram partent en parallèle, sans dépasser l'échéance
     await withTimeout(Promise.allSettled(pending), Math.max(0, left() - 500), null);
     report.ms = Date.now() - t0;

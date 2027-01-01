@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Trading Lab</title>
-  <meta name="description" content="Copy-trading automatique des meilleurs traders Hyperliquid sur Capital.com, 24h/24, avec alertes Telegram.">
+  <meta name="description" content="Copy-trading automatique des meilleurs traders Hyperliquid sur Capital.com, 24h/24, avec notifications Telegram.">
   <meta name="theme-color" content="#05070d" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f3f6fb" media="(prefers-color-scheme: light)">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -36,12 +36,8 @@
     <button role="tab" data-tab="home" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/></svg><span class="l-full">Accueil</span><span class="l-short">Accueil</span></button>
     <button role="tab" data-tab="copy" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span class="l-full">Copy-trading</span><span class="l-short">Copie</span></button>
     <button role="tab" data-tab="podium" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20V9h6v11"/><path d="M3 20v-6h6"/><path d="M15 20v-8h6v8"/><path d="M2 20h20"/></svg><span class="l-full">Podium</span><span class="l-short">Podium</span></button>
-    <button role="tab" data-tab="watch" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="l-full">Surveillance</span><span class="l-short">Alertes</span><span id="watch-badge" class="badge" hidden></span></button>
+    <button role="tab" data-tab="settings" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span class="l-full">Paramètres</span><span class="l-short">Paramètres</span><span id="settings-dot" class="set-dot" hidden></span></button>
   </nav>
-  <button id="settings-open" class="theme-toggle" type="button" aria-label="Connexions et Telegram" title="Connexions et Telegram">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-    <span id="settings-dot" class="set-dot" hidden></span>
-  </button>
   <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Changer de thème" title="Thème">
     <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
     <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
@@ -83,7 +79,7 @@
     <button class="qa" data-go="auto-search"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6.4-6.4"/></svg></span><b>Rechercher un trader</b><span>Nouvelle sélection immédiate</span></button>
     <button class="qa" data-go="cp-activate"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span><b>Lancer la copie</b><span>Compte Capital.com</span></button>
     <button class="qa" data-go="cp-follow"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l3.5-4 3 2.5L19 7"/></svg></span><b>Journal</b><span>Gains et pertes réels</span></button>
-    <button class="qa" data-go="watch"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></span><b>Alertes</b><span>Telegram et portefeuilles</span></button>
+    <button class="qa" data-go="settings"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></span><b>Paramètres</b><span>Connexion et notifications</span></button>
   </div>
 </section>
 
@@ -119,45 +115,81 @@
   </div>
 </section>
 
-<section id="tab-watch" class="tab" role="tabpanel" hidden>
-  <div class="layout">
-    <aside class="side">
-      <div class="card">
-        <h2>Alertes</h2>
-        <div class="row2">
-          <label>Fréquence (s) <input id="w-interval" type="number" value="60" min="15"></label>
-          <label>Montant min. ($) <input id="w-min" type="number" value="10000" min="0"></label>
-        </div>
-        <label class="check"><input type="checkbox" id="w-notif"> Notifications du navigateur</label>
-      </div>
-      <button id="w-toggle" class="primary">Démarrer la surveillance</button>
-      <p id="w-status" class="status"></p>
-      <div class="card">
-        <h2>Ajouter un portefeuille</h2>
-        <label>Adresse <input id="w-add-addr" placeholder="0x…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <div class="row2">
-          <label>Plateforme <select id="w-add-plat"><option value="hyperliquid">Hyperliquid</option><option value="polymarket">Polymarket</option></select></label>
-          <label>Nom <input id="w-add-label" placeholder="facultatif" autocomplete="off"></label>
-        </div>
-        <button id="w-add" class="secondary">+ Suivre ce portefeuille</button>
-        <p class="hint">Avec le fonctionnement 24h/24 activé, le serveur envoie ces alertes sur Telegram même application fermée.</p>
-        <div class="actions">
-          <button id="w-export" class="ghost">Exporter la liste</button>
-          <label class="ghost file-btn">Importer<input id="w-import" type="file" accept=".json" hidden></label>
-        </div>
-      </div>
-    </aside>
-    <div class="main-col">
-      <div class="card">
-        <div class="card-head"><h2>Portefeuilles suivis <span id="w-count" class="muted"></span></h2></div>
-        <div class="table-wrap"><table id="w-table"></table></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h2>Flux des mouvements</h2><button id="w-clear" class="ghost">Vider</button></div>
-        <ul id="w-feed" class="feed"><li class="muted">Aucun mouvement pour l'instant.</li></ul>
-      </div>
-    </div>
+<!-- ================================================================ PARAMÈTRES -->
+<section id="tab-settings" class="tab settings-page" role="tabpanel" hidden>
+  <div class="card neon settings-head">
+    <div><span class="eyebrow">Espace sécurisé</span><h2 id="settings-title">Paramètres</h2>
+    <p class="muted">Connexion au serveur et notifications Telegram.</p></div>
+    <span id="conn-pill" class="pill">…</span>
   </div>
+  <p class="hint">Ces clés restent uniquement dans ce navigateur. Elles sont enregistrées dès que tu quittes un champ.</p>
+
+    <section class="card set-block">
+      <h3><span class="set-ico">🔐</span> Accès au serveur</h3>
+        <label>CRON_SECRET <span class="muted">— la même clé que sur Vercel</span>
+          <input id="cp-secret" type="password" autocomplete="off" placeholder="colle la même clé que sur Vercel">
+        </label>
+        <div class="row2">
+          <label>Clé API cron-job.org
+            <input id="bg-key" type="password" autocomplete="off" placeholder="clé API cron-job.org">
+          </label>
+          <label>Contournement Vercel (si erreur 302)
+            <input id="bg-bypass" type="password" autocomplete="off" placeholder="facultatif">
+          </label>
+        </div>
+      <p id="conn-detail" class="hint"></p>
+    </section>
+
+    <section class="card set-block">
+      <h3><span class="set-ico">✈️</span> Notifications Telegram</h3>
+      <p class="hint">Le serveur te prévient quand il choisit les leaders copiés (1, 2 ou 3) et à chaque signal copié sur Capital.com.</p>
+      <label class="check"><input type="checkbox" id="tg-leaders" checked> Leaders copiés : sélection, changement, retrait</label>
+      <label class="check"><input type="checkbox" id="tg-signals" checked> Signal copié : ouverture avec lot, SL, TP et stop suiveur</label>
+      <label class="check"><input type="checkbox" id="tg-closes" checked> Clôtures et stop suiveur remonté</label>
+      <label>Jeton du bot <input id="w-tg-token" type="password" placeholder="123456:ABC…" autocomplete="off"></label>
+        <label>Chat ID <input id="w-tg-chat" placeholder="ex. 123456789" autocomplete="off"></label>
+        <div class="actions"><button type="button" id="w-tg-test" class="ghost">Tester depuis ce téléphone</button><button type="button" id="tg-server-test" class="secondary">Tester depuis le serveur</button></div>
+        <p class="hint">Crée un bot avec @BotFather, puis récupère ton chat ID avec @userinfobot. Si <code>TELEGRAM_BOT_TOKEN</code> et <code>TELEGRAM_CHAT_ID</code> ne sont pas définis sur Vercel, ce bot est aussi utilisé par le serveur (enregistré dans ta tâche cron-job.org). Clique ensuite sur « Activer le fonctionnement 24h/24 ».</p>
+      <p id="tg-out" class="hint"></p>
+    </section>
+
+    <details class="card set-block fold-lite">
+      <summary><h3><span class="set-ico">🛠</span> Configuration avancée</h3></summary>
+        <div class="manual">
+          <h3>Configuration manuelle (sans clé API)</h3>
+          <p class="hint">Crée un compte gratuit sur <b>cron-job.org</b> → <b>Create cronjob</b> :</p>
+        <ul class="kv">
+          <li><span>URL</span><code id="cp-url"></code></li>
+          <li><span>Fréquence</span><code>Every 1 minute</code></li>
+          <li><span>Advanced → Headers</span><code>Authorization: Bearer &lt;CRON_SECRET&gt;</code></li>
+          <li><span>+ 2e en-tête</span><code>x-vercel-protection-bypass: &lt;clé de contournement Vercel&gt;</code></li>
+        </ul>
+        <p class="hint">Erreur <b>302 Found</b> sur cron-job.org = la protection Vercel redirige vers la page de connexion.
+          Dans Vercel → <b>Settings → Deployment Protection → Protection Bypass for Automation</b>, crée une clé
+          et ajoute-la dans le 2e en-tête ci-dessus.</p>
+        <p class="hint">À chaque passage : alignement du copy-trading, puis notifications Telegram.</p>
+          <p class="hint">En manuel, les réglages sont lus dans la variable <code>TL_CONFIG</code> (carte « Variables Vercel »).</p>
+        </div>
+      <div class="adv-vercel">
+        <h3>Variables Vercel</h3>
+        <p class="hint">Dans Vercel : projet <b>trading-lab</b> → <b>Settings → Environment Variables</b>, puis <b>Redeploy</b>.
+          Les identifiants restent sur le serveur Vercel : ils ne passent jamais par ce navigateur.</p>
+        <div class="table-wrap"><table class="env-table"><thead><tr><th>Variable</th><th>Valeur</th></tr></thead><tbody>
+          <tr><td><code>CRON_SECRET</code></td><td>clé d'accès au serveur (32 caractères) — <button type="button" class="mini" id="cp-gen">Générer</button></td></tr>
+          <tr><td><code>TL_CONFIG</code></td><td>le JSON ci-dessous (réglages du copy-trading)</td></tr>
+          <tr><td><code>TELEGRAM_BOT_TOKEN</code></td><td>jeton du bot (notifications 24h/24)</td></tr>
+          <tr><td><code>TELEGRAM_CHAT_ID</code></td><td>ton chat ID</td></tr>
+          <tr><td><code>CAPITAL_API_KEY</code></td><td>Capital.com → Paramètres → API → générer une clé</td></tr>
+          <tr><td><code>CAPITAL_IDENTIFIER</code></td><td>e-mail du compte Capital.com</td></tr>
+          <tr><td><code>CAPITAL_PASSWORD</code></td><td>mot de passe personnalisé choisi pour la clé API</td></tr>
+          <tr><td><code>CAPITAL_ENV</code></td><td><code>demo</code> (par défaut) ou <code>live</code> pour le compte réel</td></tr>
+        </tbody></table></div>
+        <h3>Valeur de <code>TL_CONFIG</code></h3>
+        <textarea id="cp-config" rows="7" readonly spellcheck="false" class="code"></textarea>
+        <div class="actions"><button type="button" id="cp-copy" class="secondary">Copier TL_CONFIG</button>
+          </div>
+      </div>
+    </details>
 </section>
 <!-- ================================================================ COPY-TRADING -->
 <section id="tab-copy" class="tab" role="tabpanel" hidden>
@@ -227,7 +259,6 @@
           <textarea id="cp-leaders" rows="3" placeholder="0x…" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
         </label>
         <div class="actions" style="margin-top:0">
-          <button type="button" id="cp-add-all" class="mini">Ajouter tous les portefeuilles suivis</button>
           <button type="button" id="cp-clear-leaders" class="mini">Vider la liste</button>
         </div>
         <div id="cp-leader-mgr" class="leader-mgr">
@@ -237,9 +268,7 @@
             <button type="button" id="cp-del-sel" class="mini danger" disabled>🗑 Supprimer la sélection</button>
           </div>
           <ul id="cp-leader-list" class="leader-list"></ul>
-          <label class="check"><input type="checkbox" id="cp-del-watch" checked> Retirer aussi de la Surveillance (sinon « Ajouter tous les portefeuilles suivis » peut les remettre)</label>
         </div>
-        <div id="cp-leader-picks" class="chips"></div>
         <div class="row2">
           <label>Accord minimum <input id="cp-minagree" type="number" value="1" min="1" max="20"></label>
         </div>
@@ -283,7 +312,7 @@ SOL=SOLUSD</textarea>
     <div class="main-col">
       <div class="card launch-card neon" id="cp-activate">
         <div class="card-head"><h2><span class="step-no">3</span> Lancer le copy-trading</h2><span id="cp-mode" class="pill"></span></div>
-        <div class="conn-strip" data-open-settings><span id="conn-state" class="conn-dot"></span><span id="conn-text">Connexion serveur</span><span class="conn-go">Connexions ⚙</span></div>
+        <div class="conn-strip" data-open-settings><span id="conn-state" class="conn-dot"></span><span id="conn-text">Connexion serveur</span><span class="conn-go">Paramètres ›</span></div>
         <div class="actions">
           <button id="cp-launch" class="primary">Lancer le copy-trading</button>
           <button id="cp-status" class="secondary">État du compte Capital.com</button>
@@ -296,10 +325,9 @@ SOL=SOLUSD</textarea>
 
       <div class="card bg-card">
         <div class="card-head"><h2><span class="step-no">3</span> Fonctionnement 24h/24</h2><span id="bg-state" class="pill">non vérifié</span></div>
-        <p class="hint">Une fois activé, le serveur Vercel tourne <b>chaque minute</b> : il envoie les alertes de surveillance sur Telegram
-          et copie les trades du leader sur Capital.com, même navigateur fermé et téléphone éteint.
-          Le déclenchement est confié à <b>cron-job.org</b> (gratuit), piloté d'ici. Les clés se règlent dans <b>Connexions ⚙</b>.</p>
-        <label class="check"><input type="checkbox" id="bg-alerts" checked> Surveillance : alertes Telegram des portefeuilles suivis</label>
+        <p class="hint">Une fois activé, le serveur Vercel tourne <b>chaque minute</b> : il copie les trades des leaders sur Capital.com
+          et t'envoie les notifications Telegram, même navigateur fermé et téléphone éteint.
+          Le déclenchement est confié à <b>cron-job.org</b> (gratuit), piloté d'ici. Les clés se règlent dans l'onglet <b>Paramètres</b>.</p>
         <label class="check"><input type="checkbox" id="bg-copy" checked> Copy-trading automatique sur Capital.com</label>
         <div class="actions">
           <button id="bg-setup" class="primary">Activer le fonctionnement 24h/24</button>
@@ -346,85 +374,6 @@ SOL=SOLUSD</textarea>
 </section>
 </main>
 
-<!-- ================================================================ CONNEXIONS -->
-<dialog id="settings" class="settings" aria-labelledby="settings-title">
-  <form method="dialog" class="settings-inner">
-    <div class="settings-head">
-      <div><span class="eyebrow">Espace sécurisé</span><h2 id="settings-title">Connexions et notifications</h2></div>
-      <button class="icon-btn" value="close" aria-label="Fermer">✕</button>
-    </div>
-    <p class="hint">Ces clés restent uniquement dans ce navigateur. Elles ne s'affichent plus dans les pages de l'application.</p>
-
-    <section class="set-block">
-      <h3><span class="set-ico">🔐</span> Accès au serveur</h3>
-        <label>CRON_SECRET <span class="muted">— la même clé que sur Vercel</span>
-          <input id="cp-secret" type="password" autocomplete="off" placeholder="colle la même clé que sur Vercel">
-        </label>
-        <div class="row2">
-          <label>Clé API cron-job.org
-            <input id="bg-key" type="password" autocomplete="off" placeholder="clé API cron-job.org">
-          </label>
-          <label>Contournement Vercel (si erreur 302)
-            <input id="bg-bypass" type="password" autocomplete="off" placeholder="facultatif">
-          </label>
-        </div>
-      <p id="conn-detail" class="hint"></p>
-    </section>
-
-    <section class="set-block">
-      <h3><span class="set-ico">✈️</span> Alertes Telegram</h3>
-      <p class="hint">Le serveur te prévient quand il choisit les leaders copiés (1, 2 ou 3) et à chaque signal copié sur Capital.com.</p>
-      <label class="check"><input type="checkbox" id="tg-leaders" checked> Leaders copiés : sélection, changement, retrait</label>
-      <label class="check"><input type="checkbox" id="tg-signals" checked> Signal copié : ouverture avec lot, SL, TP et stop suiveur</label>
-      <label class="check"><input type="checkbox" id="tg-closes" checked> Clôtures et stop suiveur remonté</label>
-      <label>Jeton du bot <input id="w-tg-token" type="password" placeholder="123456:ABC…" autocomplete="off"></label>
-        <label>Chat ID <input id="w-tg-chat" placeholder="ex. 123456789" autocomplete="off"></label>
-        <div class="actions"><button type="button" id="w-tg-test" class="ghost">Tester depuis ce téléphone</button><button type="button" id="tg-server-test" class="secondary">Tester depuis le serveur</button></div>
-        <p class="hint">Crée un bot avec @BotFather, puis récupère ton chat ID avec @userinfobot. Si <code>TELEGRAM_BOT_TOKEN</code> et <code>TELEGRAM_CHAT_ID</code> ne sont pas définis sur Vercel, ce bot est aussi utilisé par le serveur (enregistré dans ta tâche cron-job.org). Clique ensuite sur « Activer le fonctionnement 24h/24 ».</p>
-      <p id="tg-out" class="hint"></p>
-    </section>
-
-    <details class="set-block fold-lite">
-      <summary><h3><span class="set-ico">🛠</span> Configuration avancée</h3></summary>
-        <div class="manual">
-          <h3>Configuration manuelle (sans clé API)</h3>
-          <p class="hint">Crée un compte gratuit sur <b>cron-job.org</b> → <b>Create cronjob</b> :</p>
-        <ul class="kv">
-          <li><span>URL</span><code id="cp-url"></code></li>
-          <li><span>Fréquence</span><code>Every 1 minute</code></li>
-          <li><span>Advanced → Headers</span><code>Authorization: Bearer &lt;CRON_SECRET&gt;</code></li>
-          <li><span>+ 2e en-tête</span><code>x-vercel-protection-bypass: &lt;clé de contournement Vercel&gt;</code></li>
-        </ul>
-        <p class="hint">Erreur <b>302 Found</b> sur cron-job.org = la protection Vercel redirige vers la page de connexion.
-          Dans Vercel → <b>Settings → Deployment Protection → Protection Bypass for Automation</b>, crée une clé
-          et ajoute-la dans le 2e en-tête ci-dessus.</p>
-        <p class="hint">À chaque passage : alertes Telegram des mouvements de la minute écoulée, puis alignement du copy-trading.</p>
-          <p class="hint">En manuel, les réglages sont lus dans la variable <code>TL_CONFIG</code> (carte « Variables Vercel »).</p>
-        </div>
-      <div class="adv-vercel">
-        <h3>Variables Vercel</h3>
-        <p class="hint">Dans Vercel : projet <b>trading-lab</b> → <b>Settings → Environment Variables</b>, puis <b>Redeploy</b>.
-          Les identifiants restent sur le serveur Vercel : ils ne passent jamais par ce navigateur.</p>
-        <div class="table-wrap"><table class="env-table"><thead><tr><th>Variable</th><th>Valeur</th></tr></thead><tbody>
-          <tr><td><code>CRON_SECRET</code></td><td>clé d'accès au serveur (32 caractères) — <button type="button" class="mini" id="cp-gen">Générer</button></td></tr>
-          <tr><td><code>TL_CONFIG</code></td><td>le JSON ci-dessous (réglages + portefeuilles suivis)</td></tr>
-          <tr><td><code>TELEGRAM_BOT_TOKEN</code></td><td>jeton du bot (alertes 24h/24)</td></tr>
-          <tr><td><code>TELEGRAM_CHAT_ID</code></td><td>ton chat ID</td></tr>
-          <tr><td><code>CAPITAL_API_KEY</code></td><td>Capital.com → Paramètres → API → générer une clé</td></tr>
-          <tr><td><code>CAPITAL_IDENTIFIER</code></td><td>e-mail du compte Capital.com</td></tr>
-          <tr><td><code>CAPITAL_PASSWORD</code></td><td>mot de passe personnalisé choisi pour la clé API</td></tr>
-          <tr><td><code>CAPITAL_ENV</code></td><td><code>demo</code> (par défaut) ou <code>live</code> pour le compte réel</td></tr>
-          <tr><td><code>COPY_MAX_USD</code></td><td>facultatif : plafond par trade, 1000 $ par défaut</td></tr>
-        </tbody></table></div>
-        <h3>Valeur de <code>TL_CONFIG</code></h3>
-        <textarea id="cp-config" rows="7" readonly spellcheck="false" class="code"></textarea>
-        <div class="actions"><button type="button" id="cp-copy" class="secondary">Copier TL_CONFIG</button>
-          <span class="hint">Inclut les portefeuilles de l'onglet Surveillance et le seuil d'alerte.</span></div>
-      </div>
-    </details>
-    <div class="actions settings-foot"><button class="primary" value="close">Enregistrer et fermer</button></div>
-  </form>
-</dialog>
 
 <footer>
   Outil d'analyse, pas un conseil en investissement. Les performances passées d'un trader copié ne préjugent pas de ses performances futures.

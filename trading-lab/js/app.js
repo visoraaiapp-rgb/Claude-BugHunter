@@ -1,8 +1,8 @@
-import { hlState, hlFills, isAddress, short, diffNew, formatAlert, fetchWalletEvents, sendTelegram } from './smartmoney.js';
+import { hlState, hlFills, isAddress, short, sendTelegram } from './smartmoney.js';
 import { simulateCopy, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2027-01-03d · vérifications réparties toutes les 20 s';
+const APP_VERSION = '2027-01-04 · onglet Paramètres, surveillance retirée';
 
 // ================================================================= utilitaires
 
@@ -131,179 +131,6 @@ document.addEventListener('click', async (e) => {
   if (ok) { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200); }
 });
 
-// ================================================================= SURVEILLANCE
-
-const watch = {
-  wallets: store.get('wallets', []),
-  feed: [],
-  seen: new Map(), // address -> Set(ids)
-  lastCheck: new Map(), // address -> ms
-  timer: null,
-  running: false,
-};
-
-function saveWallets() { store.set('wallets', watch.wallets); renderWatchlist(); if (typeof renderCopyConfig === 'function') renderCopyConfig(); if (typeof markBgDirty === 'function') markBgDirty(); }
-
-function follow(w) {
-  const address = w.address.trim();
-  if (!isAddress(address)) return toast('Adresse invalide');
-  if (watch.wallets.some((x) => x.address.toLowerCase() === address.toLowerCase())) return toast('Déjà suivi');
-  watch.wallets.push({ address, platform: w.platform, label: w.label || '' });
-  saveWallets();
-  toast(`${w.label || short(address)} ajouté à la surveillance`);
-  if (watch.running) seedWallet(watch.wallets[watch.wallets.length - 1]);
-}
-
-function renderWatchlist() {
-  $('#w-count').textContent = `(${watch.wallets.length})`;
-  $('#w-table').innerHTML = watch.wallets.length
-    ? `<thead><tr><th>Nom</th><th>Plateforme</th><th>Adresse</th><th>Dernier mouvement</th><th></th></tr></thead><tbody>
-      ${watch.wallets.map((w, i) => `<tr>
-        <td><input data-label="${i}" value="${esc(w.label)}" placeholder="Nom…" style="max-width:160px;padding:4px 7px"></td>
-        <td>${w.platform === 'polymarket' ? 'Polymarket' : 'Hyperliquid'}</td>
-        <td class="addr" title="${esc(w.address)}">${short(w.address)}</td>
-        <td class="muted">${w.lastEvent ? dt(w.lastEvent) : '—'}</td>
-        <td><a class="mini" href="${w.platform === 'polymarket' ? `https://polymarket.com/profile/${esc(w.address)}` : `https://app.hyperliquid.xyz/explorer/address/${esc(w.address)}`}" target="_blank" rel="noopener">Explorateur ↗</a> <button class="mini" data-rm="${i}" aria-label="Retirer">✕</button></td>
-      </tr>`).join('')}</tbody>`
-    : '<tbody><tr><td class="muted">Aucun portefeuille suivi. Ajoute une adresse ci-contre ou depuis le Podium.</td></tr></tbody>';
-  for (const el of $$('#w-table [data-label]')) {
-    el.addEventListener('change', () => { watch.wallets[+el.dataset.label].label = el.value.trim(); saveWallets(); });
-  }
-  for (const el of $$('#w-table [data-rm]')) {
-    el.addEventListener('click', () => { watch.wallets.splice(+el.dataset.rm, 1); saveWallets(); });
-  }
-}
-
-function pushFeed(text, time = Date.now()) {
-  watch.feed.unshift({ text, time });
-  watch.feed = watch.feed.slice(0, 300);
-  $('#w-feed').innerHTML = watch.feed.map((f) => `<li><time>${dt(f.time)}</time>${esc(f.text)}</li>`).join('');
-}
-
-async function seedWallet(w) {
-  // premier passage : on mémorise l'historique existant sans alerter
-  const events = await fetchWalletEvents(w, Date.now() - 24 * 3600e3);
-  watch.seen.set(w.address, new Set(events.map((e) => e.id)));
-  watch.lastCheck.set(w.address, Date.now());
-  if (events[0]) { w.lastEvent = events[0].time; store.set('wallets', watch.wallets); }
-}
-
-async function pollOnce() {
-  const min = +$('#w-min').value || 0;
-  const token = $('#w-tg-token').value.trim();
-  const chat = $('#w-tg-chat').value.trim();
-  let alerts = 0;
-  for (const w of watch.wallets) {
-    try {
-      if (!watch.seen.has(w.address)) { await seedWallet(w); continue; }
-      const since = (watch.lastCheck.get(w.address) || Date.now()) - 10 * 60e3;
-      const events = await fetchWalletEvents(w, since);
-      watch.lastCheck.set(w.address, Date.now());
-      const seen = watch.seen.get(w.address);
-      const fresh = diffNew(events, seen).sort((a, b) => a.time - b.time);
-      for (const e of fresh) {
-        seen.add(e.id);
-        w.lastEvent = Math.max(w.lastEvent || 0, e.time);
-        if (e.notional < min) continue;
-        const text = formatAlert(w, e);
-        pushFeed(text, e.time);
-        alerts++;
-        if ($('#w-notif').checked && 'Notification' in window && Notification.permission === 'granted') {
-          new Notification('Trading Lab', { body: text });
-        }
-        sendTelegram(token, chat, text).catch(() => {});
-      }
-      if (seen.size > 5000) watch.seen.set(w.address, new Set([...seen].slice(-2000)));
-    } catch (e) {
-      pushFeed(`⚠️ ${w.label || short(w.address)} : ${e.message}`);
-    }
-  }
-  store.set('wallets', watch.wallets);
-  renderWatchlist();
-  $('#watch-badge').hidden = !watch.running;
-  setStatus('#w-status', `Dernière vérification : ${new Date().toLocaleTimeString('fr-FR')} · ${alerts} nouvelle(s) alerte(s).`);
-}
-
-function toggleWatch() {
-  if (watch.running) {
-    clearInterval(watch.timer);
-    watch.running = false;
-    $('#w-toggle').textContent = 'Démarrer la surveillance';
-    $('#watch-badge').hidden = true;
-    setStatus('#w-status', 'Surveillance arrêtée.');
-    return;
-  }
-  if (!watch.wallets.length) { setStatus('#w-status', 'Ajoute d\'abord des portefeuilles à suivre.', true); return; }
-  watch.running = true;
-  $('#w-toggle').textContent = 'Arrêter la surveillance';
-  const every = Math.max(15, +$('#w-interval').value || 60) * 1000;
-  setStatus('#w-status', 'Initialisation…');
-  pushFeed(`▶ Surveillance de ${watch.wallets.length} portefeuille(s), toutes les ${every / 1000} s.`);
-  pollOnce();
-  watch.timer = setInterval(pollOnce, every);
-}
-
-function initWatch() {
-  const cfg = store.get('watchcfg', {});
-  if (cfg.interval) $('#w-interval').value = cfg.interval;
-  if (cfg.min !== undefined) $('#w-min').value = cfg.min;
-  $('#w-notif').checked = !!cfg.notif;
-  $('#w-tg-token').value = cfg.token || '';
-  $('#w-tg-chat').value = cfg.chat || '';
-  const save = () => store.set('watchcfg', {
-    interval: +$('#w-interval').value, min: +$('#w-min').value, notif: $('#w-notif').checked,
-    token: $('#w-tg-token').value.trim(), chat: $('#w-tg-chat').value.trim(),
-  });
-  for (const id of ['#w-interval', '#w-min', '#w-tg-token', '#w-tg-chat']) $(id).addEventListener('change', save);
-  $('#w-notif').addEventListener('change', async (e) => {
-    if (e.target.checked && 'Notification' in window && Notification.permission !== 'granted') {
-      const p = await Notification.requestPermission();
-      if (p !== 'granted') { e.target.checked = false; toast('Notifications refusées par le navigateur'); }
-    }
-    save();
-  });
-  $('#w-tg-test').addEventListener('click', async () => {
-    const token = $('#w-tg-token').value.trim();
-    const chat = $('#w-tg-chat').value.trim();
-    if (!token || !chat) return toast('Renseigne le jeton et le chat ID');
-    await sendTelegram(token, chat, '✅ Trading Lab : alertes Telegram configurées.').catch(() => {});
-    toast('Message envoyé — vérifie Telegram');
-  });
-  $('#w-toggle').addEventListener('click', toggleWatch);
-  $('#w-add').addEventListener('click', () => {
-    const address = $('#w-add-addr').value.trim();
-    if (!isAddress(address)) return toast('Adresse invalide (0x + 40 caractères)');
-    follow({ address, platform: $('#w-add-plat').value, label: $('#w-add-label').value.trim() });
-    $('#w-add-addr').value = '';
-    $('#w-add-label').value = '';
-  });
-  $('#w-clear').addEventListener('click', () => { watch.feed = []; $('#w-feed').innerHTML = '<li class="muted">Aucun mouvement pour l\'instant.</li>'; });
-  $('#w-export').addEventListener('click', () => {
-    const data = {
-      interval_seconds: +$('#w-interval').value || 60,
-      min_notional_usd: +$('#w-min').value || 0,
-      wallets: watch.wallets.map(({ address, platform, label }) => ({ address, platform, label })),
-    };
-    download('watchlist.json', JSON.stringify(data, null, 2), 'application/json');
-  });
-  $('#w-import').addEventListener('change', async (e) => {
-    try {
-      const data = JSON.parse(await e.target.files[0].text());
-      let n = 0;
-      for (const w of data.wallets || []) {
-        if (isAddress(w.address) && !watch.wallets.some((x) => x.address.toLowerCase() === w.address.toLowerCase())) {
-          watch.wallets.push({ address: w.address, platform: w.platform === 'polymarket' ? 'polymarket' : 'hyperliquid', label: w.label || '' });
-          n++;
-        }
-      }
-      saveWallets();
-      toast(`${n} portefeuille(s) importé(s)`);
-    } catch { toast('Fichier invalide'); }
-    e.target.value = '';
-  });
-  renderWatchlist();
-}
-
 // ================================================================= THÈME
 
 const THEMES = ['auto', 'light', 'dark'];
@@ -358,8 +185,8 @@ function parseLeaders(text) {
 }
 
 const leaderName = (addr) => {
-  const w = watch.wallets.find((x) => x.address.toLowerCase() === String(addr).toLowerCase());
-  return w?.label || short(addr);
+  const m = (autoSettings().team || []).find((x) => x.address.toLowerCase() === String(addr).toLowerCase());
+  return m?.name || short(addr);
 };
 
 function setLeaders(list) {
@@ -402,31 +229,11 @@ function syncSizingUI() {
 }
 
 function renderCopyConfig() {
-  const cfg = {
-    alerts: {
-      minNotional: +$('#w-min').value || 0,
-      wallets: watch.wallets.map(({ address, platform, label }) => ({ address, platform, label })),
-    },
-    copy: copySettings(),
-  };
+  const cfg = { copy: copySettings() };
   $('#cp-config').value = JSON.stringify(cfg);
   $('#cp-url').textContent = `${location.origin}/api/cron`;
-  const picks = watch.wallets.filter((w) => w.platform !== 'polymarket');
   const cur = parseLeaders($('#cp-leaders').value);
-  const has = (a) => cur.some((x) => x.toLowerCase() === a.toLowerCase());
-  $('#cp-leader-picks').innerHTML = picks.map((w) =>
-    `<button type="button" class="chip ${has(w.address) ? 'on' : ''}" data-addr="${esc(w.address)}" title="${has(w.address) ? 'Retirer' : 'Ajouter'}">${has(w.address) ? '✓ ' : '+ '}${esc(w.label || short(w.address))}</button>`).join('');
-  for (const c of $$('#cp-leader-picks .chip')) {
-    c.addEventListener('click', () => {
-      const list = parseLeaders($('#cp-leaders').value);
-      const i = list.findIndex((x) => x.toLowerCase() === c.dataset.addr.toLowerCase());
-      if (i >= 0) list.splice(i, 1); else list.push(c.dataset.addr);
-      setLeaders(list);
-    });
-  }
   renderLeaderList(cur);
-  $('#cp-add-all').textContent = `Ajouter tous les portefeuilles suivis (${picks.length})`;
-  $('#cp-add-all').disabled = !picks.length;
   const raw = $('#cp-leaders').value.split(/[\s,;]+/).filter(Boolean);
   const bad = raw.filter((a) => !isAddress(a)).length;
   $('#cp-leaders').classList.toggle('invalid', bad > 0);
@@ -481,23 +288,17 @@ function syncLeaderBar(cur) {
   $('#cp-sel-idle').textContent = `Sélectionner les inactifs (${idle})`;
 }
 
-/** Retire définitivement des leaders : liste du copy-trading, Surveillance (option) et tâche 24h/24. */
+/** Retire définitivement des leaders : liste du copy-trading et tâche 24h/24. */
 async function deleteLeaders(addrs) {
   if (!addrs.length) return;
   const names = addrs.map(leaderName);
-  const alsoWatch = $('#cp-del-watch').checked;
   const more = names.length > 12 ? `\n… et ${names.length - 12} autre(s)` : '';
   if (!confirm(`Supprimer définitivement ${addrs.length > 1 ? `ces ${addrs.length} portefeuilles` : 'ce portefeuille'} du copy-trading ?\n\n${names.slice(0, 12).join('\n')}${more}`
-    + `${alsoWatch ? '\n\nIls seront aussi retirés de la Surveillance.' : ''}\n\nTes positions déjà ouvertes sur Capital.com ne sont pas fermées.`)) return;
+    + `\n\nTes positions déjà ouvertes sur Capital.com ne sont pas fermées.`)) return;
   const gone = new Set(addrs.map((a) => a.toLowerCase()));
   const list = parseLeaders($('#cp-leaders').value).filter((a) => !gone.has(a.toLowerCase()));
   for (const k of gone) { leaderSel.delete(k); idleLeaders.delete(k); }
   store.set('idleLeaders', [...idleLeaders]);
-  if (alsoWatch) {
-    const before = watch.wallets.length;
-    watch.wallets = watch.wallets.filter((w) => !(w.platform !== 'polymarket' && gone.has(w.address.toLowerCase())));
-    if (watch.wallets.length !== before) saveWallets();
-  }
   setLeaders(list);
   // fonctionnement 24h/24 actif : la tâche reçoit tout de suite la nouvelle liste, sinon elle
   // continuerait à copier les portefeuilles supprimés (et les remettrait à la synchronisation)
@@ -521,7 +322,7 @@ function saveCopy() {
 
 async function serverCall(path, body) {
   const secret = $('#cp-secret').value.trim();
-  if (!secret) { openSettings(); throw new Error('Ajoute ton CRON_SECRET dans Connexions ⚙ (en haut à droite).'); }
+  if (!secret) { openSettings(); throw new Error('Ajoute ton CRON_SECRET dans l\'onglet Paramètres.'); }
   store.set('cronSecret', secret);
   const init = { headers: { Authorization: `Bearer ${secret}` } };
   if (body) {
@@ -906,10 +707,8 @@ const bg = { dirty: false };
 /** Configuration complète envoyée au serveur : stockée dans la tâche cron-job.org. */
 function bgConfig() {
   return {
-    alerts: {
-      minNotional: +$('#w-min').value || 0,
-      wallets: $('#bg-alerts').checked ? watch.wallets.map(({ address, platform, label }) => ({ address, platform, label })) : [],
-    },
+    // surveillance de portefeuilles retirée : liste vide pour l'effacer aussi des anciennes tâches
+    alerts: { minNotional: 0, wallets: [] },
     copy: { ...copySettings(), enabled: $('#bg-copy').checked },
     notify: notifySettings(),
   };
@@ -930,9 +729,8 @@ function notifySettings() {
 }
 
 function openSettings() {
-  const d = $('#settings');
-  if (!d || d.open) return;
-  if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', '');
+  showTab('settings');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 /** Pastille « connexion » : les clés ne sont plus affichées dans les pages, seulement leur état. */
@@ -944,7 +742,9 @@ function updateConn() {
   const el = $('#conn-state');
   if (el) el.className = `conn-dot ${ok ? 'ok' : 'warn'}`;
   const txt = $('#conn-text');
-  if (txt) txt.textContent = ok ? `Serveur connecté · clés enregistrées${tg ? ' · Telegram prêt' : ''}` : 'Clés du serveur manquantes : ouvre Connexions';
+  if (txt) txt.textContent = ok ? `Serveur connecté · clés enregistrées${tg ? ' · Telegram prêt' : ''}` : 'Clés du serveur manquantes : ouvre Paramètres';
+  const pill = $('#conn-pill');
+  if (pill) { pill.textContent = ok ? (tg ? 'Connecté · Telegram prêt' : 'Connecté · Telegram absent') : 'Clés manquantes'; pill.className = `pill ${ok ? (tg ? 'ok' : 'warn') : 'warn'}`; }
   const dot = $('#settings-dot');
   if (dot) dot.hidden = ok;
   const det = $('#conn-detail');
@@ -952,7 +752,6 @@ function updateConn() {
 }
 
 function initSettings() {
-  const d = $('#settings');
   const n = store.get('notify', {});
   for (const k of ['leaders', 'signals', 'closes']) {
     const el = $(`#tg-${k}`);
@@ -962,7 +761,6 @@ function initSettings() {
       if (typeof markBgDirty === 'function') markBgDirty();
     });
   }
-  $('#settings-open').addEventListener('click', openSettings);
   document.addEventListener('click', (e) => { if (e.target.closest('[data-open-settings]')) openSettings(); });
   for (const id of ['#cp-secret', '#bg-key', '#bg-bypass', '#w-tg-token', '#w-tg-chat']) {
     $(id).addEventListener('input', updateConn);
@@ -973,9 +771,19 @@ function initSettings() {
       if (id.startsWith('#w-tg') && typeof markBgDirty === 'function') markBgDirty();
     });
   }
-  // clic sur le fond : fermeture
-  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
-  d.addEventListener('close', () => { updateConn(); if (typeof renderHome === 'function') renderHome(); });
+  // jeton et chat Telegram (anciennement dans l'onglet Surveillance)
+  const tgc = store.get('watchcfg', {});
+  $('#w-tg-token').value = tgc.token || '';
+  $('#w-tg-chat').value = tgc.chat || '';
+  const saveTg = () => store.set('watchcfg', { ...store.get('watchcfg', {}), token: $('#w-tg-token').value.trim(), chat: $('#w-tg-chat').value.trim() });
+  for (const id of ['#w-tg-token', '#w-tg-chat']) $(id).addEventListener('change', saveTg);
+  $('#w-tg-test').addEventListener('click', async () => {
+    const token = $('#w-tg-token').value.trim();
+    const chat = $('#w-tg-chat').value.trim();
+    if (!token || !chat) { toast('Renseigne le jeton du bot et le chat ID'); return; }
+    await sendTelegram(token, chat, '✅ Trading Lab : notifications Telegram configurées.').catch(() => {});
+    toast('Message envoyé — vérifie Telegram');
+  });
   $('#tg-server-test').addEventListener('click', (e) => busy(e.target, async () => {
     const out = $('#tg-out');
     try {
@@ -990,8 +798,8 @@ function initSettings() {
 async function bgCall(action, extra = {}) {
   const secret = $('#cp-secret').value.trim();
   const key = $('#bg-key').value.trim();
-  if (!secret) { openSettings(); throw new Error('Ajoute ton CRON_SECRET dans Connexions ⚙ (en haut à droite).'); }
-  if (!key) { openSettings(); throw new Error('Ajoute ta clé API cron-job.org dans Connexions ⚙ (cron-job.org → Settings → API).'); }
+  if (!secret) { openSettings(); throw new Error('Ajoute ton CRON_SECRET dans l\'onglet Paramètres.'); }
+  if (!key) { openSettings(); throw new Error('Ajoute ta clé API cron-job.org dans l\'onglet Paramètres (cron-job.org → Settings → API).'); }
   store.set('cronSecret', secret);
   store.set('bgKey', key);
   const r = await fetch('api/scheduler', {
@@ -1015,8 +823,8 @@ function bgWarnings(r) {
   const w = [];
   if (r.mode === 'simulation') w.push('Le copy-trading est en <b>simulation</b> : aucun ordre ne sera passé. Clique à nouveau sur « Activer le fonctionnement 24h/24 » pour passer aux ordres réels.');
   if ((r.mode === 'démo' || r.mode === 'réel') && r.env !== 'live') w.push('Les ordres partiront sur le compte <b>DÉMO</b>. Pour le compte réel : Vercel → Settings → Environment Variables → <code>CAPITAL_ENV</code> = <code>live</code>, puis <b>Redeploy</b>.');
-  if (!r.telegram) w.push('Telegram n\'est pas configuré : ajoute ton bot dans <b>Connexions ⚙</b> (en haut à droite), puis clique à nouveau sur « Activer » pour être prévenu des leaders et des signaux copiés.');
-  if (r.mode === 'désactivé' && !r.wallets) w.push('Ni copy-trading ni portefeuille surveillé : la tâche ne fera rien.');
+  if (!r.telegram) w.push('Telegram n\'est pas configuré : ajoute ton bot dans l\'onglet <b>Paramètres</b>, puis clique à nouveau sur « Activer » pour être prévenu des leaders et des signaux copiés.');
+  if (r.mode === 'désactivé') w.push('Le copy-trading est désactivé : la tâche ne fera rien.');
   return w;
 }
 
@@ -1041,8 +849,7 @@ async function setupBg({ silent = false } = {}) {
   const warns = bgWarnings(r);
   const html = outCard(`✅ ${r.created ? 'Tâche créée' : 'Tâche mise à jour'} : exécution chaque minute`,
     `<div class="pills"><span class="pill ${r.mode === 'réel' && r.env === 'live' ? 'live' : 'ok'}">Copy-trading : ${esc(modeTxt)}</span>
-      <span class="pill">${r.markets} marché(s)</span><span class="pill">${r.wallets} portefeuille(s) surveillé(s)</span>
-      <span class="pill ${r.telegram ? 'ok' : 'off'}">${r.telegram ? 'Telegram configuré' : 'Telegram absent'}</span></div>
+      <span class="pill">${r.markets} marché(s)</span>      <span class="pill ${r.telegram ? 'ok' : 'off'}">${r.telegram ? 'Telegram configuré' : 'Telegram absent'}</span></div>
      <p class="muted">Appelle <code>${esc(r.url)}</code> ${r.passes > 1 ? `avec ${r.passes} vérifications par minute` : 'chaque minute'}. Clique sur « Vérifier les exécutions » dans 1 à 2 minutes.</p>
      ${r.watchdog ? '<p>🛡 Gardien actif : si cron-job.org désactive la tâche après des échecs, elle est réactivée dans l\'heure, sans ouvrir l\'application. Fermer l\'application ou éteindre le téléphone n\'arrête rien.</p>' : ''}
      ${r.pausedDuplicates?.length ? `<p>⏸ ${r.pausedDuplicates.length} autre(s) tâche(s) qui appelai(en)t aussi le serveur avec d'autres réglages mise(s) en pause : ${r.pausedDuplicates.map(esc).join(', ')}.</p>` : ''}`, 'good')
@@ -1139,7 +946,7 @@ function initBg() {
   $('#bg-key').value = store.get('bgKey', '');
   $('#bg-bypass').value = store.get('bgBypass', '');
   $('#bg-bypass').addEventListener('change', (e) => store.set('bgBypass', e.target.value.trim()));
-  for (const id of ['#bg-alerts', '#bg-copy']) {
+  for (const id of ['#bg-copy']) {
     $(id).checked = store.get(id, true);
     $(id).addEventListener('change', (e) => { store.set(id, e.target.checked); markBgDirty(); });
   }
@@ -1182,12 +989,6 @@ async function syncFromServer() {
       $('#bg-copy').checked = r.config.copy.enabled !== false;
       store.set('#bg-copy', $('#bg-copy').checked);
       saveCopy();
-      // portefeuilles surveillés effacés du téléphone : on reprend ceux de la tâche
-      if (!watch.wallets.length && r.config.alerts?.wallets?.length) {
-        watch.wallets = r.config.alerts.wallets;
-        store.set('wallets', watch.wallets);
-        renderWatchlist();
-      }
       syncSizingUI(); renderMode(); renderMatches(); renderCopyConfig();
     } finally { bg.restoring = false; }
   }
@@ -1335,12 +1136,6 @@ function initCopy() {
   $('#cp-sizing').addEventListener('change', () => { syncSizingUI(); saveCopy(); });
   syncSizingUI();
   $('#jr-load').addEventListener('click', (e) => busy(e.target, loadJournal));
-  $('#cp-add-all').addEventListener('click', () => {
-    const all = [...parseLeaders($('#cp-leaders').value), ...watch.wallets.filter((w) => w.platform !== 'polymarket').map((w) => w.address)];
-    const list = parseLeaders(all.join('\n'));
-    setLeaders(list);
-    toast(`${list.length} leader(s) dans la liste${all.length > 20 ? ' (20 au maximum)' : ''}`);
-  });
   $('#cp-clear-leaders').addEventListener('click', () => { if (confirm('Vider la liste des leaders ?')) setLeaders([]); });
   $('#cp-sel-all').addEventListener('change', (e) => {
     leaderSel.clear();
@@ -1743,7 +1538,7 @@ function renderHome() {
     </div>`).join('') : `<p class="muted">Aucun trader choisi pour l'instant.</p><button class="secondary" data-go="auto-search">Rechercher maintenant</button>`;
   const connOk = Boolean($('#cp-secret').value.trim() && $('#bg-key').value.trim());
   const steps = [
-    { t: 'Connexions', d: 'clés du serveur et Telegram (⚙)', ok: connOk, go: 'settings' },
+    { t: 'Paramètres', d: 'connexion au serveur et Telegram', ok: connOk, go: 'settings' },
     { t: 'Choisir les traders', d: a.enabled ? 'pilote automatique' : 'portefeuilles manuels', ok: team.length > 0 || (!a.enabled && s.leaders.length > 0), go: 'auto-card' },
     { t: 'Activer le copy-trading', d: 'case « Activer le copy-trading »', ok: s.enabled, go: 'cp-settings' },
     { t: 'Serveur 24h/24', d: 'bouton « Activer le fonctionnement 24h/24 »', ok: bgOn && !bg.dirty, go: 'bg-card' },
@@ -1755,7 +1550,6 @@ function renderHome() {
 
 /** Navigation : un onglet, une carte de l'onglet Copy-trading ou une action. */
 function go(target) {
-  if (target === 'settings') { openSettings(); return; }
   if (document.getElementById(`tab-${target}`)) { showTab(target); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (target === 'auto-search') {
     showTab('copy');
@@ -1790,7 +1584,6 @@ if ('IntersectionObserver' in window) {
 initTheme();
 initPodium();
 
-initWatch();
 initCopy();
 initSettings();
 showTab(store.get('tab', 'home'));
@@ -1801,7 +1594,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloaded || watch.running) return;
+    if (!hadController || reloaded) return;
     reloaded = true;
     location.reload();
   });
@@ -1812,4 +1605,3 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   }).catch(() => {});
 }
 $('#app-version').textContent = APP_VERSION;
-window.addEventListener('beforeunload', (e) => { if (watch.running) e.preventDefault(); });
