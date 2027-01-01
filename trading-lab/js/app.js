@@ -1,17 +1,8 @@
-import {
-  STRATEGIES, defaultParams, computeSignals, simulate, drawdownSeries, optimize, scanStrategy,
-} from './backtest.js';
-import {
-  fetchHyperliquid, fetchBinance, parseCSV, demoCandles, hlAllPerps, binanceSymbols,
-} from './data.js';
-import {
-  hlSmartMoney, hlState, hlFills, fillStats, pmLeaderboard, pmPositions,
-  pmTrades, isAddress, short, diffNew, formatAlert, fetchWalletEvents, sendTelegram,
-} from './smartmoney.js';
-import { simulateCopy, copyScore, DEFAULT_COSTS } from './copysim.js';
+import { hlState, hlFills, isAddress, short, diffNew, formatAlert, fetchWalletEvents, sendTelegram } from './smartmoney.js';
+import { simulateCopy, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2027-01-02b · sessions Capital.com réutilisées';
+const APP_VERSION = '2027-01-03d · vérifications réparties toutes les 20 s';
 
 // ================================================================= utilitaires
 
@@ -65,7 +56,6 @@ function showTab(name) {
   }
   store.set('tab', name);
   moveInk();
-  if (name === 'backtest') charts.resize();
   if (name === 'copy') renderCopyConfig();
   if (name === 'podium') loadPodium().catch(() => {});
   if (name === 'home') renderHome();
@@ -95,245 +85,6 @@ window.addEventListener('resize', () => {
 }, { passive: true });
 for (const b of $$('.tabs button')) b.addEventListener('click', () => showTab(b.dataset.tab));
 
-// ================================================================= graphiques
-
-const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const toSec = (t) => Math.floor(t / 1000);
-
-const charts = {
-  list: [],
-  make(el) {
-    const c = LightweightCharts.createChart(el, {
-      autoSize: true,
-      layout: { background: { color: 'transparent' }, textColor: css('--muted'), fontSize: 11 },
-      grid: { vertLines: { color: css('--border') }, horzLines: { color: css('--border') } },
-      rightPriceScale: { borderColor: css('--border') },
-      timeScale: { borderColor: css('--border'), timeVisible: true },
-      crosshair: { mode: 0 },
-      // sur mobile, un glissement vertical doit faire défiler la page, pas le graphique
-      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
-      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
-    });
-    this.list.push(c);
-    return c;
-  },
-  clear() { for (const c of this.list) c.remove(); this.list = []; },
-  resize() { for (const c of this.list) c.timeScale().fitContent(); },
-};
-
-// ================================================================= BACKTEST
-
-const bt = { candles: null, label: '', result: null };
-
-function fillStrategySelect() {
-  const sel = $('#bt-strategy');
-  sel.innerHTML = Object.entries(STRATEGIES)
-    .map(([k, s]) => `<option value="${k}">${esc(s.label)}</option>`).join('');
-  sel.value = store.get('strategy', 'maCross');
-  renderParams();
-}
-
-function renderParams(values) {
-  const key = $('#bt-strategy').value;
-  const p = values || { ...defaultParams(key), ...store.get(`params.${key}`, {}) };
-  const defs = STRATEGIES[key].params;
-  $('#bt-params').innerHTML = Object.entries(defs).map(([k, d]) => (d.options
-    ? `<label>${esc(d.label)}<select data-p="${k}">${d.options.map((o) => `<option ${o === p[k] ? 'selected' : ''}>${o}</option>`).join('')}</select></label>`
-    : `<label>${esc(d.label)}<input data-p="${k}" type="number" value="${p[k]}" min="${d.min}" max="${d.max}" step="${d.step}"></label>`)).join('')
-    || '<p class="hint">Aucun paramètre.</p>';
-  const numeric = Object.entries(defs).filter(([, d]) => !d.options);
-  const opts = numeric.map(([k, d]) => `<option value="${k}">${esc(d.label)}</option>`).join('');
-  $('#opt-p1').innerHTML = opts || '<option value="">—</option>';
-  $('#opt-p2').innerHTML = `<option value="">(aucun)</option>${opts}`;
-  if (numeric[1]) $('#opt-p2').value = numeric[1][0];
-  $('#opt-run').disabled = numeric.length === 0;
-}
-
-function readParams() {
-  const out = {};
-  for (const el of $$('#bt-params [data-p]')) out[el.dataset.p] = el.tagName === 'SELECT' ? el.value : +el.value;
-  return out;
-}
-
-function readOptions() {
-  return {
-    capital: +$('#bt-capital').value || 10000,
-    positionPct: +$('#bt-size').value || 100,
-    feeBps: +$('#bt-fee').value || 0,
-    slippageBps: +$('#bt-slip').value || 0,
-    stopLossPct: +$('#bt-sl').value || 0,
-    takeProfitPct: +$('#bt-tp').value || 0,
-    fundingMode: $('#bt-funding').value,
-    fundingApr: +$('#bt-apr').value || 0,
-  };
-}
-
-function syncSourceUI() {
-  const src = $('#bt-source').value;
-  $('#bt-remote').hidden = src === 'csv' || src === 'demo';
-  $('#bt-csv-wrap').hidden = src !== 'csv';
-  const sym = $('#bt-symbol');
-  if (src === 'binance' && !/USDT|USDC|BUSD|EUR/i.test(sym.value)) sym.value = `${sym.value.toUpperCase()}USDT`;
-  // pas de mise en majuscules : les noms Hyperliquid sont sensibles à la casse (kPEPE, xyz:CL)
-  if (src === 'hyperliquid') sym.value = sym.value.replace(/(USDT|USDC|BUSD)$/i, '');
-}
-
-// bougies déjà téléchargées (10 min) : changer de stratégie ou revenir à un actif est instantané
-const candleCache = new Map();
-
-async function getCandles(src, sym, iv, days, funding = true) {
-  const key = `${src}|${sym}|${iv}|${days}|${funding ? 1 : 0}`;
-  const hit = candleCache.get(key);
-  if (hit && Date.now() - hit.at < 10 * 60e3) return hit.candles;
-  const candles = src === 'hyperliquid'
-    ? await fetchHyperliquid(sym, iv, days, { funding })
-    : await fetchBinance(sym, iv, days);
-  candleCache.set(key, { at: Date.now(), candles });
-  if (candleCache.size > 120) candleCache.delete(candleCache.keys().next().value);
-  return candles;
-}
-
-async function loadData() {
-  const src = $('#bt-source').value;
-  const sym = $('#bt-symbol').value.trim();
-  const iv = $('#bt-interval').value;
-  const days = Math.max(7, +$('#bt-days').value || 365);
-  setStatus('#bt-data-status', 'Chargement…');
-  try {
-    if (src === 'hyperliquid') {
-      bt.candles = await getCandles(src, sym, iv, days, true);
-      bt.label = `${bt.candles.coin}-PERP · ${iv}`;
-      $('#bt-symbol').value = bt.candles.coin;
-    }
-    else if (src === 'binance') { bt.candles = await getCandles(src, sym.toUpperCase(), iv, days); bt.label = `${sym.toUpperCase()} · ${iv}`; }
-    else if (src === 'demo') { bt.candles = demoCandles(); bt.label = 'Démo · 1d'; }
-    else {
-      const f = $('#bt-csv').files[0];
-      if (!f) throw new Error('Choisis un fichier CSV.');
-      bt.candles = parseCSV(await f.text());
-      bt.label = f.name;
-    }
-    const c = bt.candles;
-    setStatus('#bt-data-status', `${c.length.toLocaleString('fr-FR')} bougies · ${dt(c[0].t)} → ${dt(c[c.length - 1].t)}`);
-    store.set('data', { src, sym, iv, days });
-    return true;
-  } catch (e) {
-    bt.candles = null;
-    const hint = e instanceof TypeError ? ' (réseau ou CORS — ouvre la page via un serveur local, voir README)' : '';
-    setStatus('#bt-data-status', `${e.message}${hint}`, true);
-    return false;
-  }
-}
-
-async function runBacktest() {
-  if (!bt.candles && !(await loadData())) return;
-  const key = $('#bt-strategy').value;
-  const params = readParams();
-  const options = readOptions();
-  const allowShort = $('#bt-short').checked;
-  store.set('strategy', key);
-  store.set(`params.${key}`, params);
-  store.set('options', { ...options, allowShort });
-
-  const signals = computeSignals(bt.candles, key, params, allowShort);
-  const res = simulate(bt.candles, signals, options);
-  const bench = simulate(bt.candles, computeSignals(bt.candles, 'buyhold', {}, false), options);
-  bt.result = { ...res, bench, key, params };
-  $('#bt-empty').hidden = true;
-  $('#bt-results').hidden = false;
-  renderKpis(res.metrics, bench.metrics);
-  renderCharts(res, bench);
-  renderTrades(res.trades);
-  $('#opt-out').innerHTML = '';
-}
-
-function renderKpis(m, b) {
-  const tiles = [
-    ['Rendement total', pct(m.totalReturn), `Achat-conservation : ${pct(b.totalReturn)}`, sgn(m.totalReturn)],
-    ['Rendement annualisé', pct(m.cagr), `sur ${num(m.years, 1)} an(s)`, sgn(m.cagr)],
-    ['Drawdown max.', pct(m.maxDrawdown), `Achat-conservation : ${pct(b.maxDrawdown)}`, 'neg'],
-    ['Sharpe', num(m.sharpe), `Achat-conservation : ${num(b.sharpe)}`, sgn(m.sharpe - b.sharpe)],
-    ['Sortino', num(m.sortino), `Calmar : ${num(m.calmar)}`, ''],
-    ['Transactions', String(m.trades), `Gain moyen : ${num(m.avgTradePct)} %`, ''],
-    ['Taux de réussite', pct(m.winRate, 0), `Profit factor : ${m.profitFactor === Infinity ? '∞' : num(m.profitFactor)}`, ''],
-    ['Exposition', pct(m.exposure, 0), `Capital final : ${usd(m.finalEquity)}`, ''],
-    ['Funding', m.fundingPaid ? usd(-m.fundingPaid) : '—', fundingNote(), m.fundingPaid ? sgn(-m.fundingPaid) : ''],
-  ];
-  $('#bt-kpis').innerHTML = tiles.map(([k, v, s, c]) =>
-    `<div class="kpi"><div class="k">${k}</div><div class="v ${c}">${v}</div><div class="s">${s}</div></div>`).join('');
-  countUp($('#bt-kpis'));
-}
-
-function fundingNote() {
-  const mode = $('#bt-funding').value;
-  if (mode === 'none') return 'ignoré';
-  if (mode === 'fixed') return `APR fixe ${$('#bt-apr').value} %`;
-  return bt.candles?.hasFunding ? 'taux réels Hyperliquid' : 'indisponible pour cette source';
-}
-
-function renderCharts(res, bench) {
-  charts.clear();
-  $('#bt-chart-title').textContent = `Prix et transactions · ${bt.label}`;
-  const up = css('--up');
-  const down = css('--down');
-
-  const pc = charts.make($('#chart-price'));
-  const candles = pc.addCandlestickSeries({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false });
-  candles.setData(bt.candles.map((k) => ({ time: toSec(k.t), open: k.o, high: k.h, low: k.l, close: k.c })));
-  const markers = [];
-  for (const t of res.trades) {
-    markers.push({
-      time: toSec(t.entryTime), position: t.dir > 0 ? 'belowBar' : 'aboveBar',
-      color: t.dir > 0 ? up : down, shape: t.dir > 0 ? 'arrowUp' : 'arrowDown', text: t.dir > 0 ? 'L' : 'S',
-    });
-    markers.push({ time: toSec(t.exitTime), position: t.dir > 0 ? 'aboveBar' : 'belowBar', color: css('--muted'), shape: 'circle', text: '' });
-  }
-  markers.sort((a, b) => a.time - b.time);
-  candles.setMarkers(markers.length > 2000 ? [] : markers);
-
-  const ec = charts.make($('#chart-equity'));
-  ec.addLineSeries({ color: css('--bench'), lineWidth: 1, priceLineVisible: false })
-    .setData(bench.equity.map((e) => ({ time: toSec(e.t), value: e.v })));
-  ec.addLineSeries({ color: css('--accent'), lineWidth: 2, priceLineVisible: false })
-    .setData(res.equity.map((e) => ({ time: toSec(e.t), value: e.v })));
-
-  const dc = charts.make($('#chart-dd'));
-  dc.addAreaSeries({ lineColor: down, topColor: 'transparent', bottomColor: `${down}55`, lineWidth: 1, priceLineVisible: false, invertFilledArea: true })
-    .setData(drawdownSeries(res.equity).map((e) => ({ time: toSec(e.t), value: e.v })));
-
-  // synchronisation du zoom entre les trois graphiques
-  const all = [pc, ec, dc];
-  for (const c of all) {
-    c.timeScale().fitContent();
-    c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
-      if (!r) return;
-      for (const o of all) if (o !== c) o.timeScale().setVisibleLogicalRange(r);
-    });
-  }
-}
-
-function renderTrades(trades) {
-  $('#bt-trade-count').textContent = `(${trades.length})`;
-  const rows = trades.slice().reverse().slice(0, 500).map((t) => `<tr>
-    <td><span class="tag ${t.dir > 0 ? 'long' : 'short'}">${t.dir > 0 ? 'LONG' : 'SHORT'}</span></td>
-    <td>${dt(t.entryTime)}</td><td class="num">${fmtPx(t.entryPrice)}</td>
-    <td>${dt(t.exitTime)}</td><td class="num">${fmtPx(t.exitPrice)}</td>
-    <td class="num">${t.bars}</td>
-    <td class="num ${sgn(t.pnl)}">${usd(t.pnl)}</td>
-    <td class="num ${sgn(t.pnl)}">${num(t.returnPct)} %</td>
-    <td class="muted">${t.reason}</td></tr>`).join('');
-  $('#bt-trades').innerHTML = `<thead><tr><th>Sens</th><th>Entrée</th><th class="num">Prix</th><th>Sortie</th>
-    <th class="num">Prix</th><th class="num">Barres</th><th class="num">PnL</th><th class="num">%</th><th>Motif</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="9" class="muted">Aucune transaction.</td></tr>'}</tbody>`;
-}
-
-function exportTrades() {
-  if (!bt.result) return;
-  const head = 'direction,entry_time,entry_price,exit_time,exit_price,bars,pnl,return_pct,reason';
-  const lines = bt.result.trades.map((t) => [t.dir > 0 ? 'long' : 'short', new Date(t.entryTime).toISOString(), t.entryPrice,
-    new Date(t.exitTime).toISOString(), t.exitPrice, t.bars, t.pnl.toFixed(2), t.returnPct.toFixed(3), t.reason].join(','));
-  download(`trades-${bt.label.replace(/[^\w-]+/g, '_')}.csv`, [head, ...lines].join('\n'), 'text/csv');
-}
 
 function download(name, content, type) {
   const a = document.createElement('a');
@@ -341,344 +92,6 @@ function download(name, content, type) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
-async function runOptimize() {
-  if (!bt.candles) return;
-  const key = $('#bt-strategy').value;
-  const p1 = $('#opt-p1').value;
-  const p2 = $('#opt-p2').value && $('#opt-p2').value !== p1 ? $('#opt-p2').value : null;
-  $('#opt-out').innerHTML = '<p class="status">Calcul en cours…</p>';
-  await new Promise((r) => setTimeout(r, 30)); // laisser le navigateur afficher le message
-  const t0 = performance.now();
-  const out = optimize(bt.candles, key, readParams(), readOptions(), $('#bt-short').checked, {
-    p1, p2, steps: Math.min(20, Math.max(2, +$('#opt-steps').value || 8)), trainPct: +$('#opt-train').value || 70,
-  });
-  const ms = Math.round(performance.now() - t0);
-  const top = out.rows.slice(0, 15);
-  if (!top.length) { $('#opt-out').innerHTML = '<p class="status err">Aucune combinaison valide.</p>'; return; }
-
-  const best = top[0];
-  const degrade = best.ins.sharpe > 0 ? best.oos.sharpe / best.ins.sharpe : 0;
-  const verdict = best.oos.sharpe <= 0
-    ? '⚠️ La meilleure combinaison perd de l\'argent hors échantillon : signe fort de surapprentissage.'
-    : degrade < 0.5
-      ? `⚠️ Le Sharpe hors échantillon tombe à ${Math.round(degrade * 100)} % du score in-sample : robustesse douteuse.`
-      : `✅ Le Sharpe hors échantillon reste à ${Math.round(degrade * 100)} % du score in-sample : plutôt robuste (à confirmer sur d'autres actifs).`;
-
-  const labels = STRATEGIES[key].params;
-  $('#opt-out').innerHTML = `<p class="hint">${out.rows.length} combinaisons testées en ${ms} ms · séparation au ${dt(out.splitTime)}. Clique sur une ligne pour l'appliquer.</p>
-    <div class="table-wrap"><table><thead><tr>
-      <th>${esc(labels[p1].label)}</th>${p2 ? `<th>${esc(labels[p2].label)}</th>` : ''}
-      <th class="num">Sharpe IS</th><th class="num">Rendement IS</th>
-      <th class="num">Sharpe OOS</th><th class="num">Rendement OOS</th><th class="num">DD max. OOS</th><th class="num">Trades OOS</th>
-    </tr></thead><tbody>${top.map((r, i) => `<tr class="clickable" data-i="${i}">
-      <td>${r.params[p1]}</td>${p2 ? `<td>${r.params[p2]}</td>` : ''}
-      <td class="num">${num(r.ins.sharpe)}</td><td class="num ${sgn(r.ins.totalReturn)}">${pct(r.ins.totalReturn)}</td>
-      <td class="num ${sgn(r.oos.sharpe)}"><b>${num(r.oos.sharpe)}</b></td><td class="num ${sgn(r.oos.totalReturn)}">${pct(r.oos.totalReturn)}</td>
-      <td class="num neg">${pct(r.oos.maxDrawdown)}</td><td class="num">${r.oos.trades}</td></tr>`).join('')}</tbody></table></div>
-    <p class="verdict">${verdict}</p>`;
-  for (const tr of $$('#opt-out tr.clickable')) {
-    tr.addEventListener('click', () => {
-      renderParams({ ...readParams(), ...top[+tr.dataset.i].params });
-      runBacktest();
-      toast('Paramètres appliqués');
-    });
-  }
-}
-
-function initBacktest() {
-  fillStrategySelect();
-  const d = store.get('data', null);
-  if (d) {
-    $('#bt-source').value = d.src; $('#bt-symbol').value = d.sym; $('#bt-interval').value = d.iv; $('#bt-days').value = d.days;
-  }
-  const o = store.get('options', null);
-  if (o) {
-    $('#bt-capital').value = o.capital; $('#bt-size').value = o.positionPct; $('#bt-fee').value = o.feeBps;
-    $('#bt-slip').value = o.slippageBps; $('#bt-sl').value = o.stopLossPct; $('#bt-tp').value = o.takeProfitPct;
-    $('#bt-short').checked = !!o.allowShort;
-    if (o.fundingMode) $('#bt-funding').value = o.fundingMode;
-    if (o.fundingApr !== undefined) $('#bt-apr').value = o.fundingApr;
-  }
-  const syncApr = () => { $('#bt-apr-wrap').hidden = $('#bt-funding').value !== 'fixed'; };
-  $('#bt-funding').addEventListener('change', syncApr);
-  syncApr();
-  syncSourceUI();
-  $('#bt-source').addEventListener('change', () => { syncSourceUI(); bt.candles = null; });
-  for (const id of ['#bt-symbol', '#bt-interval', '#bt-days', '#bt-csv']) $(id).addEventListener('change', () => { bt.candles = null; });
-  $('#bt-strategy').addEventListener('change', () => renderParams());
-  $('#bt-load').addEventListener('click', (e) => busy(e.target, loadData));
-  $('#bt-run').addEventListener('click', (e) => busy(e.target, runBacktest));
-  $('#bt-export').addEventListener('click', exportTrades);
-  $('#opt-run').addEventListener('click', (e) => busy(e.target, runOptimize));
-  initAuto();
-  initScanner();
-  loadSymbols();
-}
-
-// ---------------------------------------------------- liste des symboles
-
-const symbols = { hyperliquid: null, binance: null };
-
-async function symbolList(src) {
-  if (symbols[src]) return symbols[src];
-  if (src === 'hyperliquid') symbols[src] = (await hlAllPerps()).map((p) => ({ sym: p.coin, volume: p.volume }));
-  else if (src === 'binance') symbols[src] = (await binanceSymbols()).map((p) => ({ sym: p.symbol, volume: p.volume }));
-  else return [];
-  return symbols[src];
-}
-
-async function loadSymbols() {
-  const src = $('#bt-source').value;
-  const dl = $('#bt-symbols');
-  dl.innerHTML = '';
-  $('#bt-sym-hint').textContent = '';
-  if (src !== 'hyperliquid' && src !== 'binance') return;
-  try {
-    const list = await symbolList(src);
-    if ($('#bt-source').value !== src) return;
-    dl.innerHTML = list.map((x) => `<option value="${esc(x.sym)}">${esc(compact(x.volume))} $ / 24 h</option>`).join('');
-    $('#bt-sym-hint').textContent = `${list.length} actifs disponibles : tape quelques lettres ou touche le champ pour choisir.`;
-  } catch {
-    $('#bt-sym-hint').textContent = 'Liste des actifs indisponible : saisis le symbole à la main.';
-  }
-}
-
-// ---------------------------------------------------- recalcul automatique
-
-const auto = { timer: null, running: false, again: false };
-
-function scheduleRun(delay = 450) {
-  if (!$('#bt-auto').checked) return;
-  clearTimeout(auto.timer);
-  auto.timer = setTimeout(async () => {
-    if (auto.running) { auto.again = true; return; }
-    auto.running = true;
-    try { await busy($('#bt-run'), runBacktest); } finally {
-      auto.running = false;
-      if (auto.again) { auto.again = false; scheduleRun(0); }
-    }
-  }, delay);
-}
-
-function initAuto() {
-  $('#bt-auto').checked = store.get('auto', true);
-  $('#bt-auto').addEventListener('change', (e) => { store.set('auto', e.target.checked); if (e.target.checked) scheduleRun(0); });
-  $('#bt-source').addEventListener('change', () => { loadSymbols(); scheduleRun(); });
-  for (const id of ['#bt-symbol', '#bt-interval', '#bt-days', '#bt-csv']) $(id).addEventListener('change', () => scheduleRun());
-  $('#bt-strategy').addEventListener('change', () => scheduleRun());
-  $('#bt-params').addEventListener('input', () => scheduleRun(600));
-  $('#bt-params').addEventListener('change', () => scheduleRun());
-  for (const id of ['#bt-short', '#bt-capital', '#bt-size', '#bt-fee', '#bt-slip', '#bt-sl', '#bt-tp', '#bt-funding', '#bt-apr']) {
-    $(id).addEventListener('input', () => scheduleRun(600));
-  }
-  // premier affichage : résultat immédiat sans clic
-  if ($('#bt-auto').checked && $('#bt-source').value !== 'csv') scheduleRun(0);
-}
-
-// ---------------------------------------------------- scanner automatique
-
-const scan = { stop: false, rows: [] };
-
-function initScanner() {
-  const keys = Object.keys(STRATEGIES).filter((k) => k !== 'buyhold');
-  const saved = store.get('scanStrats', keys);
-  $('#scan-strats').innerHTML = keys.map((k) => `<label class="chip"><input type="checkbox" value="${k}" ${saved.includes(k) ? 'checked' : ''}>${esc(STRATEGIES[k].label)}</label>`).join('');
-  $('#scan-strats').addEventListener('change', () => store.set('scanStrats', $$('#scan-strats input:checked').map((i) => i.value)));
-  const syncU = () => { $('#scan-custom-wrap').hidden = $('#scan-universe').value !== 'custom'; };
-  $('#scan-universe').addEventListener('change', syncU);
-  syncU();
-  $('#scan-run').addEventListener('click', (e) => busy(e.target, runScan));
-  $('#scan-stop').addEventListener('click', () => { scan.stop = true; });
-}
-
-const pause = () => new Promise((r) => setTimeout(r, 0));
-
-async function runScan() {
-  const src = $('#bt-source').value;
-  const st = '#scan-status';
-  if (src !== 'hyperliquid' && src !== 'binance') { setStatus(st, 'Le scanner fonctionne avec les sources Hyperliquid et Binance.', true); return; }
-  const strats = $$('#scan-strats input:checked').map((i) => i.value);
-  if (!strats.length) { setStatus(st, 'Coche au moins une stratégie.', true); return; }
-  let universe;
-  try {
-    if ($('#scan-universe').value === 'custom') {
-      universe = $('#scan-custom').value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
-      if (src === 'binance') universe = universe.map((x) => (/USDT$/i.test(x) ? x.toUpperCase() : `${x.toUpperCase()}USDT`));
-    } else {
-      setStatus(st, 'Récupération des actifs les plus échangés…');
-      universe = (await symbolList(src)).slice(0, +$('#scan-universe').value).map((x) => x.sym);
-    }
-  } catch (e) { setStatus(st, `Liste des actifs indisponible : ${e.message}`, true); return; }
-  if (!universe.length) { setStatus(st, 'Liste d\'actifs vide.', true); return; }
-
-  const iv = $('#bt-interval').value;
-  const days = Math.max(7, +$('#bt-days').value || 365);
-  const options = readOptions();
-  const allowShort = $('#bt-short').checked;
-  const tune = $('#scan-tune').value === '1';
-  const trainPct = Math.min(90, Math.max(40, +$('#scan-train').value || 70));
-  const minTrades = Math.max(0, +$('#scan-mintrades').value || 0);
-  const withFunding = src === 'hyperliquid' && options.fundingMode === 'real';
-
-  scan.stop = false;
-  scan.rows = [];
-  $('#scan-stop').hidden = false;
-  $('.progress').hidden = false;
-  $('#scan-out').innerHTML = '';
-  let failed = 0;
-  const total = universe.length * strats.length;
-  let done = 0;
-  const t0 = performance.now();
-  for (const sym of universe) {
-    if (scan.stop) break;
-    setStatus(st, `${sym} : téléchargement… (${done} / ${total} tests)`);
-    let candles;
-    try {
-      candles = await getCandles(src, sym, iv, days, withFunding);
-      if (candles.length < 150) throw new Error('historique trop court');
-    } catch { failed++; done += strats.length; continue; }
-    for (const key of strats) {
-      if (scan.stop) break;
-      setStatus(st, `${sym} · ${STRATEGIES[key].label} (${done + 1} / ${total})`);
-      await pause();
-      try {
-        const r = scanStrategy(candles, key, options, allowShort, { tune, steps: 5, trainPct });
-        scan.rows.push({ sym: candles.coin || sym, ...r });
-      } catch { /* combinaison impossible */ }
-      done++;
-      $('#scan-bar').style.width = `${(done / total) * 100}%`;
-    }
-    renderScan(minTrades);
-  }
-  $('#scan-stop').hidden = true;
-  const secs = Math.round((performance.now() - t0) / 1000);
-  setStatus(st, `${scan.stop ? 'Scan arrêté' : 'Scan terminé'} : ${scan.rows.length} tests en ${secs} s${failed ? ` · ${failed} actif(s) sans données` : ''}.`);
-  renderScan(minTrades);
-}
-
-function paramText(p) {
-  return Object.entries(p).map(([k, v]) => `${k} ${v}`).join(' · ') || '—';
-}
-
-function renderScan(minTrades) {
-  const ok = scan.rows.filter((r) => r.oos.trades >= minTrades).sort((a, b) => b.oos.sharpe - a.oos.sharpe);
-  $('#scan-count').textContent = `${ok.length} résultat(s)`;
-  const top = ok.slice(0, 40);
-  if (!top.length) { $('#scan-out').innerHTML = '<p class="muted">Aucun résultat pour l\'instant.</p>'; return; }
-  const robust = top.filter((r) => r.oos.sharpe > 0 && r.ins.sharpe > 0 && r.oos.sharpe >= 0.5 * r.ins.sharpe).length;
-  $('#scan-out').innerHTML = `<p class="hint">Classé par Sharpe hors échantillon. ${robust} combinaison(s) restent rentables et robustes hors échantillon.
-    Un bon score sur un seul actif peut être de la chance : préfère une stratégie qui marche sur plusieurs actifs.</p>
-    <div class="table-wrap"><table><thead><tr><th>#</th><th>Actif</th><th>Stratégie</th><th>Paramètres</th>
-    <th class="num">Sharpe OOS</th><th class="num">Rendement OOS</th><th class="num">Achat-cons. OOS</th><th class="num">DD max. OOS</th>
-    <th class="num">Trades OOS</th><th class="num">Sharpe IS</th><th></th></tr></thead><tbody>
-    ${top.map((r, i) => `<tr><td class="rank">${i + 1}</td><td><b>${esc(r.sym)}</b></td><td>${esc(STRATEGIES[r.key].label)}</td>
-      <td class="muted">${esc(paramText(r.params))}</td>
-      <td class="num ${sgn(r.oos.sharpe)}"><b>${num(r.oos.sharpe)}</b></td>
-      <td class="num ${sgn(r.oos.totalReturn)}">${pct(r.oos.totalReturn)}</td>
-      <td class="num ${sgn(r.oos.buyHoldReturn)}">${pct(r.oos.buyHoldReturn)}</td>
-      <td class="num neg">${pct(r.oos.maxDrawdown)}</td><td class="num">${r.oos.trades}</td>
-      <td class="num">${num(r.ins.sharpe)}</td>
-      <td><button class="mini" data-open="${i}">Ouvrir</button></td></tr>`).join('')}</tbody></table></div>`;
-  for (const b of $$('#scan-out [data-open]')) {
-    b.addEventListener('click', () => {
-      const r = top[+b.dataset.open];
-      $('#bt-symbol').value = r.sym;
-      bt.candles = null;
-      $('#bt-strategy').value = r.key;
-      renderParams({ ...defaultParams(r.key), ...r.params });
-      busy($('#bt-run'), runBacktest);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      toast(`${r.sym} · ${STRATEGIES[r.key].label} appliqué`);
-    });
-  }
-}
-
-/** Appelé depuis l'onglet Smart money : backtester l'actif d'un portefeuille. */
-function backtestCoin(coin) {
-  $('#bt-source').value = 'hyperliquid';
-  $('#bt-symbol').value = coin;
-  syncSourceUI();
-  bt.candles = null;
-  showTab('backtest');
-  busy($('#bt-run'), runBacktest);
-}
-
-// ================================================================= SMART MONEY
-
-const sm = { plat: 'hyperliquid', rows: [] };
-
-function setPlatform(p) {
-  sm.plat = p;
-  for (const b of $$('.seg button')) b.setAttribute('aria-pressed', String(b.dataset.plat === p));
-  $('#sm-hl-filters').hidden = p !== 'hyperliquid';
-  $('#sm-pm-filters').hidden = p !== 'polymarket';
-  $('#sm-table').innerHTML = '<tbody><tr><td class="muted">Aucun classement chargé.</td></tr></tbody>';
-  $('#sm-count').textContent = '';
-}
-
-async function loadLeaderboard() {
-  setStatus('#sm-status', 'Téléchargement du classement…');
-  try {
-    if (sm.plat === 'hyperliquid') {
-      const win = $('#sm-window').value;
-      const res = await hlSmartMoney({
-        window: win,
-        minAccount: +$('#sm-minacc').value || 0,
-        minRoi: (+$('#sm-minroi').value || 0) / 100,
-        minVolume: +$('#sm-minvol').value || 0,
-        consistent: $('#sm-consistent').checked,
-        sortBy: $('#sm-sort').value,
-      });
-      sm.rows = res.rows;
-      setStatus('#sm-status', `${sm.rows.length} portefeuilles retenus sur ${res.total.toLocaleString('fr-FR')} classés.`);
-      renderHlTable(win);
-    } else {
-      sm.rows = await pmLeaderboard($('#sm-pm-period').value, 50);
-      setStatus('#sm-status', `${sm.rows.length} portefeuilles Polymarket.`);
-      renderPmTable();
-    }
-  } catch (e) {
-    setStatus('#sm-status', `${e.message}${e instanceof TypeError ? ' — API injoignable (réseau ou CORS). Tu peux toujours analyser une adresse précise.' : ''}`, true);
-  }
-}
-
-const winLabel = { day: 'jour', week: 'sem.', month: 'mois', allTime: 'total' };
-
-function renderHlTable(win) {
-  const scored = sm.rows.some((r) => r.copy);
-  $('#sm-count').textContent = `(${sm.rows.length})`;
-  $('#sm-table').innerHTML = `<thead><tr><th>#</th><th>Portefeuille</th><th class="num">Compte</th>
-    <th class="num">PnL ${winLabel[win]}</th><th class="num">ROI ${winLabel[win]}</th><th class="num">ROI total</th><th class="num">Volume ${winLabel[win]}</th>${scored ? '<th class="num">Copiabilité</th><th class="num">Copie simulée</th>' : ''}<th></th></tr></thead>
-    <tbody>${sm.rows.map((r, i) => `<tr>
-      <td class="muted">${i + 1}</td>
-      <td>${addrCell(r.address, r.name)}</td>
-      <td class="num">${compact(r.accountValue)}</td>
-      <td class="num ${sgn(r.perf[win].pnl)}">${compact(r.perf[win].pnl)}</td>
-      <td class="num ${sgn(r.perf[win].roi)}">${pct(r.perf[win].roi)}</td>
-      <td class="num ${sgn(r.perf.allTime?.roi)}">${pct(r.perf.allTime?.roi)}</td>
-      <td class="num">${compact(r.perf[win].vlm)}</td>
-      ${scored ? `<td class="num">${r.copy ? scoreBadge(r.copy) : ''}</td><td class="num ${r.copy ? sgn(r.copy.pnl) : ''}">${r.copy ? `${usd(r.copy.pnl)} · ${r.copy.n} tr.` : ''}</td>` : ''}
-      <td>${rowActions(r.address, r.name)}</td></tr>`).join('')
-      || '<tr><td colspan="10" class="muted">Aucun portefeuille ne passe ces filtres. Assouplis-les.</td></tr>'}</tbody>`;
-  bindRowActions('#sm-table', 'hyperliquid');
-  $('#sm-copy-all').hidden = !sm.rows.length;
-  $('#sm-score').hidden = !sm.rows.length;
-}
-
-function renderPmTable() {
-  $('#sm-count').textContent = `(${sm.rows.length})`;
-  $('#sm-table').innerHTML = `<thead><tr><th>#</th><th>Portefeuille</th><th class="num">PnL</th><th class="num">Volume</th><th></th></tr></thead>
-    <tbody>${sm.rows.map((r) => `<tr>
-      <td class="muted">${r.rank}</td>
-      <td>${addrCell(r.address, r.name)}</td>
-      <td class="num ${sgn(r.pnl)}">${compact(r.pnl)}</td>
-      <td class="num">${compact(r.volume)}</td>
-      <td>${rowActions(r.address, r.name)}</td></tr>`).join('')}</tbody>`;
-  bindRowActions('#sm-table', 'polymarket');
-  $('#sm-copy-all').hidden = !sm.rows.length;
-  $('#sm-score').hidden = true;
 }
 
 const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
@@ -718,123 +131,6 @@ document.addEventListener('click', async (e) => {
   if (ok) { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200); }
 });
 
-const rowActions = (addr, name) =>
-  `<button class="mini" data-act="analyze" data-addr="${esc(addr)}">Analyser</button>
-   <button class="mini" data-act="follow" data-addr="${esc(addr)}" data-name="${esc(name || '')}">+ Suivre</button>`;
-
-function bindRowActions(scope, platform) {
-  for (const b of $$(`${scope} button[data-act]`)) {
-    b.addEventListener('click', () => {
-      if (b.dataset.act === 'analyze') analyze(b.dataset.addr, platform);
-      else follow({ address: b.dataset.addr, platform, label: b.dataset.name });
-    });
-  }
-}
-
-async function analyze(address, platform = sm.plat) {
-  address = address.trim();
-  if (!isAddress(address)) { setStatus('#sm-status', 'Adresse invalide (format 0x + 40 caractères hexadécimaux).', true); return; }
-  const box = $('#sm-detail');
-  box.innerHTML = `<div class="card-head"><h2>Analyse · <span class="addr">${short(address)}</span></h2></div><p class="status">Chargement…</p>`;
-  try {
-    if (platform === 'hyperliquid') await renderHlDetail(box, address);
-    else await renderPmDetail(box, address);
-    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  } catch (e) {
-    box.querySelector('.status').textContent = e.message;
-    box.querySelector('.status').classList.add('err');
-  }
-}
-
-function detailHead(address, platform) {
-  const link = platform === 'hyperliquid'
-    ? `https://app.hyperliquid.xyz/explorer/address/${address}`
-    : `https://polymarket.com/profile/${address}`;
-  return `<div class="card-head"><h2>Analyse · <button type="button" class="copy-addr" data-copy="${esc(address)}" title="Copier ${esc(address)}">${COPY_ICON}${esc(short(address))}</button></h2>
-    <div class="actions" style="margin:0">
-      <a class="mini" href="${link}" target="_blank" rel="noopener">Explorateur ↗</a>
-      <button class="mini" id="sm-follow-cur">+ Suivre</button></div></div>`;
-}
-
-async function renderHlDetail(box, address) {
-  const [state, fills] = await Promise.all([hlState(address), hlFills(address)]);
-  const st = fillStats(fills);
-  const pos = state.positions;
-  box.innerHTML = `${detailHead(address, 'hyperliquid')}
-    <div class="stats">
-      <div><b>${compact(state.accountValue)}</b><span>Valeur du compte</span></div>
-      <div><b>${compact(state.totalNotional)}</b><span>Exposition</span></div>
-      <div><b class="${sgn(st.net)}">${compact(st.net)}</b><span>PnL net réalisé*</span></div>
-      <div><b>${pct(st.winRate, 0)}</b><span>Clôtures gagnantes*</span></div>
-      <div><b>${st.closes}</b><span>Clôtures*</span></div>
-    </div>
-    <p class="hint">* Sur les ${st.fills} dernières exécutions${st.since ? ` (depuis le ${dt(st.since)})` : ''}.</p>
-    <div id="sm-sim" class="sim-card"></div>
-    <h3>Positions ouvertes (${pos.length})</h3>
-    <div class="table-wrap"><table><thead><tr><th>Actif</th><th>Sens</th><th class="num">Valeur</th><th class="num">Entrée</th>
-      <th class="num">PnL latent</th><th class="num">Levier</th><th class="num">Liquidation</th><th></th></tr></thead><tbody>
-      ${pos.map((p) => `<tr><td><b>${esc(p.coin)}</b></td><td><span class="tag ${p.side.toLowerCase()}">${p.side}</span></td>
-        <td class="num">${compact(p.value)}</td><td class="num">${fmtPx(p.entry)}</td>
-        <td class="num ${sgn(p.upnl)}">${compact(p.upnl)}</td><td class="num">${p.leverage ? `${p.leverage}×` : '—'}</td>
-        <td class="num">${p.liq ? fmtPx(p.liq) : '—'}</td>
-        <td><button class="mini" data-bt="${esc(p.coin)}">Backtester</button></td></tr>`).join('')
-        || '<tr><td colspan="8" class="muted">Aucune position ouverte.</td></tr>'}
-    </tbody></table></div>
-    <h3>Actifs les plus tradés</h3>
-    <div class="table-wrap"><table><thead><tr><th>Actif</th><th class="num">Exécutions</th><th class="num">Volume</th><th class="num">PnL réalisé</th><th></th></tr></thead><tbody>
-      ${st.coins.slice(0, 8).map((c) => `<tr><td><b>${esc(c.coin)}</b></td><td class="num">${c.n}</td><td class="num">${compact(c.notional)}</td>
-        <td class="num ${sgn(c.pnl)}">${compact(c.pnl)}</td><td><button class="mini" data-bt="${esc(c.coin)}">Backtester</button></td></tr>`).join('')}
-    </tbody></table></div>
-    <h3>Dernières exécutions</h3>
-    <div class="table-wrap" style="max-height:300px"><table><thead><tr><th>Date</th><th>Actif</th><th>Action</th><th class="num">Prix</th><th class="num">Montant</th><th class="num">PnL</th></tr></thead><tbody>
-      ${fills.slice(0, 40).map((f) => `<tr><td>${dt(f.time)}</td><td>${esc(f.coin)}</td><td>${esc(f.dir)}</td>
-        <td class="num">${fmtPx(f.px)}</td><td class="num">${compact(f.notional)}</td>
-        <td class="num ${sgn(f.closedPnl)}">${f.closedPnl ? compact(f.closedPnl) : ''}</td></tr>`).join('')}
-    </tbody></table></div>`;
-  for (const b of box.querySelectorAll('[data-bt]')) b.addEventListener('click', () => backtestCoin(b.dataset.bt));
-  box.querySelector('#sm-follow-cur').addEventListener('click', () => follow({ address, platform: 'hyperliquid' }));
-  renderSimBlock(box, fills, state.accountValue);
-}
-
-async function renderPmDetail(box, address) {
-  const [pos, trades] = await Promise.all([pmPositions(address), pmTrades(address, 100)]);
-  const value = pos.reduce((a, p) => a + p.value, 0);
-  const upnl = pos.reduce((a, p) => a + p.pnl, 0);
-  box.innerHTML = `${detailHead(address, 'polymarket')}
-    <div class="stats">
-      <div><b>${compact(value)}</b><span>Valeur des positions</span></div>
-      <div><b class="${sgn(upnl)}">${compact(upnl)}</b><span>PnL latent</span></div>
-      <div><b>${pos.length}</b><span>Positions</span></div>
-      <div><b>${trades.length}</b><span>Ordres récents</span></div>
-    </div>
-    <h3>Positions ouvertes</h3>
-    <div class="table-wrap"><table><thead><tr><th>Marché</th><th>Issue</th><th class="num">Prix moyen</th><th class="num">Actuel</th><th class="num">Valeur</th><th class="num">PnL</th></tr></thead><tbody>
-      ${pos.slice(0, 40).map((p) => `<tr><td title="${esc(p.title)}">${esc(p.title?.slice(0, 60))}</td><td>${esc(p.outcome)}</td>
-        <td class="num">${num(p.avg, 3)}</td><td class="num">${num(p.cur, 3)}</td><td class="num">${compact(p.value)}</td>
-        <td class="num ${sgn(p.pnl)}">${compact(p.pnl)} (${num(p.pnlPct, 0)} %)</td></tr>`).join('')
-        || '<tr><td colspan="6" class="muted">Aucune position.</td></tr>'}
-    </tbody></table></div>
-    <h3>Derniers ordres</h3>
-    <div class="table-wrap" style="max-height:300px"><table><thead><tr><th>Date</th><th>Marché</th><th>Action</th><th class="num">Prix</th><th class="num">Montant</th></tr></thead><tbody>
-      ${trades.slice(0, 40).map((t) => `<tr><td>${dt(t.time)}</td><td title="${esc(t.title)}">${esc(t.title?.slice(0, 50))}</td>
-        <td><span class="tag ${t.side === 'BUY' ? 'long' : 'short'}">${esc(t.side)}</span> ${esc(t.outcome)}</td>
-        <td class="num">${num(t.px, 3)}</td><td class="num">${compact(t.notional)}</td></tr>`).join('')}
-    </tbody></table></div>`;
-  box.querySelector('#sm-follow-cur').addEventListener('click', () => follow({ address, platform: 'polymarket' }));
-}
-
-function initSmart() {
-  for (const b of $$('.seg button')) b.addEventListener('click', () => setPlatform(b.dataset.plat));
-  $('#sm-load').addEventListener('click', (e) => busy(e.target, loadLeaderboard));
-  $('#sm-score').addEventListener('click', (e) => busy(e.target, scoreLeaders));
-  $('#sm-copy-all').addEventListener('click', async () => {
-    const list = sm.rows.map((r) => r.address).join('\n');
-    toast(await copyText(list) ? `${sm.rows.length} adresses copiées (une par ligne)` : 'Copie impossible');
-  });
-  $('#sm-analyze').addEventListener('click', (e) => busy(e.target, () => analyze($('#sm-addr').value)));
-  $('#sm-addr').addEventListener('keydown', (e) => { if (e.key === 'Enter') analyze(e.target.value); });
-}
-
 // ================================================================= SURVEILLANCE
 
 const watch = {
@@ -867,22 +163,14 @@ function renderWatchlist() {
         <td>${w.platform === 'polymarket' ? 'Polymarket' : 'Hyperliquid'}</td>
         <td class="addr" title="${esc(w.address)}">${short(w.address)}</td>
         <td class="muted">${w.lastEvent ? dt(w.lastEvent) : '—'}</td>
-        <td><button class="mini" data-an="${i}">Analyser</button> <button class="mini" data-rm="${i}" aria-label="Retirer">✕</button></td>
+        <td><a class="mini" href="${w.platform === 'polymarket' ? `https://polymarket.com/profile/${esc(w.address)}` : `https://app.hyperliquid.xyz/explorer/address/${esc(w.address)}`}" target="_blank" rel="noopener">Explorateur ↗</a> <button class="mini" data-rm="${i}" aria-label="Retirer">✕</button></td>
       </tr>`).join('')}</tbody>`
-    : '<tbody><tr><td class="muted">Aucun portefeuille suivi. Ajoute-en depuis l\'onglet Smart money.</td></tr></tbody>';
+    : '<tbody><tr><td class="muted">Aucun portefeuille suivi. Ajoute une adresse ci-contre ou depuis le Podium.</td></tr></tbody>';
   for (const el of $$('#w-table [data-label]')) {
     el.addEventListener('change', () => { watch.wallets[+el.dataset.label].label = el.value.trim(); saveWallets(); });
   }
   for (const el of $$('#w-table [data-rm]')) {
     el.addEventListener('click', () => { watch.wallets.splice(+el.dataset.rm, 1); saveWallets(); });
-  }
-  for (const el of $$('#w-table [data-an]')) {
-    el.addEventListener('click', () => {
-      const w = watch.wallets[+el.dataset.an];
-      setPlatform(w.platform);
-      showTab('smart');
-      analyze(w.address, w.platform);
-    });
   }
 }
 
@@ -982,6 +270,13 @@ function initWatch() {
     toast('Message envoyé — vérifie Telegram');
   });
   $('#w-toggle').addEventListener('click', toggleWatch);
+  $('#w-add').addEventListener('click', () => {
+    const address = $('#w-add-addr').value.trim();
+    if (!isAddress(address)) return toast('Adresse invalide (0x + 40 caractères)');
+    follow({ address, platform: $('#w-add-plat').value, label: $('#w-add-label').value.trim() });
+    $('#w-add-addr').value = '';
+    $('#w-add-label').value = '';
+  });
   $('#w-clear').addEventListener('click', () => { watch.feed = []; $('#w-feed').innerHTML = '<li class="muted">Aucun mouvement pour l\'instant.</li>'; });
   $('#w-export').addEventListener('click', () => {
     const data = {
@@ -1022,8 +317,6 @@ function applyTheme(mode, redraw = true) {
   btn.setAttribute('aria-label', THEME_LABEL[mode]);
   btn.title = THEME_LABEL[mode];
   store.set('theme', mode);
-  // les graphiques lisent leurs couleurs au moment du rendu : on les redessine
-  if (redraw && bt.result) renderCharts(bt.result, bt.result.bench);
 }
 
 function initTheme() {
@@ -1034,15 +327,19 @@ function initTheme() {
     applyTheme(next);
     toast(THEME_LABEL[next]);
   });
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    if (store.get('theme', 'auto') === 'auto' && bt.result) renderCharts(bt.result, bt.result.bench);
-  });
 }
 
 // ================================================================= COPY-TRADING
 
-const CP_FIELDS = ['cp-enabled', 'cp-dry', 'cp-leaders', 'cp-minagree', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead', 'cp-join',
-  'cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-stops', 'cp-passes', 'cp-be'];
+const CP_FIELDS = ['cp-enabled', 'cp-leaders', 'cp-minagree', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead',
+  'cp-sizing', 'cp-maxmult'];
+
+/**
+ * Règles fixes de protection, identiques pour tous les leaders copiés : ordres réels, sans
+ * plafond par trade, TP/SL du leader, stop suiveur dès +60 pips (sans breakeven),
+ * vérification toutes les 20 s, seulement les nouveaux signaux.
+ */
+const FIXED_RULES = { dryRun: false, joinExisting: false, stopsMode: 'leader', breakevenPips: 0, trail: true, passes: 3, slPct: 0, tpPct: 0, trailing: false };
 
 function parseMarkets(text) {
   const out = {};
@@ -1076,7 +373,6 @@ function copySettings() {
   const leaders = auto.enabled ? (auto.team?.length ? auto.team.map((m) => m.address) : auto.leader ? [auto.leader] : []) : manual;
   return {
     enabled: $('#cp-enabled').checked,
-    dryRun: $('#cp-dry').checked,
     auto,
     leader: leaders[0] || '',
     leaders,
@@ -1084,18 +380,11 @@ function copySettings() {
     markets: parseMarkets($('#cp-markets').value),
     amountUsd: +$('#cp-amount').value || 0,
     maxPositions: +$('#cp-max').value || 1,
-    joinExisting: $('#cp-join').checked,
     freshMinutes: +$('#cp-fresh').value || 15,
     minLeaderNotional: +$('#cp-minlead').value || 0,
-    capUsd: cap.value,
     sizing: $('#cp-sizing').value,
     maxMult: +$('#cp-maxmult').value || 3,
-    slPct: Math.max(0, +$('#cp-sl').value || 0),
-    tpPct: Math.max(0, +$('#cp-tp').value || 0),
-    trailing: $('#cp-trailing').checked,
-    stopsMode: $('#cp-stops').value,
-    passes: Math.min(3, Math.max(1, +$('#cp-passes').value || 2)),
-    breakevenPips: Math.max(0, +$('#cp-be').value || 0),
+    ...FIXED_RULES,
   };
 }
 
@@ -1104,61 +393,12 @@ function syncSizingUI() {
   $('#cp-maxmult-wrap').hidden = !conv;
   const a = +$('#cp-amount').value || 0;
   const m = +$('#cp-maxmult').value || 3;
-  const sl = +$('#cp-sl').value || 0;
-  const tp = +$('#cp-tp').value || 0;
   const sizing = $('#cp-sizing').value;
-  const parts = [sizing === 'proportional'
-    ? `Même lot que le leader, à l'échelle de ton capital : s'il engage 6 % de son compte, la position copiée vaut 6 % de ton capital Capital.com (jamais plus de ${Number(cap.value).toLocaleString('fr-FR')} $ par trade ; ${a} $ si le capital est illisible).`
+  $('#cp-sizing-hint').textContent = sizing === 'proportional'
+    ? `Même lot que le leader, à l'échelle de ton capital : s'il engage 6 % de son compte, la position copiée vaut 6 % de ton capital Capital.com (${a} $ si le capital est illisible).`
     : conv
-      ? `Le leader engage 10 % de son compte → ${a} $ ; 20 % → ${Math.min(a * 2, a * m)} $ ; jusqu'à ${a * m} $ (×${m}), jamais moins de ${a / 4} $, toujours sous le plafond.`
-      : `${a} $ par trade, quelle que soit la taille de la position du leader.`];
-  const be = +$('#cp-be').value || 0;
-  const mode = $('#cp-stops').value;
-  if (mode === 'leader') {
-    parts.push('Chaque position copiée reprend le take-profit et le stop-loss posés par le leader (même distance au prix), et ils sont réalignés s\'il les déplace.'
-      + (sl || tp ? ` Si le leader n'en a pas : ${[sl && `stop à ${sl} %`, tp && `objectif à +${tp} %`].filter(Boolean).join(', ')}.` : ' Si le leader n\'en a pas, la sortie suit sa clôture.'));
-  } else if (mode === 'fixed') {
-    parts.push(sl ? `Stop ${$('#cp-trailing').checked ? 'suiveur ' : ''}à ${sl} % de l'entrée.` : 'Aucun stop-loss : la sortie dépend uniquement du leader.');
-    if (tp) parts.push(`Objectif à +${tp} %.`);
-  } else parts.push('Aucun TP/SL : la position est fermée quand le leader clôture.');
-  if (be > 0) parts.push(`Breakeven : dès ${be} pips de gain, le stop passe au prix d'entrée et n'est plus jamais relâché (1 pip = 0,0001 sous 10, 0,01 de 10 à 1 000, 1 au-delà : ${be} pips = ${be} $ sur BTC ou l'or, ${(be / 100).toFixed(2)} $ sur une action à 150 $, ${be} pips sur EUR/USD).`);
-  parts.push('Une position n\'est fermée que si le leader clôture vraiment (ou se retourne), jamais à cause d\'une lecture manquée.');
-  $('#cp-sizing-hint').textContent = parts.join(' ');
-  $('#cp-trailing').disabled = !sl || mode === 'none';
-  for (const id of ['#cp-sl', '#cp-tp']) $(id).disabled = mode === 'none';
-}
-
-// ---------------------------------------------------- plafond par trade
-
-const CAPS = [100, 500, 1000, 5000, 10000, 25000, 50000, 100000];
-const cap = { value: 100000 };
-
-function renderCap() {
-  $('#cp-cap').innerHTML = CAPS.map((v) => `<button type="button" class="chip ${v === cap.value ? 'on' : ''}" role="radio"
-    aria-checked="${v === cap.value}" data-cap="${v}">${v.toLocaleString('fr-FR')} $</button>`).join('');
-  const amount = +$('#cp-amount').value || 0;
-  const over = amount > cap.value;
-  $('#cp-amount').max = cap.value;
-  $('#cp-amount').classList.toggle('invalid', over);
-  const msg = $('#cp-cap-msg');
-  msg.classList.toggle('err', over);
-  msg.textContent = over
-    ? `Montant de ${amount.toLocaleString('fr-FR')} $ au-dessus du plafond : le serveur refusera les ordres. Baisse le montant ou choisis un plafond plus haut.`
-    : `Aucun ordre au-dessus de ${cap.value.toLocaleString('fr-FR')} $. Maximum absolu du serveur : 100 000 $.`;
-}
-
-function initCap() {
-  const saved = +store.get('copy', {})?.capUsd;
-  cap.value = CAPS.includes(saved) ? saved : 100000;
-  $('#cp-cap').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-cap]');
-    if (!b) return;
-    cap.value = +b.dataset.cap;
-    saveCopy();
-    renderCap();
-  });
-  $('#cp-amount').addEventListener('input', renderCap);
-  renderCap();
+      ? `Le leader engage 10 % de son compte → ${a} $ ; 20 % → ${Math.min(a * 2, a * m)} $ ; jusqu'à ${a * m} $ (×${m}), jamais moins de ${a / 4} $.`
+      : `${a} $ par trade, quelle que soit la taille de la position du leader.`;
 }
 
 function renderCopyConfig() {
@@ -1281,7 +521,7 @@ function saveCopy() {
 
 async function serverCall(path, body) {
   const secret = $('#cp-secret').value.trim();
-  if (!secret) throw new Error('Colle d\'abord ton CRON_SECRET dans « Lancer le copy-trading ».');
+  if (!secret) { openSettings(); throw new Error('Ajoute ton CRON_SECRET dans Connexions ⚙ (en haut à droite).'); }
   store.set('cronSecret', secret);
   const init = { headers: { Authorization: `Bearer ${secret}` } };
   if (body) {
@@ -1330,16 +570,15 @@ async function checkStatus() {
 
 const MODE_LABEL = { simulation: '🧪 SIMULATION', 'démo': '🎓 DÉMO', 'réel': '💶 RÉEL' };
 
-/** Mode qu'aura l'exécution : dépend de la case simulation et de CAPITAL_ENV sur Vercel. */
+/** Mode qu'aura l'exécution : compte démo ou réel selon CAPITAL_ENV sur Vercel. */
 function launchMode(settings, status) {
-  if (settings.dryRun) return 'simulation';
   return status?.env === 'live' ? 'réel' : 'démo';
 }
 
 function renderMode(status) {
   const m = launchMode(copySettings(), status);
   const pill = $('#cp-mode');
-  pill.textContent = status ? `Mode : ${MODE_LABEL[m]}` : (copySettings().dryRun ? `Mode : ${MODE_LABEL.simulation}` : 'Mode : démo ou réel');
+  pill.textContent = status ? `Mode : ${MODE_LABEL[m]}` : 'Mode : ordres réels';
   pill.className = `pill ${m === 'réel' ? 'live' : m === 'démo' ? 'ok' : ''}`;
 }
 
@@ -1350,9 +589,7 @@ function configDiff(mine, server) {
   if (!server.enabled) out.push('le copy-trading est désactivé dans TL_CONFIG');
   const norm = (l) => (l || []).map((a) => a.toLowerCase()).sort().join();
   if (norm(server.leaders?.length ? server.leaders : [server.leader].filter(Boolean)) !== norm(mine.leaders)) out.push('liste de leaders différente');
-  if (server.dryRun !== mine.dryRun) out.push(server.dryRun ? 'TL_CONFIG est en simulation' : 'TL_CONFIG n\'est pas en simulation');
   if (+server.amountUsd !== mine.amountUsd) out.push(`montant ${server.amountUsd} $ sur le serveur`);
-  if ((+server.capUsd || 100000) !== mine.capUsd) out.push(`plafond ${server.capUsd || 100000} $ sur le serveur`);
   if (+server.maxPositions !== mine.maxPositions) out.push(`positions max. ${server.maxPositions} sur le serveur`);
   const a = JSON.stringify(Object.entries(server.markets || {}).sort());
   const b = JSON.stringify(Object.entries(mine.markets).sort());
@@ -1368,7 +605,6 @@ async function launchCopy() {
   const out = $('#cp-out');
   const settings = copySettings();
   if (!settings.leaders.length) { out.innerHTML = outCard('Réglage manquant', settings.auto.enabled ? '<p>Le pilote automatique n\'a pas encore choisi de trader : appuie sur « Rechercher le meilleur trader maintenant ».</p>' : '<p>Ajoute au moins un portefeuille leader (Hyperliquid).</p>', 'bad'); return; }
-  if (settings.amountUsd > settings.capUsd) { out.innerHTML = outCard('Montant trop élevé', `<p>${settings.amountUsd} $ par trade dépasse le plafond choisi de ${settings.capUsd} $.</p>`, 'bad'); return; }
   if (!Object.keys(settings.markets).length) { out.innerHTML = outCard('Réglage manquant', '<p>Ajoute au moins un marché copié (ou utilise « Détecter tous les marchés compatibles »).</p>', 'bad'); return; }
   out.innerHTML = '<div class="skeleton"></div>';
   try {
@@ -1377,7 +613,7 @@ async function launchCopy() {
     if (!status.configured) throw new Error('Identifiants Capital.com absents sur Vercel (CAPITAL_API_KEY, CAPITAL_IDENTIFIER, CAPITAL_PASSWORD).');
     if (status.error) throw new Error(`Capital.com : ${status.error}`);
     const mode = launchMode(settings, status);
-    const copy = { ...settings, enabled: true, joinExisting: $('#cp-launch-join').checked || settings.joinExisting };
+    const copy = { ...settings, enabled: true };
 
     // 1) aperçu : aucun ordre envoyé
     const preview = await serverCall('api/cron', { copy, execute: false });
@@ -1451,72 +687,6 @@ function simOptions(leaderAccount, onlyMine = true) {
     leaderAccount,
     markets: onlyMine && keys.length ? new Set(keys) : null,
   };
-}
-
-const scoreBadge = (sc) => (sc.score === null ? '<span class="score">—</span>'
-  : `<span class="score ${sc.score >= 65 ? 'hi' : sc.score >= 45 ? 'mid' : 'lo'}" title="${esc(sc.verdict)}">${sc.score}</span>`);
-
-function simHtml(sim) {
-  const sc = copyScore(sim);
-  const days = sim.from ? Math.max(1, Math.round((sim.to - sim.from) / 864e5)) : 0;
-  return `<h3>Si tu l'avais copié ${scoreBadge(sc)} <span class="muted" style="font-weight:400">${esc(sc.verdict)}</span></h3>
-    <div class="stats">
-      <div><b class="${sgn(sim.pnl)}">${usd(sim.pnl)}</b><span>Ton résultat copié</span></div>
-      <div><b>${sim.n}</b><span>Trades copiés</span></div>
-      <div><b>${pct(sim.winRate, 0)}</b><span>Gagnants</span></div>
-      <div><b>${sim.profitFactor === Infinity ? '∞' : num(sim.profitFactor)}</b><span>Profit factor</span></div>
-      <div><b class="neg">${usd(sim.maxDD)}</b><span>Pire baisse</span></div>
-      <div><b class="neg">${usd(-sim.fees)}</b><span>Coûts estimés</span></div>
-    </div>
-    <p class="hint">Sur ${days} jour(s) d'historique, ${usd(sim.avgAmount)} en moyenne par trade, retard et coûts Capital.com inclus.
-      ${sim.open ? `${sim.open} position(s) encore ouverte(s), non comptée(s).` : ''}</p>
-    ${sim.byCoin.length ? `<div class="table-wrap"><table><thead><tr><th>Actif</th><th class="num">Trades</th><th class="num">Gagnants</th><th class="num">Résultat copié</th></tr></thead><tbody>
-      ${sim.byCoin.slice(0, 10).map((c) => `<tr><td><b>${esc(c.coin)}</b></td><td class="num">${c.n}</td><td class="num">${pct(c.wins / c.n, 0)}</td>
-        <td class="num ${sgn(c.pnl)}">${usd(c.pnl)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
-}
-
-/** Bloc « Si tu l'avais copié » de l'analyse d'un portefeuille Hyperliquid. */
-function renderSimBlock(box, fills, leaderAccount) {
-  const el = box.querySelector('#sm-sim');
-  if (!el) return;
-  const hasMk = Object.keys(copySettings().markets).length > 0;
-  const onlyMine = store.get('simOnlyMine', true) && hasMk;
-  const c = simCosts();
-  const sim = simulateCopy(fills, simOptions(leaderAccount, onlyMine));
-  el.innerHTML = `${simHtml(sim)}
-    <label class="check"><input type="checkbox" id="sim-only" ${onlyMine ? 'checked' : ''} ${hasMk ? '' : 'disabled'}>
-      Seulement mes marchés associés${hasMk ? '' : ' (aucun marché associé pour l\'instant)'}</label>
-    <div class="sim-costs">
-      <label>Spread (bps) <input type="number" id="sim-spread" value="${c.spreadBps}" min="0" step="1"></label>
-      <label>Retard (bps) <input type="number" id="sim-delay" value="${c.delayBps}" min="0" step="1"></label>
-      <label>Frais de nuit (%/an) <input type="number" id="sim-fin" value="${c.financingApr}" min="0" step="1"></label>
-    </div>
-    <p class="hint">Montant et taille repris des réglages du copy-trading. Un trade = le leader passe d'à plat à une position, jusqu'à sa clôture ou son retournement.</p>`;
-  const rerun = () => {
-    store.set('simCosts', { spreadBps: +el.querySelector('#sim-spread').value || 0, delayBps: +el.querySelector('#sim-delay').value || 0, financingApr: +el.querySelector('#sim-fin').value || 0 });
-    store.set('simOnlyMine', el.querySelector('#sim-only').checked);
-    renderSimBlock(box, fills, leaderAccount);
-  };
-  for (const i of el.querySelectorAll('input')) i.addEventListener('change', rerun);
-}
-
-async function scoreLeaders() {
-  const rows = sm.rows.slice(0, 20);
-  const st = '#sm-score-status';
-  for (let i = 0; i < rows.length; i++) {
-    setStatus(st, `Simulation de la copie… ${i + 1} / ${rows.length}`);
-    try {
-      const fills = await hlFills(rows[i].address);
-      const sim = simulateCopy(fills, simOptions(rows[i].accountValue, false));
-      rows[i].copy = { ...copyScore(sim), pnl: sim.pnl, n: sim.n };
-    } catch {
-      rows[i].copy = { score: null, verdict: 'Historique indisponible', pnl: 0, n: 0 };
-    }
-  }
-  sm.rows.sort((a, b) => (b.copy?.score ?? -1) - (a.copy?.score ?? -1));
-  renderHlTable($('#sm-window').value);
-  const good = rows.filter((r) => r.copy?.score >= 65).length;
-  setStatus(st, `${good} portefeuille(s) sur ${rows.length} restent de bons candidats une fois copiés (retard et coûts inclus). Classement mis à jour.`);
 }
 
 // ---------------------------------------------------- journal de performance
@@ -1621,8 +791,6 @@ async function diagnose() {
   add('ok', `${settings.leaders.length} leader(s) copié(s)${settings.minAgree > 1 ? `, accord minimum : ${settings.minAgree}` : ''}.`);
   const nMk = Object.keys(settings.markets).length;
   add(nMk ? 'ok' : 'bad', `${nMk} marché(s) associé(s).`, nMk ? '' : 'Utilise « Détecter tous les marchés compatibles » puis coche des marchés.');
-  if (settings.dryRun) add('bad', 'Mode simulation coché : aucun ordre n\'est jamais envoyé.', 'Décoche « Mode simulation », puis clique à nouveau sur « Activer le fonctionnement 24h/24 ».');
-  if (settings.amountUsd > settings.capUsd) add('bad', `Montant (${settings.amountUsd} $) au-dessus du plafond choisi (${settings.capUsd} $).`, 'Baisse le montant ou choisis un plafond plus haut.');
 
   // 2. serveur et Capital.com
   let status;
@@ -1676,7 +844,7 @@ async function diagnose() {
     store.set('idleLeaders', [...idleLeaders]);
     renderCopyConfig();
     all.sort((x, y) => y.time - x.time);
-    if (!all.length) add('bad', 'Aucun de tes leaders n\'a tradé depuis 7 jours : il n\'y a rien à copier.', 'Choisis des portefeuilles plus actifs dans Smart money.');
+    if (!all.length) add('bad', 'Aucun de tes leaders n\'a tradé depuis 7 jours : il n\'y a rien à copier.', 'Choisis des portefeuilles plus actifs dans le Podium.');
     else {
       add('ok', `Leaders actifs : ${all.length} exécutions sur 7 jours, dernière ${fmtAgo(all[0].time)} (${esc(leaderName(all[0].leader))}).`);
       if (idle.length) add('warn', `${idle.length} leader(s) sans aucun trade depuis 7 jours.`, `${esc(idle.slice(0, 8).join(', '))}. Pour les retirer : « Sélectionner les inactifs » puis « Supprimer la sélection » dans les réglages.`);
@@ -1743,14 +911,87 @@ function bgConfig() {
       wallets: $('#bg-alerts').checked ? watch.wallets.map(({ address, platform, label }) => ({ address, platform, label })) : [],
     },
     copy: { ...copySettings(), enabled: $('#bg-copy').checked },
+    notify: notifySettings(),
   };
+}
+
+// ================================================================= CONNEXIONS ET TELEGRAM
+
+/** Préférences des alertes Telegram du serveur (+ bot de secours si Vercel n'en a pas). */
+function notifySettings() {
+  const token = $('#w-tg-token').value.trim();
+  const chat = $('#w-tg-chat').value.trim();
+  return {
+    leaders: $('#tg-leaders').checked,
+    signals: $('#tg-signals').checked,
+    closes: $('#tg-closes').checked,
+    ...(token && chat ? { tg: { token, chat } } : {}),
+  };
+}
+
+function openSettings() {
+  const d = $('#settings');
+  if (!d || d.open) return;
+  if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', '');
+}
+
+/** Pastille « connexion » : les clés ne sont plus affichées dans les pages, seulement leur état. */
+function updateConn() {
+  const secret = $('#cp-secret').value.trim();
+  const key = $('#bg-key').value.trim();
+  const tg = $('#w-tg-token').value.trim() && $('#w-tg-chat').value.trim();
+  const ok = Boolean(secret && key);
+  const el = $('#conn-state');
+  if (el) el.className = `conn-dot ${ok ? 'ok' : 'warn'}`;
+  const txt = $('#conn-text');
+  if (txt) txt.textContent = ok ? `Serveur connecté · clés enregistrées${tg ? ' · Telegram prêt' : ''}` : 'Clés du serveur manquantes : ouvre Connexions';
+  const dot = $('#settings-dot');
+  if (dot) dot.hidden = ok;
+  const det = $('#conn-detail');
+  if (det) det.innerHTML = [secret ? '✓ CRON_SECRET' : '✗ CRON_SECRET', key ? '✓ clé cron-job.org' : '✗ clé cron-job.org', $('#bg-bypass').value.trim() ? '✓ contournement Vercel' : '· contournement Vercel (facultatif)'].join(' &nbsp; ');
+}
+
+function initSettings() {
+  const d = $('#settings');
+  const n = store.get('notify', {});
+  for (const k of ['leaders', 'signals', 'closes']) {
+    const el = $(`#tg-${k}`);
+    el.checked = n[k] !== false;
+    el.addEventListener('change', () => {
+      store.set('notify', { leaders: $('#tg-leaders').checked, signals: $('#tg-signals').checked, closes: $('#tg-closes').checked });
+      if (typeof markBgDirty === 'function') markBgDirty();
+    });
+  }
+  $('#settings-open').addEventListener('click', openSettings);
+  document.addEventListener('click', (e) => { if (e.target.closest('[data-open-settings]')) openSettings(); });
+  for (const id of ['#cp-secret', '#bg-key', '#bg-bypass', '#w-tg-token', '#w-tg-chat']) {
+    $(id).addEventListener('input', updateConn);
+    $(id).addEventListener('change', () => {
+      store.set('cronSecret', $('#cp-secret').value.trim());
+      store.set('bgKey', $('#bg-key').value.trim());
+      store.set('bgBypass', $('#bg-bypass').value.trim());
+      if (id.startsWith('#w-tg') && typeof markBgDirty === 'function') markBgDirty();
+    });
+  }
+  // clic sur le fond : fermeture
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  d.addEventListener('close', () => { updateConn(); if (typeof renderHome === 'function') renderHome(); });
+  $('#tg-server-test').addEventListener('click', (e) => busy(e.target, async () => {
+    const out = $('#tg-out');
+    try {
+      const j = await serverCall('api/scheduler', { action: 'telegram', notify: notifySettings() });
+      out.textContent = j.sent ? `✓ Message envoyé par le serveur (bot ${j.source === 'vercel' ? 'des variables Vercel' : 'de ces réglages'}). Vérifie Telegram.` : `✗ ${j.error || 'Telegram non configuré'}`;
+      out.className = `hint ${j.sent ? 'ok-text' : 'err'}`;
+    } catch (err) { out.textContent = `✗ ${err.message}`; out.className = 'hint err'; }
+  }));
+  updateConn();
 }
 
 async function bgCall(action, extra = {}) {
   const secret = $('#cp-secret').value.trim();
   const key = $('#bg-key').value.trim();
-  if (!secret) throw new Error('Colle d\'abord ton CRON_SECRET dans « Lancer le copy-trading ».');
-  if (!key) throw new Error('Colle ta clé API cron-job.org (cron-job.org → Settings → API).');
+  if (!secret) { openSettings(); throw new Error('Ajoute ton CRON_SECRET dans Connexions ⚙ (en haut à droite).'); }
+  if (!key) { openSettings(); throw new Error('Ajoute ta clé API cron-job.org dans Connexions ⚙ (cron-job.org → Settings → API).'); }
   store.set('cronSecret', secret);
   store.set('bgKey', key);
   const r = await fetch('api/scheduler', {
@@ -1772,9 +1013,9 @@ function setBgState(text, tone = '') {
 
 function bgWarnings(r) {
   const w = [];
-  if (r.mode === 'simulation') w.push('Le copy-trading est en <b>simulation</b> : aucun ordre ne sera passé. Décoche « Mode simulation » dans les réglages, puis clique à nouveau sur « Activer ».');
+  if (r.mode === 'simulation') w.push('Le copy-trading est en <b>simulation</b> : aucun ordre ne sera passé. Clique à nouveau sur « Activer le fonctionnement 24h/24 » pour passer aux ordres réels.');
   if ((r.mode === 'démo' || r.mode === 'réel') && r.env !== 'live') w.push('Les ordres partiront sur le compte <b>DÉMO</b>. Pour le compte réel : Vercel → Settings → Environment Variables → <code>CAPITAL_ENV</code> = <code>live</code>, puis <b>Redeploy</b>.');
-  if (!r.telegram) w.push('Telegram n\'est pas configuré : tu ne recevras ni les alertes ni la notification des trades copiés.');
+  if (!r.telegram) w.push('Telegram n\'est pas configuré : ajoute ton bot dans <b>Connexions ⚙</b> (en haut à droite), puis clique à nouveau sur « Activer » pour être prévenu des leaders et des signaux copiés.');
   if (r.mode === 'désactivé' && !r.wallets) w.push('Ni copy-trading ni portefeuille surveillé : la tâche ne fera rien.');
   return w;
 }
@@ -1785,11 +1026,10 @@ async function setupBg({ silent = false } = {}) {
   if (cfg.copy.enabled) {
     if (!cfg.copy.leaders.length && !cfg.copy.auto?.enabled) throw new Error('Ajoute au moins un portefeuille leader dans les réglages.');
     if (!Object.keys(cfg.copy.markets).length) throw new Error('Ajoute au moins un marché copié.');
-    if (cfg.copy.amountUsd > cfg.copy.capUsd) throw new Error(`${cfg.copy.amountUsd} $ par trade dépasse le plafond choisi de ${cfg.copy.capUsd} $.`);
   }
-  if (!silent && cfg.copy.enabled && !cfg.copy.dryRun && !confirm(
+  if (!silent && cfg.copy.enabled && !confirm(
     `Le serveur va copier AUTOMATIQUEMENT, chaque minute, les trades de tes leaders sur ton compte Capital.com `
-    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.leaders.length} leader(s), ${cfg.copy.amountUsd} $ par trade (plafond ${cfg.copy.capUsd} $), ${cfg.copy.maxPositions} position(s) max., `
+    + `(compte RÉEL si CAPITAL_ENV=live sur Vercel), ${cfg.copy.leaders.length} leader(s), lot proportionnel sans plafond, TP/SL du leader, stop suiveur dès +60 pips, vérification toutes les 20 s, ${cfg.copy.maxPositions} position(s) max., `
     + `${Object.keys(cfg.copy.markets).length} marché(s), même téléphone éteint.\n\nActiver ?`)) return null;
   if (!silent) out.innerHTML = '<div class="skeleton"></div>';
   const r = await bgCall('setup', { config: cfg, bypass: $('#bg-bypass').value.trim() });
@@ -1854,7 +1094,7 @@ function runReport(rep) {
   const p = [];
   if (rep.error) p.push(`<p class="neg">⚠️ ${esc(rep.error)}</p>`);
   if (rep.status === 'désactivé') p.push('<p class="neg">Le copy-trading est <b>désactivé</b> dans la tâche : coche « Copy-trading automatique sur Capital.com », puis réactive.</p>');
-  if (rep.mode === 'simulation') p.push('<p class="neg">La tâche tourne en <b>simulation</b> : aucun ordre n\'est envoyé. Décoche « Mode simulation », puis réactive.</p>');
+  if (rep.mode === 'simulation') p.push('<p class="neg">La tâche tourne en <b>simulation</b> : aucun ordre n\'est envoyé. Clique sur « Activer le fonctionnement 24h/24 ».</p>');
   if (rep.mode === 'démo') p.push('<p class="neg">Les ordres partent sur le compte <b>DÉMO</b> : mets <code>CAPITAL_ENV</code> = <code>live</code> sur Vercel, puis Redeploy.</p>');
   if (rep.leaders) {
     p.push(`<div class="pills"><span class="pill ${rep.mode === 'réel' ? 'live' : ''}">${esc(rep.mode || '—')}</span>
@@ -1863,7 +1103,7 @@ function runReport(rep) {
       <span class="pill">${rep.mine} position(s) chez toi</span>
       <span class="pill ${rep.opened ? 'ok' : ''}">${rep.opened} ouverte(s)</span><span class="pill">${rep.closed} fermée(s)</span>
       ${rep.stops ? `<span class="pill">${rep.stops} TP/SL alignés</span>` : ''}
-      <span class="pill">${rep.passes} vérification(s) · ${esc((rep.ms || []).map((x) => `${Math.round(x / 1000)} s`).join(', '))}</span></div>`);
+      <span class="pill">${rep.passes} vérification(s) · ${esc([...(rep.ms || []).map((x) => `${Math.round(x / 1000)} s`), ...(rep.background === 2 ? ['20 s', '40 s'] : rep.background === 1 ? ['30 s'] : [])].join(', '))}${rep.background ? ' (arrière-plan)' : ''}</span></div>`);
   }
   for (const e of rep.leaderErrors || []) p.push(`<p class="neg">Hyperliquid : ${esc(e)}</p>`);
   for (const f of rep.failed || []) p.push(`<p class="neg">Ordre refusé : ${esc(f)}</p>`);
@@ -1948,7 +1188,7 @@ async function syncFromServer() {
         store.set('wallets', watch.wallets);
         renderWatchlist();
       }
-      renderCap(); syncSizingUI(); renderMode(); renderMatches(); renderCopyConfig();
+      syncSizingUI(); renderMode(); renderMatches(); renderCopyConfig();
     } finally { bg.restoring = false; }
   }
   const modeTxt = { simulation: 'simulation', 'démo': 'compte démo', 'réel': r.env === 'live' ? 'compte RÉEL' : 'compte démo', 'désactivé': 'copy-trading désactivé' }[r.mode] || r.mode;
@@ -2045,7 +1285,6 @@ async function searchMarkets() {
 /** Remplit le formulaire du copy-trading avec des réglages (locaux ou ceux de la tâche). */
 function applyCopySettings(saved) {
   $('#cp-enabled').checked = !!saved.enabled;
-  $('#cp-dry').checked = saved.dryRun !== false;
   $('#cp-leaders').value = (saved.leaders?.length ? saved.leaders : [saved.leader].filter(Boolean)).join('\n');
   if (saved.minAgree) $('#cp-minagree').value = saved.minAgree;
   if (saved.markets && Object.keys(saved.markets).length) {
@@ -2054,14 +1293,8 @@ function applyCopySettings(saved) {
   for (const [id, k] of [['cp-amount', 'amountUsd'], ['cp-max', 'maxPositions'], ['cp-fresh', 'freshMinutes'], ['cp-minlead', 'minLeaderNotional']]) {
     if (saved[k] !== undefined) $(`#${id}`).value = saved[k];
   }
-  $('#cp-join').checked = !!saved.joinExisting;
   if (saved.sizing) $('#cp-sizing').value = saved.sizing;
-  if (saved.breakevenPips !== undefined) $('#cp-be').value = saved.breakevenPips;
-  for (const [id, k] of [['cp-maxmult', 'maxMult'], ['cp-sl', 'slPct'], ['cp-tp', 'tpPct']]) if (saved[k] !== undefined) $(`#${id}`).value = saved[k];
-  $('#cp-trailing').checked = !!saved.trailing;
-  if (saved.stopsMode) $('#cp-stops').value = saved.stopsMode;
-  if (saved.passes) $('#cp-passes').value = String(saved.passes);
-  if (CAPS.includes(+saved.capUsd)) cap.value = +saved.capUsd;
+  if (saved.maxMult !== undefined) $('#cp-maxmult').value = saved.maxMult;
   // pilote automatique : activé par défaut ; l'état (trader choisi) vient du serveur
   $('#cp-auto').checked = saved.auto ? saved.auto.enabled !== false : true;
   if (saved.auto?.minAccount !== undefined) $('#cp-auto-min').value = saved.auto.minAccount;
@@ -2074,8 +1307,6 @@ function applyCopySettings(saved) {
     $('#cp-auto-min').value = 100000;
     $('#cp-auto-idle').value = 24;
     $('#cp-sizing').value = 'proportional';
-    $('#cp-stops').value = 'leader';
-    $('#cp-be').value = 30;
   }
   if (typeof syncSizingUI === 'function') syncSizingUI();
   if (saved.auto && (saved.auto.leader || saved.auto.history?.length)) store.set('autoState', pickAutoState(saved.auto));
@@ -2086,15 +1317,8 @@ function initCopy() {
   const saved = store.get('copy', null);
   if (saved) applyCopySettings(saved);
   $('#cp-secret').value = store.get('cronSecret', '');
-  initCap();
   for (const id of CP_FIELDS) for (const ev of ['input', 'change']) $(`#${id}`).addEventListener(ev, saveCopy);
   initAutoPilot();
-  $('#cp-dry').addEventListener('change', (e) => {
-    if (!e.target.checked && !confirm('Désactiver la simulation : le serveur enverra de vrais ordres sur Capital.com (compte démo, ou réel si CAPITAL_ENV=live). Continuer ?')) {
-      e.target.checked = true;
-    }
-    saveCopy();
-  });
   $('#cp-copy').addEventListener('click', async () => {
     renderCopyConfig();
     try { await navigator.clipboard.writeText($('#cp-config').value); toast('TL_CONFIG copié'); } catch { $('#cp-config').select(); toast('Sélectionné : copie-le manuellement'); }
@@ -2107,10 +1331,8 @@ function initCopy() {
     try { await navigator.clipboard.writeText(key); toast('Clé générée et copiée : colle-la dans CRON_SECRET'); } catch { toast('Clé générée dans le champ « Vérifier »'); }
   });
   $('#cp-status').addEventListener('click', (e) => busy(e.target, checkStatus));
-  for (const id of ['cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-amount', 'cp-stops', 'cp-be']) $(`#${id}`).addEventListener('input', syncSizingUI);
-  for (const id of ['cp-stops', 'cp-passes']) $(`#${id}`).addEventListener('change', () => { saveCopy(); syncSizingUI(); });
+  for (const id of ['cp-sizing', 'cp-maxmult', 'cp-amount']) $(`#${id}`).addEventListener('input', syncSizingUI);
   $('#cp-sizing').addEventListener('change', () => { syncSizingUI(); saveCopy(); });
-  $('#cp-trailing').addEventListener('change', saveCopy);
   syncSizingUI();
   $('#jr-load').addEventListener('click', (e) => busy(e.target, loadJournal));
   $('#cp-add-all').addEventListener('click', () => {
@@ -2150,7 +1372,6 @@ function initCopy() {
   $('#cp-markets').addEventListener('change', renderMatches);
   $('#cp-search-go').addEventListener('click', (e) => busy(e.target, searchMarkets));
   $('#cp-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') busy($('#cp-search-go'), searchMarkets); });
-  $('#cp-dry').addEventListener('change', () => renderMode());
   renderCopyConfig();
   renderMatches();
   renderMode();
@@ -2377,23 +1598,81 @@ function renderPodium(j) {
   const top = rows.slice(0, 3);
   const order = [top[1], top[0], top[2]].filter(Boolean); // 2 · 1 · 3
   $('#pd-stage').innerHTML = top.length ? order.map((r) => `
-    <article class="pd-step p${r.rank}${isCur(r.address) ? ' current' : ''}">
-      <div class="pd-medal" aria-label="Rang ${r.rank}">${r.rank}</div>
+    <article class="pd-step p${r.rank}${isCur(r.address) ? ' current' : ''}" tabindex="0" role="button" data-rank="${r.rank}"
+      aria-label="${r.rank === 1 ? 'Première' : r.rank === 2 ? 'Deuxième' : 'Troisième'} place : ${esc(r.name || short(r.address))}">
+      ${r.rank === 1 ? '<span class="pd-crown" aria-hidden="true">♛</span>' : ''}
+      <div class="pd-medal" aria-hidden="true"><span>${r.rank}</span></div>
       ${isCur(r.address) ? '<span class="pd-badge">Copié</span>' : ''}
       <div class="pd-name">${addrCell(r.address, r.name)}</div>
-      <div class="pd-score"><b class="pos">${compact(r.score)}</b><span>${per === 'allTime' ? 'gains depuis le début' : 'gain moyen / jour'}</span></div>
+      <div class="pd-score"><b class="pos" data-count="${r.score}">${compact(r.score)}</b><span>${per === 'allTime' ? 'gains depuis le début' : 'gain moyen / jour'}</span></div>
       <dl class="pd-kpis">
         <div><dt>Gains ${per === 'avg' ? 'semaine' : PERIOD_LABEL[per]}</dt><dd class="${sgn(pnlOf(r))}">${compact(pnlOf(r))}</dd></div>
         <div><dt>ROI</dt><dd class="${sgn(roiOf(r))}">${pct(roiOf(r))}</dd></div>
         <div><dt>Compte</dt><dd>${compact(r.accountValue)}</dd></div>
       </dl>
-      <div class="pd-base" aria-hidden="true"></div>
-    </article>`).join('') : '<p class="muted">Aucun trader ne correspond à ces critères.</p>';
+      <div class="pd-base" aria-hidden="true"><span class="pd-base-no">${r.rank}</span></div>
+    </article>`).join('') + '<div class="pd-floor" aria-hidden="true"></div>' : '<p class="muted">Aucun trader ne correspond à ces critères.</p>';
+  animatePodiumIn();
   $('#pd-table').innerHTML = rows.length > 3 ? `<thead><tr><th>#</th><th>Trader</th><th>Gain moyen / jour</th><th>Jour</th><th>Semaine</th><th>Mois</th><th>Compte</th></tr></thead><tbody>
     ${rows.slice(3).map((r) => `<tr${isCur(r.address) ? ' class="current"' : ''}><td class="muted">${r.rank}</td><td>${addrCell(r.address, r.name)}</td>
       <td class="pos">${compact(r.score)}</td><td class="${sgn(r.perf.day?.pnl)}">${compact(r.perf.day?.pnl)}</td>
       <td class="${sgn(r.perf.week?.pnl)}">${compact(r.perf.week?.pnl)}</td><td class="${sgn(r.perf.month?.pnl)}">${compact(r.perf.month?.pnl)}</td>
       <td>${compact(r.accountValue)}</td></tr>`).join('')}</tbody>` : '';
+}
+
+// ---- animations du podium : montée 3 → 2 → 1, compteurs, célébration au toucher selon la place
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function animatePodiumIn() {
+  const stage = $('#pd-stage');
+  stage.classList.remove('in'); void stage.offsetWidth; stage.classList.add('in');
+  if (reduceMotion()) return;
+  for (const b of stage.querySelectorAll('[data-count]')) {
+    const target = +b.dataset.count;
+    if (!Number.isFinite(target)) continue;
+    const delay = b.closest('.p1') ? 900 : b.closest('.p2') ? 600 : 300;
+    const t0 = performance.now() + delay;
+    const step = (now) => {
+      const k = Math.min(1, Math.max(0, (now - t0) / 900));
+      b.textContent = compact(target * (1 - (1 - k) ** 3));
+      if (k < 1) requestAnimationFrame(step); else b.textContent = compact(target);
+    };
+    requestAnimationFrame(step);
+  }
+}
+
+/** Célébration d'une marche : or = explosion de confettis et faisceau, argent = étincelles, bronze = braises. */
+function celebrate(stepEl) {
+  const rank = +stepEl.dataset.rank;
+  const stage = $('#pd-stage');
+  for (const x of stage.querySelectorAll('.pd-step')) x.classList.toggle('dim', x !== stepEl);
+  stepEl.classList.remove('party', 'party-1', 'party-2', 'party-3'); void stepEl.offsetWidth;
+  stepEl.classList.add('party', `party-${rank}`);
+  clearTimeout(stage._t);
+  stage._t = setTimeout(() => { for (const x of stage.querySelectorAll('.pd-step')) x.classList.remove('dim'); }, 2600);
+  if (reduceMotion()) return;
+  const conf = {
+    1: { n: 42, colors: ['#ffd447', '#f5b301', '#fff3b0', '#00e5ff', '#ff3df2'], dist: 190, size: 9 },
+    2: { n: 24, colors: ['#eef2f8', '#b8c4d9', '#8fa3c2', '#00e5ff'], dist: 140, size: 7 },
+    3: { n: 14, colors: ['#f0b27a', '#d08a4a', '#ff7a3d'], dist: 100, size: 6 },
+  }[rank] || { n: 10, colors: ['#00e5ff'], dist: 90, size: 6 };
+  const box = document.createElement('div');
+  box.className = 'pd-burst';
+  for (let i = 0; i < conf.n; i++) {
+    const p = document.createElement('i');
+    const a = (Math.PI * 2 * i) / conf.n + Math.random() * 0.4;
+    const d = conf.dist * (0.55 + Math.random() * 0.6);
+    p.style.cssText = `--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d - (rank === 1 ? 60 : 30)}px;--r:${Math.random() * 720 - 360}deg;`
+      + `--c:${conf.colors[i % conf.colors.length]};--s:${conf.size * (0.6 + Math.random() * 0.8)}px;animation-delay:${Math.random() * 90}ms`;
+    if (rank === 3 || (rank === 2 && i % 2)) p.className = 'dot';
+    box.appendChild(p);
+  }
+  const ring = document.createElement('b');
+  ring.className = 'pd-ring';
+  box.appendChild(ring);
+  stepEl.querySelector('.pd-medal').appendChild(box);
+  setTimeout(() => box.remove(), 1700);
+  if (navigator.vibrate) try { navigator.vibrate(rank === 1 ? [20, 40, 20] : 15); } catch { /* sans vibreur */ }
 }
 
 function renderHistory() {
@@ -2421,13 +1700,21 @@ function initPodium() {
     });
   }
   $('#pd-min').addEventListener('change', () => loadPodium().catch(() => {}));
+  $('#pd-stage').addEventListener('click', (e) => {
+    if (e.target.closest('[data-copy], a, button')) return;
+    const st = e.target.closest('.pd-step');
+    if (st) celebrate(st);
+  });
+  $('#pd-stage').addEventListener('keydown', (e) => {
+    const st = e.target.closest('.pd-step');
+    if (st && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); celebrate(st); }
+  });
   $('#pd-load').addEventListener('click', (e) => busy(e.target, () => loadPodium(true)));
 }
 
 // ================================================== accueil (tableau de bord)
 
 const SIZING_LABEL = { proportional: 'Lot proportionnel au capital', fixed: 'Montant fixe', conviction: 'Selon la conviction' };
-const STOPS_LABEL = { leader: 'TP/SL du trader', fixed: 'TP/SL en %', none: 'sans TP/SL' };
 
 function renderHome() {
   if (!$('#tab-home')) return;
@@ -2438,27 +1725,28 @@ function renderHome() {
   const bgOn = store.get('bgActive', false);
   const pro = a.strategy === 'pro';
   const tiles = [
-    { k: 'Mode', v: s.dryRun ? 'Simulation' : 'Ordres réels', d: s.dryRun ? 'aucun ordre envoyé' : 'démo ou réel selon CAPITAL_ENV', c: s.dryRun ? 'warn' : 'live' },
+    { k: 'Mode', v: 'Ordres réels', d: 'vérification toutes les 20 s', c: 'live' },
     { k: 'Serveur 24h/24', v: bgOn ? 'Actif' : 'Inactif', d: bgOn ? (bg.dirty ? 'réglages à renvoyer' : 'chaque minute, téléphone éteint') : 'à activer (étape 3)', c: bgOn ? (bg.dirty ? 'warn' : 'ok') : 'off' },
     { k: 'Pilote', v: a.enabled ? (pro ? 'Pro · 30 jours' : 'Meilleur du jour') : 'Manuel', d: a.enabled ? `${a.count === 3 ? '3 traders · vote 2 sur 3' : '1 trader'} · retiré après ${a.inactiveH} h sans trade` : `${s.leaders.length} portefeuille(s) suivi(s)`, c: a.enabled ? 'ok' : 'off' },
-    { k: 'Protection', v: SIZING_LABEL[s.sizing] || s.sizing, d: `${STOPS_LABEL[s.stopsMode] || ''}${s.breakevenPips > 0 ? ` · breakeven ${s.breakevenPips} pips` : ''} · max ${Number(s.capUsd).toLocaleString('fr-FR')} $/trade`, c: 'ok' },
+    { k: 'Protection', v: SIZING_LABEL[s.sizing] || s.sizing, d: 'TP/SL du leader · stop suiveur dès +60 pips', c: 'ok' },
   ];
   $('#home-kpis').innerHTML = tiles.map((t) => `<div class="hk ${t.c}"><span class="hk-k">${t.k}</span><b class="hk-v">${esc(t.v)}</b><span class="hk-d">${esc(t.d)}</span></div>`).join('');
   $('#home-sub').textContent = !s.enabled
     ? 'Le copy-trading est en pause. Active-le à l\'étape 2, puis lance le serveur 24h/24.'
     : team.length
-      ? `${team.length > 1 ? `${team.length} traders copiés` : `${team[0].name || short(team[0].address)} est copié`} ${s.dryRun ? 'en simulation' : 'sur ton compte Capital.com'}${bgOn ? ', en continu sur le serveur.' : '.'}`
+      ? `${team.length > 1 ? `${team.length} traders copiés` : `${team[0].name || short(team[0].address)} est copié`} sur ton compte Capital.com${bgOn ? ', en continu sur le serveur.' : '.'}`
       : 'Le pilote cherche le meilleur trader à copier.';
   $('#home-team').innerHTML = team.length ? team.map((m, i) => `<div class="ht">
       <span class="tc-medal m${i + 1}">${i + 1}</span>
       <div class="ht-main">${addrCell(m.address, m.name)}<span class="muted">copié ${m.since ? ago(m.since) : ''}</span></div>
       <div class="ht-stat">${pro && m.roiMonth !== undefined ? `<b class="${sgn(m.roiMonth)}">${pct(m.roiMonth)}</b><span>ROI 30 j</span>` : `<b class="${sgn(m.pnlDay)}">${compact(m.pnlDay)}</b><span>jour</span>`}</div>
     </div>`).join('') : `<p class="muted">Aucun trader choisi pour l'instant.</p><button class="secondary" data-go="auto-search">Rechercher maintenant</button>`;
+  const connOk = Boolean($('#cp-secret').value.trim() && $('#bg-key').value.trim());
   const steps = [
+    { t: 'Connexions', d: 'clés du serveur et Telegram (⚙)', ok: connOk, go: 'settings' },
     { t: 'Choisir les traders', d: a.enabled ? 'pilote automatique' : 'portefeuilles manuels', ok: team.length > 0 || (!a.enabled && s.leaders.length > 0), go: 'auto-card' },
     { t: 'Activer le copy-trading', d: 'case « Activer le copy-trading »', ok: s.enabled, go: 'cp-settings' },
     { t: 'Serveur 24h/24', d: 'bouton « Activer le fonctionnement 24h/24 »', ok: bgOn && !bg.dirty, go: 'bg-card' },
-    { t: 'Passer en réel', d: 'décocher la simulation (CAPITAL_ENV=live)', ok: !s.dryRun, go: 'cp-settings' },
   ];
   $('#home-progress').textContent = `${steps.filter((x) => x.ok).length} / ${steps.length}`;
   $('#home-steps').innerHTML = steps.map((x, i) => `<li class="${x.ok ? 'done' : ''}"><button data-go="${x.go}">
@@ -2467,6 +1755,7 @@ function renderHome() {
 
 /** Navigation : un onglet, une carte de l'onglet Copy-trading ou une action. */
 function go(target) {
+  if (target === 'settings') { openSettings(); return; }
   if (document.getElementById(`tab-${target}`)) { showTab(target); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (target === 'auto-search') {
     showTab('copy');
@@ -2501,10 +1790,9 @@ if ('IntersectionObserver' in window) {
 initTheme();
 initPodium();
 
-initBacktest();
-initSmart();
 initWatch();
 initCopy();
+initSettings();
 showTab(store.get('tab', 'home'));
 // Mise à jour automatique : on vérifie le service worker à chaque retour sur l'application
 // (une PWA iOS reste souvent en mémoire des jours entiers) et on recharge une fois

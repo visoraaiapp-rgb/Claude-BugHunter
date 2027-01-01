@@ -61,16 +61,19 @@ test('normalizeCopy : le pilote impose un seul leader et toutes ses positions', 
   const c = normalizeCopy({ leaders: [A('1'), A('2')], minAgree: 2, auto: { enabled: true, leader: A('9') } });
   assert.deepEqual(c.leaders, [A('9')]);
   assert.equal(c.minAgree, 1);
-  assert.equal(c.joinExisting, true);
+  assert.equal(c.joinExisting, false); // nouveaux signaux seulement
   const c2 = normalizeCopy({ leaders: [A('1')], auto: { enabled: true } });
   assert.deepEqual(c2.leaders, []);
 });
 
 test('planCopy : après un changement de trader, les positions de l\'ancien sont fermées', () => {
   const copy = normalizeCopy({ markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' }, maxPositions: 3, auto: { enabled: true, leader: A('d'), prevLeader: A('c'), since: now - 60e3 } });
-  const acts = planCopy({ copy, leaderPositions: [{ coin: 'ETH', size: 1, value: 5000, leader: A('d'), account: 1e5 }], leaderFills: [], mine: [{ epic: 'BTCUSD', dir: 1, dealId: 'X', size: 1 }], now });
+  const pos = [{ coin: 'ETH', size: 1, value: 5000, leader: A('d'), account: 1e5 }];
+  const acts = planCopy({ copy, leaderPositions: pos, leaderFills: [], mine: [{ epic: 'BTCUSD', dir: 1, dealId: 'X', size: 1 }], now });
   assert.ok(acts.some((a) => a.type === 'close' && a.epic === 'BTCUSD' && /changement/.test(a.reason)));
-  assert.ok(acts.some((a) => a.type === 'open' && a.epic === 'ETHUSD')); // position existante du nouveau trader rejointe
+  assert.ok(!acts.some((a) => a.type === 'open')); // position déjà ouverte du nouveau trader : pas rejointe
+  const acts2 = planCopy({ copy, leaderPositions: pos, leaderFills: [{ ...fill('ETH', now - 30e3), leader: A('d') }], mine: [], now });
+  assert.ok(acts2.some((a) => a.type === 'open' && a.epic === 'ETHUSD')); // nouveau signal copié
 });
 
 test('autopilotStep (day) : perte → recherche, nouveau trader enregistré dans la tâche', async () => {
@@ -196,7 +199,7 @@ test('breakeven : 30 pips de gain → stop au prix d\'entrée, jamais relâché'
   assert.equal(breakevenLevel(long, 0), null);
 });
 
-test('runCopy : taille proportionnelle au capital et breakeven envoyé à Capital.com', async () => {
+test('runCopy : taille proportionnelle au capital, plus de breakeven à 30 pips', async () => {
   const calls = [];
   const capital = {
     positions: async () => [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01, level: 90000, bid: 90040, offer: 90041, stopLevel: 88000, profitLevel: null, trailing: false }],
@@ -213,7 +216,7 @@ test('runCopy : taille proportionnelle au capital et breakeven envoyé à Capita
     deps: {
       capital,
       hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 1, value: 90000 }, { coin: 'ETH', size: 20, value: 60000 }] }),
-      hlFills: async () => [],
+      hlFills: async () => [fill('ETH', now - 20e3)],
     },
   });
   assert.equal(r.status, 'ok');
@@ -221,7 +224,7 @@ test('runCopy : taille proportionnelle au capital et breakeven envoyé à Capita
   assert.ok(open, 'ouverture ETH');
   // 60 000 $ sur un compte de 1 M$ = 6 % ; 6 % de 10 000 = 600 $ → 0,19 ETH à 3 001
   assert.equal(open[1].size, 0.19); // arrondi vers le bas au pas de 0,01
-  const be = calls.find((c) => c[0] === 'stops');
-  assert.deepEqual(be, ['stops', 'D1', { stopLevel: 90000 }]);
-  assert.ok(r.actions.some((a) => a.breakeven));
+  // +40 pips : ni breakeven (retiré) ni stop suiveur (dès +60 pips) → stop du leader inchangé
+  assert.equal(calls.find((c) => c[0] === 'stops'), undefined);
+  assert.ok(!r.actions.some((a) => a.breakeven));
 });
