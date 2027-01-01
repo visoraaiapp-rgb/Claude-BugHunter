@@ -40,6 +40,7 @@ BUF = 0.5          # marge au-delà du plus haut/bas de la chasse pour le stop (
 MIN_RR = 1.5
 if '--rr' in args: MIN_RR = float(args[args.index('--rr') + 1])
 LEG_ATR = float(args[args.index('--leg') + 1]) if '--leg' in args else 3.0   # jambe B ≥ n ATR H1
+TOKYO = tuple(int(x) for x in args[args.index('--tokyo') + 1].split(',')) if '--tokyo' in args else (0, 6)  # session de Tokyo (h UTC)
 B_START = int(args[args.index('--bstart') + 1]) if '--bstart' in args else 12  # entrée B à partir de (h UTC)
 PIP = 0.1
 SIMPLE = '--simple' in args    # variante : tout à l'objectif final, sans TP partiels ni stop à l'entrée
@@ -147,9 +148,9 @@ def manage(entry_t, dir_, entry, stop, target):
 
 # ---------- stratégie A ----------
 def strat_a(day, bars):
-    asia = [b for b in bars if hour(b[0]) < 6]
-    lon = [b for b in bars if 6 <= hour(b[0]) < 11]
-    if len(asia) < 60 or len(lon) < 30: return None
+    asia = [b for b in bars if TOKYO[0] <= hour(b[0]) < TOKYO[1]]
+    lon = [b for b in bars if TOKYO[1] <= hour(b[0]) < 11]
+    if len(asia) < 36 or len(lon) < 24: return None
     AH, AL = max(b[2] for b in asia), min(b[3] for b in asia)
     t_lon = lon[0][0]
     atr = atr_at(t_lon)

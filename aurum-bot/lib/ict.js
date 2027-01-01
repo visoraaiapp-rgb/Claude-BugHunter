@@ -4,7 +4,7 @@
 //
 // A — FVG H1 + Asian High liquidé + IFVG M5 (trade 1 de la vidéo, 7h35 Paris)
 //  1. Un FVG H1 baissier formé dans les 48 h, intact jusqu'à l'ouverture de l'Asie (00:00).
-//  2. Le plus haut de l'Asie (00:00-06:00) est juste sous ce FVG (à moins de 0,5 ATR H1) ou dedans.
+//  2. Le plus haut de la session de Tokyo (00:00-06:00 UTC = 9h-15h Tokyo) est juste sous ce FVG (à moins de 0,5 ATR H1) ou dedans.
 //  3. Londres (06:00-11:00) dépasse l'Asian High et entre dans le FVG, sans clôture M5 au-dessus.
 //  4. Un FVG M5 haussier de la poussée est cassé en clôture (IFVG M5) → VENTE.
 //  Stop au-dessus du plus haut de la chasse, objectif final l'Asian Low. Symétrique à l'achat.
@@ -96,7 +96,7 @@ const signal = (strat, dir, b, stop, target, minRR) => {
 export function scanA(bars, h1, cfg, radar = {}) {
   const asia = bars.filter((b) => hourOf(b.t) < 6);
   const lon = bars.filter((b) => hourOf(b.t) >= 6 && hourOf(b.t) < 11);
-  if (asia.length < 60 || !lon.length) { radar.a = 'attente de la fin de la session asiatique'; return null; }
+  if (asia.length < 60 || !lon.length) { radar.a = 'attente de la fin de la session de Tokyo (06:00 UTC)'; return null; }
   const AH = Math.max(...asia.map((b) => b.h));
   const AL = Math.min(...asia.map((b) => b.l));
   const tLon = lon[0].t;
@@ -131,7 +131,7 @@ export function scanA(bars, h1, cfg, radar = {}) {
       }
     }
   }
-  radar.a = notes.length ? `${notes.join(' · ')} → attente de la chasse + IFVG M5 (06:00-11:00 UTC)` : `Asie ${f(AL)}–${f(AH)} : aucun FVG H1 intact juste au-dessus/au-dessous`;
+  radar.a = notes.length ? `${notes.join(' · ')} → attente de la chasse + IFVG M5 (06:00-11:00 UTC)` : `Tokyo ${f(AL)}–${f(AH)} : aucun FVG H1 intact juste au-dessus/au-dessous`;
   return null;
 }
 

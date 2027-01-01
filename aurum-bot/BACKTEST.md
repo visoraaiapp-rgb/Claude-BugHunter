@@ -231,3 +231,17 @@ jambe 2 ou 4 ATR (meilleur cas B : +0,007 R sur 33 trades) ; écart 0,2 à 0,6 $
 **Conclusion** : les 2 trades de la vidéo existent bien, mais ce sont des gagnants choisis ; sur 3 ans, les
 mêmes règles ne gagnent pas. Mode disponible dans le robot de l'or (« Smart Money »), non activé.
 « Pips » de la vidéo : 1 pip = 0,10 $ (363,9 pips = 36,39 $ par once).
+
+**Session asiatique = session de Tokyo.** La fenêtre utilisée, 00:00-06:00 UTC (01h-07h Paris en hiver),
+correspond à la séance de Tokyo (9h-15h heure de Tokyo). Variantes testées pour le setup A (`--tokyo début,fin`) :
+
+| Tokyo (UTC) | Paris | Trades | R moyen | Compte 1 % | Trade de la vidéo |
+|---|---|---|---|---|---|
+| 00-06 (retenu) | 01h-07h | 40 | −0,03 | −1,6 % | oui |
+| 00-05 | 01h-06h | 46 | −0,07 | −3,4 % | non |
+| 01-06 | 02h-07h | 46 | +0,11 | +4,5 % | oui |
+| 02-06 | 03h-07h | 51 | +0,01 | +0,1 % | oui |
+| 00-07 | 01h-08h | 31 | −0,04 | −1,4 % | non |
+| 00-08 | 01h-09h | 26 | +0,06 | +1,3 % | non |
+
+Tous proches de zéro ; le +0,11 R de 01-06 est isolé (ses voisins 00-06 et 02-06 sont à zéro) : du bruit, pas un avantage.
