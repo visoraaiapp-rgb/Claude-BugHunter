@@ -133,13 +133,6 @@ input[type="number"] { width: 110px; }
 .ai-out h3 { margin-top: 12px; }
 .ai-out ul { margin: 4px 0; padding-left: 18px; }
 
-.chat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; min-height: 300px; max-height: 60vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
-.msg { max-width: 80%; padding: 8px 12px; border-radius: 10px; white-space: pre-wrap; }
-.msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
-.msg.assistant { align-self: flex-start; background: var(--surface-2); }
-.msg.error { align-self: center; color: var(--sell-text); background: none; }
-.chat-form { display: flex; gap: 8px; margin: 10px 0; }
-.chat-form textarea { flex: 1; resize: vertical; }
 
 .log { list-style: none; padding: 0; }
 .log li { padding: 6px 0; border-bottom: 1px solid var(--grid); }
@@ -214,7 +207,6 @@ body::after { width: 55vmax; height: 55vmax; right: -20vmax; top: 10vh; backgrou
 .kpi:nth-child(8), .signal-card:nth-child(8), .tile:nth-child(8) { animation-delay: .21s; }
 .kpi:nth-child(n+9), .signal-card:nth-child(n+9), .tile:nth-child(n+9) { animation-delay: .24s; }
 .table tbody tr { animation: fade .4s ease both; }
-.msg { animation: rise .35s cubic-bezier(.2, .8, .2, 1) both; }
 
 /* Survol : élévation douce et halo néon */
 .card, .kpi, .signal-card { transition: transform .25s cubic-bezier(.2, .8, .2, 1), box-shadow .25s, border-color .25s; }
@@ -270,9 +262,6 @@ h1 { background-size: 200% auto; animation: shine-text 8s linear infinite; }
 
 /* Graphiques, chat, toast, pied de page */
 .chart-wrap { background: var(--surface); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
-.chat { background: var(--surface); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-.msg.user { background: linear-gradient(135deg, #06b6d4, #8b5cf6); }
-.msg.assistant { border: 1px solid var(--border); }
 .toast { background: rgba(16, 22, 40, .92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-color: rgba(34, 211, 238, .4); box-shadow: 0 12px 30px rgba(0, 0, 0, .55), 0 0 24px rgba(34, 211, 238, .2); border-radius: 12px; animation: toast-in .4s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(16px) scale(.96); } to { opacity: 1; transform: none; } }
 footer { background: rgba(5, 7, 15, .6); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }

@@ -3,11 +3,11 @@
 
 import { MARKETS, TIMEFRAMES, TF_MS, market, getCandles, fmtPrice } from './data.js';
 import {
-  analyze, computeSeries, scoreAt, multiTimeframe, backtestSignals, ratingLabel, SIGNAL_THRESHOLD,
+  analyze, computeSeries, scoreAt, multiTimeframe, ratingLabel, SIGNAL_THRESHOLD,
 } from './engine.js';
-import { firstTouch, rMultiple } from './outcome.js';
+import { firstTouch } from './outcome.js';
 import { breakout5520, closedDaily, newEvent5520, ENTRY_DAYS, EXIT_DAYS } from './strategy5520.js';
-import { localAnalysis, localChat } from './localAnalyst.js';
+import { localAnalysis } from './localAnalyst.js';
 import { robotCandidates, robotPortfolio, robotStats, defaultCostPct } from './robotBacktest.js';
 
 const $ = (id) => document.getElementById(id);
@@ -439,10 +439,7 @@ async function callAi(payload) {
   } catch { /* pas de fonction serveur */ }
   if (r?.ok && j) return j;
   if (j?.error && (r.status === 400 || r.status === 401)) throw new Error(j.error);
-  const out = payload.mode === 'analysis'
-    ? { analysis: localAnalysis(payload.context) }
-    : { reply: localChat(payload.context, payload.messages[payload.messages.length - 1].content) };
-  return { provider: 'local', model: 'Analyste local (dans le navigateur)', ...out };
+  return { provider: 'local', model: 'Analyste local (dans le navigateur)', analysis: localAnalysis(payload.context) };
 }
 
 async function askAi() {
@@ -471,52 +468,6 @@ async function askAi() {
   } finally {
     btn.disabled = false;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Scanner
-
-let scanSort = { key: 'confidence', dir: -1 };
-async function runScanner(force = false) {
-  const tf = $('scTf').value;
-  $('scStatus').textContent = 'Scan en cours…';
-  const rows = await scanAll(tf, { force, onProgress: (d, n) => { $('scStatus').textContent = `Scan en cours… ${d}/${n}`; } });
-  $('scStatus').textContent = `${rows.length} marchés · ${tf} · ${new Date().toLocaleTimeString('fr-FR')}`;
-  renderScanner();
-}
-
-function renderScanner() {
-  const tf = $('scTf').value;
-  const rows = state.scan[tf]?.rows || [];
-  const type = $('scType').value;
-  const side = $('scSide').value;
-  const minC = +$('scConf').value || 0;
-  const val = {
-    market: (r) => r.m.label, decision: (r) => r.res.score, score: (r) => r.res.score, confidence: (r) => r.res.confidence,
-    change: (r) => r.change, rsi: (r) => r.res.snapshot.rsi, adx: (r) => r.res.snapshot.adx, regime: (r) => r.res.regime.label,
-    rr: (r) => r.res.plan?.rr2 ?? -1,
-  };
-  const list = rows.filter((r) => r.res && (type === 'all' || r.m.type === type) && (side === 'all' || r.res.decision === side) && r.res.confidence >= minC)
-    .sort((a, b) => {
-      const x = val[scanSort.key](a);
-      const y = val[scanSort.key](b);
-      return (x > y ? 1 : x < y ? -1 : 0) * scanSort.dir;
-    });
-  const th = (k, l, cls = '') => `<th data-k="${k}" class="${cls}">${l}${scanSort.key === k ? (scanSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
-  $('scTable').innerHTML = `<thead><tr>${th('market', 'Marché')}${th('decision', 'Signal')}${th('score', 'Score', 'num')}${th('confidence', 'Confiance', 'num')}
-    <th class="num">Prix</th>${th('change', '24 h', 'num')}${th('rsi', 'RSI', 'num')}${th('adx', 'ADX', 'num')}${th('regime', 'Régime')}${th('rr', 'R:R', 'num')}<th></th></tr></thead>
-    <tbody>${list.map((r) => `<tr>
-      <td><strong>${esc(r.m.label)}</strong>${demoPill(r.data)}</td><td>${pill(r.res.decision, r.res.rating)}</td>
-      <td class="num">${r.res.score > 0 ? '+' : ''}${r.res.score}</td><td class="num">${r.res.confidence} %</td>
-      <td class="num">${fmtPrice(r.res.price, r.m.id)}</td><td class="num ${r.change >= 0 ? 'up' : 'down'}">${pct(r.change, 2)}</td>
-      <td class="num">${num(r.res.snapshot.rsi, 0)}</td><td class="num">${num(r.res.snapshot.adx, 0)}</td><td>${esc(r.res.regime.label)}</td>
-      <td class="num">${r.res.plan ? num(r.res.plan.rr2, 1) : '—'}</td>
-      <td><button class="btn small" data-open="${r.m.id}">Analyser</button></td></tr>`).join('') || '<tr><td colspan="11" class="muted">Aucun marché ne correspond aux filtres.</td></tr>'}</tbody>`;
-  $('scTable').querySelectorAll('th[data-k]').forEach((h) => h.addEventListener('click', () => {
-    scanSort = { key: h.dataset.k, dir: scanSort.key === h.dataset.k ? -scanSort.dir : -1 };
-    renderScanner();
-  }));
-  $('scTable').querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openAnalysis(b.dataset.open, tf)));
 }
 
 // ---------------------------------------------------------------------------
@@ -552,14 +503,10 @@ async function runSignals() {
         <dt>TP2</dt><dd class="up">${fmtPrice(p.tp2, r.m.id)} · ${num(p.rr2, 1)} R</dd>
       </dl>
       <div class="small muted">${r.res.reasons.slice(0, 3).map((x) => esc(x.text)).join(' · ')}</div>
-      <div class="row" style="margin-top:8px"><button class="btn small" data-open="${r.m.id}">Analyser</button><button class="btn small primary" data-paper="${r.m.id}">Paper trade</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn small primary" data-open="${r.m.id}">Analyser</button></div>
     </div>`;
   }).join('') || '<p class="muted">Aucun signal au-dessus du seuil de confiance. Baissez le seuil ou changez d\'unité de temps.</p>';
   $('sgCards').querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openAnalysis(b.dataset.open, tf)));
-  $('sgCards').querySelectorAll('[data-paper]').forEach((b) => b.addEventListener('click', () => {
-    const r = sigs.find((x) => x.m.id === b.dataset.paper);
-    openPaper(r.m.id, r.res, tf, 'Signal IA');
-  }));
   renderSignalHistory();
 }
 
@@ -592,50 +539,6 @@ function renderSignalHistory() {
       <td class="${h.status === 'stop' ? 'down' : h.status.startsWith('tp') ? 'up' : 'muted'}">${label[h.status]}</td></tr>`).join('')
       || '<tr><td colspan="10" class="muted">Aucun signal enregistré. Générez des signaux ci-dessus.</td></tr>'}</tbody>
     ${done.length ? `<tfoot><tr><td colspan="10" class="muted">${done.length} signaux clôturés · ${Math.round((wins / done.length) * 100)} % ont atteint au moins TP1</td></tr></tfoot>` : ''}`;
-}
-
-// ---------------------------------------------------------------------------
-// Backtest
-
-let btChart;
-let btSeries;
-async function runBacktest() {
-  const id = $('btMarket').value;
-  const tf = $('btTf').value;
-  $('btKpis').innerHTML = '<p class="muted">Calcul…</p>';
-  const data = await getCandles(id, tf);
-  const { trades, stats } = backtestSignals(data.candles, {
-    target: $('btTarget').value, minConfidence: +$('btConf').value || 0, feePct: +$('btFee').value || 0,
-  });
-  const first = data.candles[Math.min(210, data.candles.length - 1)];
-  const lastC = data.candles[data.candles.length - 1];
-  const bh = ((lastC.close - first.close) / first.close) * 100;
-  const totalPct = trades.reduce((t, x) => t + x.pct, 0);
-  $('btKpis').innerHTML = [
-    kpi('Trades', stats.trades),
-    kpi('Taux de réussite', `${Math.round(stats.winRate * 100)} %`),
-    kpi('Résultat total', `${stats.totalR >= 0 ? '+' : ''}${num(stats.totalR, 1)} R`, stats.totalR >= 0 ? 'up' : 'down'),
-    kpi('Espérance / trade', `${num(stats.avgR, 2)} R`, stats.avgR >= 0 ? 'up' : 'down'),
-    kpi('Profit factor', Number.isFinite(stats.profitFactor) ? num(stats.profitFactor, 2) : '∞'),
-    kpi('Drawdown max.', `${num(stats.maxDrawdownR, 1)} R`, 'down'),
-    kpi('Somme des % (1x)', pct(totalPct, 1)),
-    kpi('Achat-conservation', pct(bh, 1)),
-  ].join('') + (data.demo ? '<p style="grid-column:1/-1"><span class="pill demo">Données simulées : la source réelle est injoignable, ce résultat ne veut rien dire.</span></p>' : `<p class="muted small" style="grid-column:1/-1">Période : ${dt(first.time)} → ${dt(lastC.time)} · ${esc(data.source)}</p>`);
-  if (!btChart) {
-    btChart = LC.createChart($('btChart'), { ...chartOpts, autoSize: true });
-    btSeries = btChart.addAreaSeries({ lineColor: '#4f8cff', topColor: 'rgba(79,140,255,.25)', bottomColor: 'rgba(79,140,255,0)', lineWidth: 2, priceFormat: { type: 'price', precision: 1, minMove: 0.1 } });
-    btSeries.createPriceLine({ price: 0, color: '#474747', lineWidth: 1, lineStyle: 0, axisLabelVisible: false });
-  }
-  // une seule valeur par horodatage
-  const pts = new Map();
-  stats.equity.forEach((p) => pts.set(p.time, p.value));
-  btSeries.setData([...pts].map(([time, value]) => ({ time, value })));
-  btChart.timeScale().fitContent();
-  $('btTrades').innerHTML = `<thead><tr><th>Ouverture</th><th>Clôture</th><th>Sens</th><th class="num">Entrée</th><th class="num">Sortie</th><th>Motif</th><th class="num">Résultat (R)</th><th class="num">%</th></tr></thead>
-    <tbody>${[...trades].reverse().map((t) => `<tr><td>${dt(t.openTime)}</td><td>${dt(t.closeTime)}</td><td>${pill(t.side === 'long' ? 'BUY' : 'SELL', t.side === 'long' ? 'Long' : 'Short')}</td>
-      <td class="num">${fmtPrice(t.entry, id)}</td><td class="num">${fmtPrice(t.exit, id)}</td><td>${esc(t.reason)}</td>
-      <td class="num ${t.r >= 0 ? 'up' : 'down'}">${t.r >= 0 ? '+' : ''}${num(t.r, 2)}</td><td class="num">${pct(t.pct, 2)}</td></tr>`).join('')
-      || '<tr><td colspan="8" class="muted">Aucun trade sur la période avec ces réglages.</td></tr>'}</tbody>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -747,18 +650,7 @@ async function checkAlerts() {
 }
 
 // ---------------------------------------------------------------------------
-// Journal / paper trading
-
-function openPaper(id, res, tf, source) {
-  if (!res?.plan) { toast('Pas de plan de trade : le signal est neutre.'); return; }
-  const j = store('journal', []);
-  j.unshift({
-    id: crypto.randomUUID(), market: id, side: res.plan.side, entry: res.plan.entry, stop: res.plan.stop, tp: res.plan.tp2,
-    openedAt: res.time, note: `${source} ${tf} · ${res.rating} · confiance ${res.confidence} %`, tf, status: 'open',
-  });
-  save('journal', j);
-  toast(`Position ${res.plan.side === 'long' ? 'acheteuse' : 'vendeuse'} ouverte sur ${market(id).label} (paper trading)`);
-}
+// Suivre le plan analyste IA
 
 // « Suivre le plan analyste IA » : passe le plan affiché sur le compte Capital.com (après confirmation).
 async function followPlan() {
@@ -788,14 +680,6 @@ async function followPlan() {
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `Erreur ${r.status}`);
-    if (j.statut === 'exécuté' || j.statut?.startsWith('rejeté')) {
-      const jr = store('journal', []);
-      jr.unshift({
-        id: crypto.randomUUID(), market: id, side: p.side, entry: j.confirmations?.find((c) => c.niveau)?.niveau || j.prix, stop: p.stop, tp: p.tp2,
-        openedAt: Date.now() / 1000, note: `Capital.com ${j.mode} · plan analyste IA ${tf} · ${res.rating} · taille ${j.taille}`, tf, status: 'open',
-      });
-      save('journal', jr);
-    }
     const txt = `${j.marche} ${j.sens} — ${j.statut}. Taille ${j.taille}, risque ${num(j.risque_compte)} ${j.devise || ''} (compte ${j.mode}).`;
     toast(txt);
     notify(`Plan analyste IA : ${txt}`);
@@ -806,183 +690,18 @@ async function followPlan() {
   }
 }
 
-async function refreshJournal() {
-  const j = store('journal', []);
-  const open = j.filter((p) => p.status === 'open');
-  const prices = {};
-  await pool([...new Set(open.map((p) => p.market))], 4, async (id) => {
-    try { prices[id] = await getCandles(id, '15m'); } catch { /* ignore */ }
-  });
-  for (const p of open) {
-    const d = prices[p.market];
-    if (!d) continue;
-    const after = d.candles.filter((c) => c.time > p.openedAt);
-    const t = firstTouch({ side: p.side, stop: p.stop, tp: p.tp }, after, ['stop', 'tp']);
-    p.last = d.candles[d.candles.length - 1].close;
-    p.demo = d.demo;
-    if (t.hit && !d.demo) {
-      p.status = 'closed';
-      p.exit = t.price;
-      p.closedAt = t.time;
-      p.reason = t.hit === 'stop' ? 'Stop' : 'Objectif';
-    }
-  }
-  save('journal', j);
-  renderJournal();
-}
-
-function renderJournal() {
-  const j = store('journal', []);
-  const open = j.filter((p) => p.status === 'open');
-  const closed = j.filter((p) => p.status === 'closed');
-  const rs = closed.map((p) => rMultiple(p, p.exit));
-  const wins = rs.filter((r) => r > 0).length;
-  const total = rs.reduce((t, r) => t + r, 0);
-  const openR = open.reduce((t, p) => t + (Number.isFinite(p.last) ? rMultiple(p, p.last) : 0), 0);
-  $('jrKpis').innerHTML = [
-    kpi('Positions ouvertes', open.length),
-    kpi('Latent', `${openR >= 0 ? '+' : ''}${num(openR, 2)} R`, openR >= 0 ? 'up' : 'down'),
-    kpi('Trades clôturés', closed.length),
-    kpi('Taux de réussite', closed.length ? `${Math.round((wins / closed.length) * 100)} %` : '—'),
-    kpi('Résultat réalisé', `${total >= 0 ? '+' : ''}${num(total, 2)} R`, total >= 0 ? 'up' : 'down'),
-  ].join('');
-  const sidePill = (p) => pill(p.side === 'long' ? 'BUY' : 'SELL', p.side === 'long' ? 'Long' : 'Short');
-  $('jrOpen').innerHTML = `<thead><tr><th>Ouverture</th><th>Marché</th><th>Sens</th><th class="num">Entrée</th><th class="num">Stop</th><th class="num">Objectif</th><th class="num">Dernier</th><th class="num">Latent</th><th>Note</th><th></th></tr></thead>
-    <tbody>${open.map((p) => {
-      const r = Number.isFinite(p.last) ? rMultiple(p, p.last) : NaN;
-      return `<tr><td>${dt(p.openedAt)}</td><td>${esc(market(p.market)?.label)}${p.demo ? ' <span class="pill demo">Démo</span>' : ''}</td><td>${sidePill(p)}</td>
-        <td class="num">${fmtPrice(p.entry, p.market)}</td><td class="num">${fmtPrice(p.stop, p.market)}</td><td class="num">${fmtPrice(p.tp, p.market)}</td>
-        <td class="num">${fmtPrice(p.last, p.market)}</td><td class="num ${r >= 0 ? 'up' : 'down'}">${Number.isFinite(r) ? `${r >= 0 ? '+' : ''}${num(r, 2)} R` : '—'}</td>
-        <td class="small">${esc(p.note)}</td><td><button class="btn small" data-close="${p.id}">Clôturer</button> <button class="btn small ghost" data-rm="${p.id}">Suppr.</button></td></tr>`;
-    }).join('') || '<tr><td colspan="10" class="muted">Aucune position ouverte.</td></tr>'}</tbody>`;
-  $('jrClosed').innerHTML = `<thead><tr><th>Clôture</th><th>Marché</th><th>Sens</th><th class="num">Entrée</th><th class="num">Sortie</th><th>Motif</th><th class="num">Résultat</th><th>Note</th></tr></thead>
-    <tbody>${closed.map((p) => {
-      const r = rMultiple(p, p.exit);
-      return `<tr><td>${dt(p.closedAt)}</td><td>${esc(market(p.market)?.label)}</td><td>${sidePill(p)}</td><td class="num">${fmtPrice(p.entry, p.market)}</td>
-        <td class="num">${fmtPrice(p.exit, p.market)}</td><td>${esc(p.reason)}</td><td class="num ${r >= 0 ? 'up' : 'down'}">${r >= 0 ? '+' : ''}${num(r, 2)} R</td><td class="small">${esc(p.note)}</td></tr>`;
-    }).join('') || '<tr><td colspan="8" class="muted">Aucun trade clôturé.</td></tr>'}</tbody>`;
-  $('jrOpen').querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => {
-    const list = store('journal', []);
-    const p = list.find((x) => x.id === b.dataset.close);
-    if (!Number.isFinite(p.last)) { toast('Mettez d\'abord les prix à jour.'); return; }
-    Object.assign(p, { status: 'closed', exit: p.last, closedAt: Math.floor(Date.now() / 1000), reason: 'Manuel' });
-    save('journal', list);
-    renderJournal();
-  }));
-  $('jrOpen').querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
-    save('journal', store('journal', []).filter((x) => x.id !== b.dataset.rm));
-    renderJournal();
-  }));
-}
-
-function exportJournal() {
-  const j = store('journal', []);
-  const head = ['ouverture', 'cloture', 'marche', 'sens', 'entree', 'stop', 'objectif', 'sortie', 'motif', 'resultat_R', 'note'];
-  const rows = j.map((p) => [
-    new Date(p.openedAt * 1000).toISOString(), p.closedAt ? new Date(p.closedAt * 1000).toISOString() : '', p.market, p.side,
-    p.entry, p.stop, p.tp, p.exit ?? '', p.reason ?? '', p.exit != null ? rMultiple(p, p.exit).toFixed(3) : '', `"${String(p.note ?? '').replace(/"/g, '""')}"`,
-  ].join(';'));
-  const blob = new Blob([[head.join(';'), ...rows].join('\n')], { type: 'text/csv' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'journal-trading.csv';
-  a.click();
-}
-
-// ---------------------------------------------------------------------------
-// Calculateur
-
-function renderCalc() {
-  const id = $('tlMarket').value;
-  const m = market(id);
-  const cap = +$('tlCapital').value;
-  const riskPct = +$('tlRisk').value;
-  const entry = +$('tlEntry').value;
-  const stop = +$('tlStop').value;
-  const tp = +$('tlTp').value;
-  const lev = +$('tlLev').value || 1;
-  if (!(cap > 0 && riskPct > 0 && entry > 0 && stop > 0 && entry !== stop)) {
-    $('tlOut').innerHTML = '<p class="muted">Renseignez le capital, le risque, l\'entrée et le stop.</p>';
-    return;
-  }
-  const riskAmt = (cap * riskPct) / 100;
-  const dist = Math.abs(entry - stop);
-  const units = riskAmt / dist; // unités d'actif de base (valeurs exprimées dans la devise de cotation)
-  const notional = units * entry;
-  const margin = notional / lev;
-  const rr = tp > 0 ? Math.abs(tp - entry) / dist : NaN;
-  const pip = id.endsWith('JPY') ? 0.01 : id === 'XAUUSD' ? 0.1 : 0.0001;
-  const quote = m.type === 'forex' ? id.slice(3) : 'USDT';
-  const lines = [
-    ['Montant risqué', `${num(riskAmt, 2)} (devise du compte)`],
-    ['Distance au stop', m.type === 'forex' ? `${num(dist / pip, 1)} pips (${num((dist / entry) * 100, 2)} %)` : `${num((dist / entry) * 100, 2)} %`],
-    ['Taille de position', m.type === 'forex' ? `${num(units / (id === 'XAUUSD' ? 100 : 100000), 2)} lot(s) · ${num(units, 0)} unités` : `${num(units, units < 10 ? 4 : 2)} ${id.replace('USDT', '')}`],
-    ['Valeur notionnelle', `${num(notional, 2)} ${quote}`],
-    [`Marge requise (levier ${lev}x)`, `${num(margin, 2)} ${quote}`],
-    ['Ratio gain / risque', Number.isFinite(rr) ? `${num(rr, 2)} : 1` : '—'],
-    ['Gain potentiel à l\'objectif', Number.isFinite(rr) ? `${num(riskAmt * rr, 2)} (devise du compte)` : '—'],
-    ['Taux de réussite minimal pour être rentable', Number.isFinite(rr) ? `${num(100 / (1 + rr), 1)} %` : '—'],
-  ];
-  const warn = margin > cap ? '<p class="down">La marge requise dépasse le capital : réduisez le risque ou élargissez moins le stop.</p>' : '';
-  const fxNote = m.type === 'forex' && quote !== 'USD' ? `<p class="muted small">Notionnel et marge en ${quote} ; le montant risqué suppose que la devise du compte vaut la devise de cotation, convertissez sinon.</p>` : '';
-  $('tlOut').innerHTML = `<h2>Résultat</h2><dl class="kv">${lines.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${warn}${fxNote}`;
-}
-
-// ---------------------------------------------------------------------------
-// Assistant
-
-function renderChat() {
-  $('asLog').innerHTML = state.chat.map((m) => `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('')
-    || '<p class="muted">Posez une question sur le marché sélectionné.</p>';
-  $('asLog').scrollTop = $('asLog').scrollHeight;
-}
-
-async function sendChat(text) {
-  const id = $('asMarket').value;
-  state.chat.push({ role: 'user', content: text });
-  renderChat();
-  const pending = document.createElement('div');
-  pending.className = 'msg assistant muted';
-  pending.textContent = 'Réflexion…';
-  $('asLog').appendChild(pending);
-  try {
-    // contexte : analyse du marché choisi sur toutes les unités de temps
-    const mtf = {};
-    await Promise.all(TIMEFRAMES.map(async (t) => { try { mtf[t] = await analyzeMarket(id, t); } catch { mtf[t] = null; } }));
-    const main = mtf[$('asTf').value] || mtf['1h'] || Object.values(mtf).find(Boolean);
-    const ctx = aiContext({ id, tf: main.tf, data: main.data, res: main.res, mtf });
-    const { reply, warning } = await callAi({ mode: 'chat', context: ctx, messages: state.chat.slice(-20) });
-    state.chat.push({ role: 'assistant', content: warning ? `${reply}\n\n(${warning})` : reply });
-  } catch (e) {
-    state.chat.pop();
-    renderChat();
-    const err = document.createElement('div');
-    err.className = 'msg error';
-    err.textContent = e.message;
-    $('asLog').appendChild(err);
-    return;
-  }
-  renderChat();
-}
-
 // ---------------------------------------------------------------------------
 // Initialisation
 
 function init() {
   fillSelect($('dashTf'), tfOptions, '1h');
-  for (const el of ['anMarket', 'btMarket', 'alMarket', 'jrMarket', 'tlMarket', 'asMarket']) fillSelect($(el), marketOptions, 'BTCUSDT');
-  for (const el of ['anTf', 'scTf', 'sgTf', 'btTf', 'alTf']) fillSelect($(el), tfOptions, '1h');
-  $('btTf').value = '4h';
+  for (const el of ['anMarket', 'alMarket']) fillSelect($(el), marketOptions, 'BTCUSDT');
+  for (const el of ['anTf', 'sgTf', 'alTf']) fillSelect($(el), tfOptions, '1h');
 
   views.dashboard = () => { renderDashboard(); loadDashRobot(); };
   views.analysis = () => loadAnalysis();
-  views.scanner = () => runScanner();
   views.signals = () => { renderSignalHistory(); runSignals(); };
-  views.backtest = () => runBacktest();
   views.alerts = () => { save('alertUnread', 0); renderAlerts(); };
-  views.journal = () => { renderJournal(); refreshJournal(); };
-  views.tools = () => renderCalc();
-  views.assistant = () => renderChat();
   views.robot = () => loadRobot();
 
   $('dashTf').addEventListener('change', () => renderDashboard());
@@ -1001,15 +720,9 @@ function init() {
     toast(`Alerte « nouveau signal » créée sur ${market(state.current.id).label} ${state.current.tf}`);
   });
 
-  $('scRun').addEventListener('click', () => runScanner(true));
-  ['scType', 'scSide', 'scConf'].forEach((k) => $(k).addEventListener('input', renderScanner));
-  $('scTf').addEventListener('change', () => runScanner());
-
   $('sgRun').addEventListener('click', runSignals);
   $('sgCheck').addEventListener('click', checkSignalOutcomes);
   $('sgClear').addEventListener('click', () => { save('signals', []); renderSignalHistory(); });
-
-  $('btRun').addEventListener('click', runBacktest);
 
   $('alAdd').addEventListener('click', () => {
     const type = $('alType').value;
@@ -1031,52 +744,6 @@ function init() {
     toast(p === 'granted' ? 'Notifications activées' : 'Notifications refusées');
   });
 
-  $('jrRefresh').addEventListener('click', refreshJournal);
-  $('jrExport').addEventListener('click', exportJournal);
-  $('jrAdd').addEventListener('click', async () => {
-    const id = $('jrMarket').value;
-    let entry = +$('jrEntry').value;
-    const stop = +$('jrStop').value;
-    const tp = +$('jrTp').value;
-    const side = $('jrSide').value;
-    if (!entry) {
-      const d = await getCandles(id, '15m');
-      entry = d.candles[d.candles.length - 1].close;
-    }
-    const okSide = side === 'long' ? stop < entry && tp > entry : stop > entry && tp < entry;
-    if (!(stop > 0 && tp > 0) || !okSide) { toast('Stop et objectif incohérents avec le sens de la position.'); return; }
-    const j = store('journal', []);
-    j.unshift({ id: crypto.randomUUID(), market: id, side, entry, stop, tp, openedAt: Math.floor(Date.now() / 1000), note: $('jrNote').value, status: 'open' });
-    save('journal', j);
-    renderJournal();
-    toast('Position ouverte (paper trading)');
-  });
-
-  ['tlMarket', 'tlCapital', 'tlRisk', 'tlEntry', 'tlStop', 'tlTp', 'tlLev'].forEach((k) => $(k).addEventListener('input', renderCalc));
-  $('tlFill').addEventListener('click', async () => {
-    const id = $('tlMarket').value;
-    const { res } = await analyzeMarket(id, '1h');
-    if (!res.plan) { toast('Pas de signal actif en 1h sur ce marché.'); return; }
-    $('tlEntry').value = +res.plan.entry.toPrecision(6);
-    $('tlStop').value = +res.plan.stop.toPrecision(6);
-    $('tlTp').value = +res.plan.tp2.toPrecision(6);
-    renderCalc();
-  });
-
-  $('asForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const t = $('asInput').value.trim();
-    if (!t) return;
-    $('asInput').value = '';
-    sendChat(t);
-  });
-  $('asInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('asForm').requestSubmit(); }
-  });
-  $('asReset').addEventListener('click', () => { state.chat = []; renderChat(); });
-  $('asMarket').addEventListener('change', () => { state.chat = []; renderChat(); });
-  fillSelect($('asTf'), tfOptions, store('asTf', '1h'));
-  $('asTf').addEventListener('change', () => save('asTf', $('asTf').value));
   $('rbKey').value = store('robotKey', '');
   $('rbKeySave').addEventListener('click', () => { save('robotKey', $('rbKey').value.trim()); loadRobot(); });
   $('rbToggle').addEventListener('click', toggleRobot);
@@ -1096,8 +763,6 @@ function init() {
   });
   $('rbRefresh').addEventListener('click', loadRobot);
   $('rbtRun').addEventListener('click', () => runRobotBacktest().catch((e) => { $('rbtStatus').textContent = `Erreur : ${e.message}`; $('rbtRun').disabled = false; }));
-  $('asToken').value = store('token', '');
-  $('asToken').addEventListener('change', () => save('token', $('asToken').value));
 
   renderAlerts();
   setInterval(checkAlerts, 60e3);

@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>AI Market Analyst — Forex &amp; Crypto</title>
-  <meta name="description" content="Analyse technique forex et crypto, signaux IA, scanner, alertes, backtest et journal de trading.">
+  <meta name="description" content="Analyse technique forex et crypto, signaux IA, alertes et robot de trading sur l'or.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Orbitron:wght@600;800&display=swap">
@@ -25,13 +25,8 @@
     <nav class="tabs" role="tablist">
       <button role="tab" data-view="dashboard" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Tableau de bord</button>
       <button role="tab" data-view="analysis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-6"/></svg>Analyse</button>
-      <button role="tab" data-view="scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Scanner</button>
       <button role="tab" data-view="signals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h4l3-8 4 16 3-8h6"/></svg>Signaux</button>
-      <button role="tab" data-view="backtest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l3 2"/></svg>Backtest</button>
       <button role="tab" data-view="alerts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21h4"/></svg>Alertes <span id="alertBadge" class="badge" hidden></span></button>
-      <button role="tab" data-view="journal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z"/><path d="M8 9h8M8 13h6"/></svg>Journal</button>
-      <button role="tab" data-view="tools"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h2M12 18h4"/></svg>Calculateur</button>
-      <button role="tab" data-view="assistant"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>Assistant IA</button>
       <button role="tab" data-view="robot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4"/><circle cx="12" cy="3" r="1"/><circle cx="9" cy="14" r="1.3"/><circle cx="15" cy="14" r="1.3"/></svg>Robot</button>
     </nav>
   </header>
@@ -120,26 +115,6 @@
       </div>
     </section>
 
-    <!-- SCANNER -->
-    <section id="view-scanner" class="view">
-      <div class="row between">
-        <h1>Scanner de marché</h1>
-        <div class="controls">
-          <label>Unité de temps <select id="scTf"></select></label>
-          <label>Type
-            <select id="scType"><option value="all">Tous</option><option value="crypto">Crypto</option><option value="forex">Forex</option></select>
-          </label>
-          <label>Signal
-            <select id="scSide"><option value="all">Tous</option><option value="BUY">Achat</option><option value="SELL">Vente</option><option value="NEUTRAL">Neutre</option></select>
-          </label>
-          <label>Confiance min. <input type="number" id="scConf" value="0" min="0" max="100" step="5"></label>
-          <button id="scRun" class="btn primary">Scanner</button>
-        </div>
-      </div>
-      <p class="muted" id="scStatus"></p>
-      <div class="table-wrap"><table class="table sortable" id="scTable"></table></div>
-    </section>
-
     <!-- SIGNAUX -->
     <section id="view-signals" class="view">
       <div class="row between">
@@ -156,25 +131,6 @@
       <p class="muted small">Les signaux générés sont enregistrés dans ce navigateur, avec leur issue mise à jour (objectif atteint, stop touché, ou en cours).</p>
       <div class="row"><button id="sgCheck" class="btn">Mettre à jour les issues</button><button id="sgClear" class="btn ghost">Effacer l'historique</button></div>
       <div class="table-wrap"><table class="table" id="sgHistory"></table></div>
-    </section>
-
-    <!-- BACKTEST -->
-    <section id="view-backtest" class="view">
-      <div class="row between">
-        <h1>Backtest des signaux IA</h1>
-        <div class="controls">
-          <label>Marché <select id="btMarket"></select></label>
-          <label>Unité de temps <select id="btTf"></select></label>
-          <label>Objectif <select id="btTarget"><option value="tp1">TP1 (1,5 R)</option><option value="tp2" selected>TP2 (3 R)</option></select></label>
-          <label>Confiance min. <input type="number" id="btConf" value="40" min="0" max="100" step="5"></label>
-          <label>Frais A/R % <input type="number" id="btFee" value="0.05" min="0" step="0.01"></label>
-          <button id="btRun" class="btn primary">Lancer</button>
-        </div>
-      </div>
-      <p class="muted small">Exactement les signaux que l'application aurait affichés à chaque bougie (aucun regard vers le futur) : entrée à l'ouverture suivante, sortie au stop, à l'objectif ou au signal opposé. Si le stop et l'objectif sont touchés dans la même bougie, le stop l'emporte.</p>
-      <div class="kpis" id="btKpis"></div>
-      <div class="card"><h2>Courbe de résultat cumulé (en R)</h2><div id="btChart" class="chart small-chart"></div></div>
-      <div class="table-wrap"><table class="table" id="btTrades"></table></div>
     </section>
 
     <!-- ALERTES -->
@@ -211,75 +167,6 @@
       <ul id="alLog" class="log"></ul>
     </section>
 
-    <!-- JOURNAL -->
-    <section id="view-journal" class="view">
-      <div class="row between">
-        <h1>Journal &amp; paper trading</h1>
-        <div class="controls">
-          <button id="jrRefresh" class="btn">Mettre à jour les prix</button>
-          <button id="jrExport" class="btn">Exporter CSV</button>
-        </div>
-      </div>
-      <div class="kpis" id="jrKpis"></div>
-      <div class="card">
-        <h2>Ouvrir une position manuelle</h2>
-        <div class="controls wrap">
-          <label>Marché <select id="jrMarket"></select></label>
-          <label>Sens <select id="jrSide"><option value="long">Achat</option><option value="short">Vente</option></select></label>
-          <label>Entrée <input type="number" id="jrEntry" step="any" placeholder="prix actuel"></label>
-          <label>Stop <input type="number" id="jrStop" step="any"></label>
-          <label>Objectif <input type="number" id="jrTp" step="any"></label>
-          <label>Note <input type="text" id="jrNote" placeholder="raison du trade"></label>
-          <button id="jrAdd" class="btn primary">Ouvrir</button>
-        </div>
-      </div>
-      <h2>Positions ouvertes</h2>
-      <div class="table-wrap"><table class="table" id="jrOpen"></table></div>
-      <h2>Positions clôturées</h2>
-      <div class="table-wrap"><table class="table" id="jrClosed"></table></div>
-    </section>
-
-    <!-- CALCULATEUR -->
-    <section id="view-tools" class="view">
-      <h1>Calculateur de taille de position et de risque</h1>
-      <div class="grid2">
-        <div class="card">
-          <div class="form">
-            <label>Marché <select id="tlMarket"></select></label>
-            <label>Capital du compte <input type="number" id="tlCapital" value="10000" step="any"></label>
-            <label>Risque par trade (%) <input type="number" id="tlRisk" value="1" step="0.1"></label>
-            <label>Prix d'entrée <input type="number" id="tlEntry" step="any"></label>
-            <label>Stop-loss <input type="number" id="tlStop" step="any"></label>
-            <label>Objectif <input type="number" id="tlTp" step="any"></label>
-            <label>Levier max. du compte <input type="number" id="tlLev" value="30" step="1"></label>
-            <button id="tlFill" class="btn">Remplir avec le dernier signal</button>
-          </div>
-        </div>
-        <div class="card"><div id="tlOut"></div></div>
-      </div>
-    </section>
-
-    <!-- ASSISTANT -->
-    <section id="view-assistant" class="view">
-      <div class="row between">
-        <h1>Assistant IA</h1>
-        <div class="controls">
-          <label>Contexte <select id="asMarket"></select></label>
-          <label>Unité principale <select id="asTf"></select></label>
-          <button id="asReset" class="btn ghost">Nouvelle conversation</button>
-        </div>
-      </div>
-      <p class="muted small">Sans clé d'API, c'est l'analyste local (gratuit, sans IA générative) qui répond. L'assistant reçoit l'analyse technique du marché choisi (toutes unités de temps, de 1m à 1d) ; il prend l'entrée, le stop, les objectifs et les niveaux proches sur l'<strong>unité principale</strong> (1m pour du scalping en M1), et les autres unités pour le biais. Exemples : « Scalping en M1 : quel sens et quels niveaux ? », « Le setup est-il meilleur en 4h ou en 1h ? », « Où placer mon stop ? », « Explique-moi le régime actuel ».</p>
-      <div id="asLog" class="chat"></div>
-      <form id="asForm" class="chat-form">
-        <textarea id="asInput" rows="2" placeholder="Posez votre question…" required maxlength="4000"></textarea>
-        <button class="btn primary" type="submit">Envoyer</button>
-      </form>
-      <details class="small muted">
-        <summary>Réglages</summary>
-        <label>Jeton d'accès (si APP_TOKEN est défini côté serveur) <input type="password" id="asToken" autocomplete="off"></label>
-      </details>
-    </section>
     <!-- ROBOT CAPITAL.COM -->
     <section id="view-robot" class="view">
       <div class="row between">
