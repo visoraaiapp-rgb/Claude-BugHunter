@@ -8,6 +8,10 @@ import { TREND, DAY, newTrend, trendStep } from './turtle.js';
 import { GTREND, newGtrend, gtStep, held } from './goldtrend.js';
 import { newShadow, shadowStep } from './shadow.js';
 import { TRAIL, PIP, trailLevel } from './trail.js';
+// Garde-fous des signaux automatiques (modes Tendance et Tendance lente) :
+//  noSignalClose : aucun signal ne clôture un trade en cours (seuls les stops et le bouton Clôturer le font) ;
+//  sameDirOnly : une entrée n'est envoyée que si au moins un trade du même marché est déjà ouvert dans ce sens.
+export const GUARD = { noSignalClose: true, sameDirOnly: true };
 
 export const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
@@ -38,7 +42,7 @@ export class Bot {
     this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
     this.sym = {};
     for (const epic of EPICS) {
-      this.sym[epic] = { epic, cfg: { ...defaultConfig(epic), ...TRAIL, pipUsd: PIP[epic] }, enabled: false, basket: newBasket(epic), trend: newTrend(), gt: newGtrend(), shadow: newShadow(epic), attempt: null, days: [], daysAt: 0, m5: [], m5At: 0, h1: [], h1At: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
+      this.sym[epic] = { epic, cfg: { ...defaultConfig(epic), ...TRAIL, pipUsd: PIP[epic], ...GUARD }, enabled: false, basket: newBasket(epic), trend: newTrend(), gt: newGtrend(), shadow: newShadow(epic), attempt: null, days: [], daysAt: 0, m5: [], m5At: 0, h1: [], h1At: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
     }
   }
 
@@ -235,9 +239,32 @@ export class Bot {
       if (p) tr.pos.lastUpl = p.upl;
     }
     for (const a of res.actions) {
-      if (a.type === 'open') await this.trendOpen(s, a);
-      else if (a.type === 'close') await this.trendClose(s, a.reason);
+      if (a.type === 'open') { if (this.sameDirOk(s, a.dir, tr)) await this.trendOpen(s, a); }
+      else if (a.type === 'close') {
+        // un stop virtuel (protection) reste exécuté ; un signal de sortie, non
+        if (a.reason !== 'stop' && s.cfg.noSignalClose) { this.signalCloseSkipped(s, tr); continue; }
+        await this.trendClose(s, a.reason);
+      }
     }
+  }
+
+  /** Un trade du même marché est-il déjà ouvert dans ce sens ? Sinon le signal n'est pas envoyé (journal une fois). */
+  sameDirOk(s, dir, st) {
+    if (!s.cfg.sameDirOnly) return true;
+    if (this.positions.some((p) => p.epic === s.epic && p.dir === dir)) return true;
+    const key = `${st.signal?.t || st.want?.day || ''}:${dir}`;
+    if (st.sameDirWarned !== key) {
+      st.sameDirWarned = key;
+      this.log(s.epic, 'warn', `Signal ${D(dir)} non envoyé : aucun trade ${D(dir)} ${SYMBOLS[s.epic].label} en cours sur le compte (réglage « même sens uniquement »)`);
+    }
+    return false;
+  }
+
+  signalCloseSkipped(s, st) {
+    const key = st.signal?.t || st.lastDay || 0;
+    if (st.closeWarned === key) return;
+    st.closeWarned = key;
+    this.log(s.epic, 'warn', 'Signal de sortie ignoré : aucun signal ne clôture un trade en cours (réglage). Sortie par le stop ou le bouton Clôturer.');
   }
 
   async trendOpen(s, a) {
@@ -342,10 +369,10 @@ export class Bot {
     }
     if (!tradeable && res.actions.length) return; // marché fermé : l'ordre attendra la réouverture
     for (const a of res.actions) {
-      if (a.type === 'add') await this.gtAdd(s, a.size);
-      else if (a.type === 'closeAll') await this.gtCloseAll(s, a.reason);
+      if (a.type === 'add') { if (this.sameDirOk(s, 1, st)) await this.gtAdd(s, a.size); }
+      else if (a.type === 'closeAll') { if (s.cfg.noSignalClose) { st.want = null; this.signalCloseSkipped(s, st); continue; } await this.gtCloseAll(s, a.reason); }
       // une réduction de taille ne défait pas un stop suiveur déjà remonté
-      else if (a.type === 'rebuild') { if (st.legs.some((l) => l.trailed)) { st.want = null; continue; } if (await this.gtCloseAll(s, 'rebal')) await this.gtAdd(s, a.size); }
+      else if (a.type === 'rebuild') { if (st.legs.some((l) => l.trailed) || s.cfg.noSignalClose) { st.want = null; continue; } if (await this.gtCloseAll(s, 'rebal')) await this.gtAdd(s, a.size); }
     }
   }
 
@@ -561,7 +588,7 @@ export class Bot {
     }
     if (next.fast !== undefined && next.slow <= next.fast) throw new Error('L\'EMA lente doit être plus longue que la rapide.');
     if (patch.tpMode && ['FIXED', 'SCALED'].includes(patch.tpMode)) next.tpMode = patch.tpMode;
-    for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard', 'trailOn']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
+    for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard', 'trailOn', 'noSignalClose', 'sameDirOnly']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
     s.cfg = next;
     this.log(epic, 'info', 'Réglages mis à jour');
   }

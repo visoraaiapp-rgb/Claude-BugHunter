@@ -125,7 +125,7 @@ test('robot : mode Tendance réservé au bitcoin', () => {
 test('robot : entrée sur cassure avec stop chez le courtier, stop touché, aucune réouverture', async () => {
   const broker = new TrendBroker();
   const bot = new Bot({ broker, calendar: cal() });
-  bot.setConfig('BTCUSD', { mode: 'trend' });
+  bot.setConfig('BTCUSD', { mode: 'trend', sameDirOnly: false, noSignalClose: false });
   bot.setEnabled('BTCUSD', true);
   await bot.tick();
   assert.equal(bot.status, 'running', bot.lastError);
@@ -154,7 +154,7 @@ test('robot : entrée sur cassure avec stop chez le courtier, stop touché, aucu
 test('robot : clôture manuelle de la position tendance', async () => {
   const broker = new TrendBroker();
   const bot = new Bot({ broker, calendar: cal() });
-  bot.setConfig('BTCUSD', { mode: 'trend' });
+  bot.setConfig('BTCUSD', { mode: 'trend', sameDirOnly: false, noSignalClose: false });
   bot.setEnabled('BTCUSD', true);
   await bot.tick();
   assert.throws(() => bot.setConfig('BTCUSD', { mode: 'auto' }), /position tendance est ouverte/);

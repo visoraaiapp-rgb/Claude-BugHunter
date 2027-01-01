@@ -34,7 +34,7 @@ class Broker extends SimBroker {
 
 function trendBot(broker) {
   const bot = new Bot({ broker, calendar: cal() });
-  bot.setConfig('BTCUSD', { mode: 'trend' });
+  bot.setConfig('BTCUSD', { mode: 'trend', sameDirOnly: false, noSignalClose: false });
   return bot;
 }
 const btcPreds = (bot) => bot.preds.filter((p) => p.epic === 'BTCUSD');

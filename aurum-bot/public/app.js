@@ -735,6 +735,11 @@ function renderSettings() {
       ${field('cooldownSec', 'Pause entre deux paniers (s)', c.cooldownSec, '1')}
     </div>`}
 
+    ${isTrend(s) || isGt(s) ? `<div class="sec">Signaux automatiques</div>
+    <div class="card set">
+      ${toggle('noSignalClose', 'Aucune clôture par signal', c.noSignalClose, 'Un trade en cours ne se ferme que par son stop (ou le bouton Clôturer)')}
+      ${toggle('sameDirOnly', 'Même sens uniquement', c.sameDirOnly, `Un signal n'est envoyé que si un trade ${MK[epic].name} est déjà ouvert dans ce sens`)}
+    </div>` : ''}
     ${isTrend(s) || isGt(s) ? `<div class="sec">Stop suiveur</div>
     <div class="card set">
       ${toggle('trailOn', 'Stop suiveur sur gain', c.trailOn, 'Remplace le breakeven sur les trades automatiques')}
