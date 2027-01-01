@@ -27,6 +27,16 @@ Il n'y a aucune dépendance à installer : la seule bibliothèque utilisée,
 [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), est fournie dans `vendor/`.
 Le site étant statique, on peut aussi l'héberger tel quel sur Vercel, Netlify ou GitHub Pages.
 
+## Interface
+
+- **Accueil** (tableau de bord) : mode (simulation ou réel), état du serveur 24h/24, pilote, protection,
+  traders copiés, étapes de mise en route et accès rapides.
+- **Copy-trading** en 4 étapes guidées (barre d'étapes) : 1. Traders (pilote), 2. Réglages, 3. Activer
+  (lancement et serveur 24h/24), 4. Suivi (journal).
+- Sur téléphone, la navigation est une barre d'icônes en bas de l'écran. Les effets lumineux (aurore,
+  liserés néon, dégradés animés) restent légers sur mobile et s'arrêtent si « réduire les animations »
+  est activé sur l'appareil.
+
 ## 1. Backtest
 
 | | |
