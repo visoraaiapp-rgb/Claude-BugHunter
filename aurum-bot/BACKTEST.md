@@ -296,3 +296,21 @@ qui décide, pas la stratégie. Les autres familles limitées à 1 trade/jour (B
 cassure, momentum) sont toutes négatives en test (−0,03 à −0,22 R).
 
 **Conclusion : pas de stratégie fiable à 1 trade par session de Tokyo non plus.**
+
+## Or : suivi de tendance lent (mode « Tendance lente »)
+
+Script : `scripts/trend_gold.py` (clôtures journalières PAXG 09/2020-12/2026). Moteur du robot : `lib/goldtrend.js`.
+Règle : EMA 50 > EMA 200 journalières → acheteur, sinon à plat ; taille pour 15 % de volatilité annuelle (levier max 3×),
+ajustée si l'écart dépasse 20 % ; financement nocturne d'un CFD long compté (0,02 %/jour par défaut).
+
+| | Rendement annuel | Baisse max. | Entrées |
+|---|---|---|---|
+| Réglage du robot (50/200, 15 %) | **+8,7 %** | 22 % | 12 en 6 ans |
+| Acheter et garder, même financement | +1,8 % | 41 % | — |
+| 18 variantes (EMA 20/100 à 100/300, vol. 10-20 %) | +6,4 à +14,9 % (18/18 positives) | 14 à 38 % | 6 à 20 |
+| Financement 0,03 %/jour | +4,7 à +11,6 % (18/18 positives) | | |
+
+Par année (réglage du robot) : 2021 −13 %, 2022 −2 %, 2023 0 %, 2024 +29 %, 2025 +62 %, 2026 −5 %.
+Le gain vient des grandes tendances (2024-2025) ; les années sans tendance perdent un peu. Le moteur JS (320 jours
+d'historique) donne le même signal que le backtest 96,6 % des jours. Au 30/12/2026 : EMA 50 ≈ 3 710 < EMA 200 ≈ 4 076
+→ à plat.

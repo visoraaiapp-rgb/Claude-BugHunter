@@ -9,6 +9,7 @@
 import { newBasket, step, onFilled, onClosed } from './strategy.js';
 import { newTrend, trendStep } from './turtle.js';
 import { newIct, ictStep } from './ict.js';
+import { newGtrend, gtStep } from './goldtrend.js';
 
 // Marge exigée par Capital.com pour un particulier (UE) : or 1:20, crypto 1:2.
 export const MARGIN_RATE = { GOLD: 0.05, BTCUSD: 0.5 };
@@ -16,7 +17,7 @@ export const MARGIN_ERR = /marg|fund|insufficient|not.?enough|balance|risk.?chec
 const MAX_PREDS = 300;
 
 export function newShadow(epic) {
-  return { epic, mode: null, basket: newBasket(epic), trend: newTrend(), ict: newIct(), pos: [], seq: 0, cur: null, used: 0, real: 0 };
+  return { epic, mode: null, basket: newBasket(epic), trend: newTrend(), ict: newIct(), gt: newGtrend(), pos: [], seq: 0, cur: null, used: 0, real: 0 };
 }
 
 const px = (dir, q, open) => ((dir > 0) === open ? q.ask : q.bid);
@@ -38,6 +39,7 @@ export function shadowStep(sh, s, preds, ctx) {
   }
   if (cfg.mode === 'trend') trendShadow(sh, s, preds, ctx);
   else if (cfg.mode === 'ict') ictShadow(sh, s, preds, ctx);
+  else if (cfg.mode === 'gtrend') gtShadow(sh, s, preds, ctx);
   else basketShadow(sh, s, preds, ctx);
   const cur = preds.find((p) => p.id === sh.cur);
   if (cur && !cur.closedAt) cur.floating = (sh.real || 0) + sh.pos.reduce((a, p) => a + mark(p, q), 0);
@@ -177,6 +179,40 @@ function ictShadow(sh, s, preds, ctx) {
       closeRecord(sh, preds, ctx, sh.real, exit, a.reason);
       st.pos = null;
       sh.pos = [];
+      sh.real = 0;
+    }
+  }
+}
+
+// ---------- Tendance lente (or) ----------
+function gtShadow(sh, s, preds, ctx) {
+  const q = ctx.quote;
+  const st = sh.gt;
+  const res = gtStep(st, s.cfg, {
+    now: ctx.now, days: ctx.days, bid: q.bid, ask: q.ask, alive: null, enabled: true,
+    equity: ctx.account?.equity ?? 0, rules: ctx.rules, maxSpread: s.cfg.maxSpread,
+  });
+  const closeLegs = () => {
+    const exit = px(1, q, false);
+    for (const l of sh.pos) sh.real += (exit - l.level) * l.size;
+    sh.pos = [];
+    st.legs = [];
+    return exit;
+  };
+  const add = (size) => {
+    const level = px(1, q, true);
+    const id = `V${++sh.seq}`;
+    sh.pos.push({ id, dir: 1, size, level });
+    st.legs.push({ dealId: id, size, level, time: ctx.now });
+    st.want = null;
+    if (!sh.cur) { sh.real = 0; openRecord(sh, s, preds, ctx, 1, size, level); } else layerAdded(sh, s, preds, ctx, size, level);
+  };
+  for (const a of res.actions) {
+    if (a.type === 'add') add(a.size);
+    else if (a.type === 'rebuild') { closeLegs(); add(a.size); }
+    else if (a.type === 'closeAll' && sh.cur) {
+      const exit = closeLegs();
+      closeRecord(sh, preds, ctx, sh.real, exit, a.reason);
       sh.real = 0;
     }
   }
