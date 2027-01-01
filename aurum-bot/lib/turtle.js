@@ -64,7 +64,7 @@ export function trendStep(tr, cfg, ctx) {
   if (tr.pos && ctx.alive && !ctx.alive.has(tr.pos.dealId) && ctx.now - (tr.pos.time || 0) > 30e3) {
     gone = tr.pos;
     tr.pos = null;
-    ev('stop', `Position ${D(gone.dir)} ${gone.size} fermée chez le courtier (stop @ ${f(gone.stop)} ou clôture manuelle)`);
+    ev('stop', gone.trailed ? `Stop suiveur touché @ ${f(gone.stop)} · position ${D(gone.dir)} ${gone.size} clôturée (gain protégé)` : `Position ${D(gone.dir)} ${gone.size} fermée chez le courtier (stop @ ${f(gone.stop)} ou clôture manuelle)`);
   }
 
   const lv = levels(ctx.days || [], cfg);

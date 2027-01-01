@@ -9,6 +9,15 @@ import { SimBroker } from './sim.js';
 import { Calendar } from './calendar.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const TRAIL_EVERY = 5000; // stop suiveur : un contrôle toutes les 5 s
+const TRAIL_UNTIL = 55000; // jusqu'à la fin de la minute (la fonction vit 60 s au plus)
+
+/** Travail poursuivi après la réponse (waitUntil de Vercel), si la plateforme le permet. */
+function waitUntil(promise) {
+  const ctx = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
+  if (typeof ctx?.waitUntil === 'function') { ctx.waitUntil(promise); return true; }
+  return false;
+}
 const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' };
 
 export function createApp({ env = process.env, store }) {
@@ -88,8 +97,12 @@ export function createApp({ env = process.env, store }) {
         const key = (req.headers.authorization || '').replace(/^Bearer /, '') || url.searchParams.get('key') || '';
         const want = env.CRON_SECRET || '';
         if (!want || key.length !== want.length || !crypto.timingSafeEqual(Buffer.from(key), Buffer.from(want))) return send(res, 401, { error: 'Clé invalide' });
+        const t0 = Date.now();
         const r = await tickIfDue({ cron: true, wait: 5000 });
-        return send(res, 200, { ok: true, ticked: !!r.out, busy: !!r.busy, status: r.bot?.status, error: r.bot?.lastError || null });
+        // stop suiveur : contrôles toutes les 5 s jusqu'à la fin de la minute, après la réponse
+        const follow = r.bot && Object.values(r.bot.sym).some((s) => s.cfg.trailOn && r.bot.trailLegs(s).length);
+        const bg = follow && waitUntil(trailLoop(t0, t0 + TRAIL_UNTIL));
+        return send(res, 200, { ok: true, ticked: !!r.out, busy: !!r.busy, status: r.bot?.status, error: r.bot?.lastError || null, trail: follow ? (bg ? 'toutes les 5 s' : 'chaque minute') : 'aucune position suivie' });
       }
 
       if (p === '/api/login' && req.method === 'POST') {
@@ -141,5 +154,20 @@ export function createApp({ env = process.env, store }) {
     }
   }
 
-  return { handle, tickIfDue, useCapital };
+  /** Stop suiveur toutes les 5 s jusqu'à `until`, sous verrou (un cycle normal passe toujours en premier). */
+  async function trailLoop(t0, until) {
+    let next = t0 + TRAIL_EVERY;
+    while (next < Date.now()) next += TRAIL_EVERY;
+    let passes = 0;
+    while (next < until) {
+      await sleep(Math.max(0, next - Date.now()));
+      next += TRAIL_EVERY;
+      const r = await locked((bot) => bot.trailPass(), { wait: 1500 }).catch(() => ({}));
+      if (r.out === false) break; // plus aucune position suivie
+      if (r.out) passes++;
+    }
+    return passes;
+  }
+
+  return { handle, tickIfDue, trailLoop, useCapital };
 }

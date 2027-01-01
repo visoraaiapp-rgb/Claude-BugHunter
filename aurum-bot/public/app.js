@@ -36,7 +36,7 @@ const isTrend = (s) => s.cfg.mode === 'trend';
 const isGt = (s) => s.cfg.mode === 'gtrend';
 const STRAT = { A: 'FVG H1 + Asian High (Tokyo) liquidé + IFVG M5', B: 'OTE H1 + IFVG M5' };
 const TPM = { FIXED: 'Fixe', SCALED: 'Progressif' };
-const REASON = { tp: 'objectif atteint', maxloss: 'perte max.', manual: 'clôture manuelle', 'trend-exit': 'sortie de tendance', 'trend-stop': 'stop de protection', 'trend-manual': 'clôture manuelle', 'ict-tp': 'TP Smart Money', 'ict-stop': 'stop Smart Money', 'ict-time': 'clôture de 20 h UTC', 'ict-manual': 'clôture manuelle', 'ict-be': 'sortie à l\'entrée', 'gt-exit': 'sortie de tendance', 'gt-rebal': 'ajustement de taille', 'gt-manual': 'clôture manuelle' };
+const REASON = { tp: 'objectif atteint', maxloss: 'perte max.', manual: 'clôture manuelle', 'trend-exit': 'sortie de tendance', 'trend-stop': 'stop de protection', 'trend-manual': 'clôture manuelle', 'ict-tp': 'TP Smart Money', 'ict-stop': 'stop Smart Money', 'ict-time': 'clôture de 20 h UTC', 'ict-manual': 'clôture manuelle', 'ict-be': 'sortie à l\'entrée', 'gt-exit': 'sortie de tendance', 'gt-rebal': 'ajustement de taille', 'gt-manual': 'clôture manuelle', 'gt-trail': 'stop suiveur', 'trend-trail': 'stop suiveur' };
 const KIND = { order: 'ORDRE', tp: 'GAIN', stop: 'STOP', error: 'ERREUR', warn: 'ALERTE', news: 'ANNONCE', zone: 'ZONE', guard: 'GARDE', signal: 'SIGNAL', basket: 'PANIER', equity: 'COMPTE', info: 'INFO' };
 
 // Annonces économiques (Forex Factory) : traduction des intitulés courants.
@@ -433,7 +433,7 @@ function basketCard(s) {
       <div><span>Flottant</span><b class="${cls(g.floating)}">${smoney(g.floating)}</b></div>
       <div><span>Prix moyen</span><b>${fmtN(avg, 2)}</b></div>
       <div><span>Positions</span><b>${g.legs.length}</b></div>
-      <div><span>Stop</span><b>sortie sur croisement</b></div>
+      <div><span>Stop</span><b class="${g.legs.some((l) => l.trailed) ? 'amber' : ''}">${g.legs.some((l) => l.trailed) ? `suiveur ${fmtN(Math.max(...g.legs.filter((l) => l.trailed).map((l) => l.stop)), 2)}` : 'sortie sur croisement'}</b></div>
     </div>
     <button class="btn red" style="margin-top:12px" data-act="closeall" data-epic="${s.epic}">Clôturer la position ${MK[s.epic].name}</button>` : `<div class="empty" style="padding:8px 0 2px">Aucune position · ${g.signal?.on ? 'tendance haussière' : 'attente du croisement haussier EMA 50 / 200'}</div>`}
   </div>`;
@@ -734,6 +734,15 @@ function renderSettings() {
       ${field('maxSpread', 'Écart achat/vente max. à l\'entrée', c.maxSpread)}
       ${field('cooldownSec', 'Pause entre deux paniers (s)', c.cooldownSec, '1')}
     </div>`}
+
+    ${isTrend(s) || isGt(s) ? `<div class="sec">Stop suiveur</div>
+    <div class="card set">
+      ${toggle('trailOn', 'Stop suiveur sur gain', c.trailOn, 'Remplace le breakeven sur les trades automatiques')}
+      ${field('trailPips', 'Actif à partir de (pips de gain)', c.trailPips, '1', `1 pip = ${fmtN(c.pipUsd, c.pipUsd < 1 ? 2 : 0)} $ · ${fmtN(c.trailPips * c.pipUsd, 2)} $ de mouvement`)}
+      ${field('trailKeep', 'Part du gain max. gardée (%)', c.trailKeep, '5')}
+      ${field('pipUsd', 'Valeur d\'un pip ($ de prix)', c.pipUsd, '0.01', 'Or : 0,10 $ · Bitcoin : 1 $')}
+    </div>
+    <div class="alert info"><b>Stop suiveur</b> : jusqu'à +${c.trailPips} pips, le stop ne bouge pas. À partir de +${c.trailPips} pips, le serveur remonte le stop pour garder ${c.trailKeep} % du gain maximal atteint (+${c.trailPips} → stop à +${Math.round(c.trailPips * c.trailKeep / 100)} ; +${c.trailPips * 2} → +${Math.round(c.trailPips * 2 * c.trailKeep / 100)}). Contrôle toutes les 5 s, jamais de recul ; le TP éventuel ne change pas.</div>` : ''}
 
     <div class="sec">Protection</div>
     <div class="card set">

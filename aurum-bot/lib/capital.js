@@ -153,6 +153,8 @@ export class CapitalBroker {
       upl: +(p.upl ?? 0),
       time: Date.parse(p.createdDateUTC ? `${p.createdDateUTC.replace(/Z$/, '')}Z` : p.createdDate || '') || 0,
       bid: +m.bid, ask: +m.offer,
+      stop: p.stopLevel != null ? +p.stopLevel : null,
+      tp: p.profitLevel != null ? +p.profitLevel : null,
     }));
   }
 

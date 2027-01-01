@@ -63,7 +63,7 @@ export function gtStep(st, cfg, ctx) {
       if (!ctx.alive.has(l.dealId) && ctx.now - (l.time || 0) > 30e3) {
         gone.push(l);
         st.legs = st.legs.filter((x) => x !== l);
-        ev('warn', `Position ${l.size} fermée hors du robot`);
+        ev(l.trailed ? 'stop' : 'warn', l.trailed ? `Stop suiveur touché @ ${f(l.stop)} · position ${l.size} clôturée (gain protégé)` : `Position ${l.size} fermée hors du robot`);
       }
     }
   }

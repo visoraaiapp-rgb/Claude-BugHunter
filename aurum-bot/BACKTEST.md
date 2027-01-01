@@ -314,3 +314,17 @@ Par année (réglage du robot) : 2021 −13 %, 2022 −2 %, 2023 0 %, 2024 +29 %
 Le gain vient des grandes tendances (2024-2025) ; les années sans tendance perdent un peu. Le moteur JS (320 jours
 d'historique) donne le même signal que le backtest 96,6 % des jours. Au 30/12/2026 : EMA 50 ≈ 3 710 < EMA 200 ≈ 4 076
 → à plat.
+
+## Stop suiveur sur gain (Tendance lente, or)
+
+Script : `scripts/trail_gold.py` (chemin en bougies 1 min PAXG, 01/2024-12/2026, 1 once, écart 0,40 $ par trade).
+Règle : rien jusqu'à +60 pips ; ensuite le stop garde 50 % du gain maximal atteint, jamais de recul. Après un stop,
+rachat le lendemain si la tendance EMA 50/200 est toujours haussière (comportement du robot).
+
+| | Gain ($ par once) | Trades |
+|---|---|---|
+| Sans stop suiveur | +2 024 | 1 |
+| Stop suiveur dès 60 pips de 0,10 $ (6 $) | +1 925 | 449 |
+| Stop suiveur dès 60 $ | +2 264 | 55 |
+
+Le robot contrôle toutes les 5 s ; le test utilise les plus hauts / plus bas de chaque minute (approximation).

@@ -7,6 +7,7 @@ import { SYMBOLS, MODES, defaultConfig, newBasket, step, onFilled, onOpenFailed,
 import { TREND, DAY, newTrend, trendStep } from './turtle.js';
 import { GTREND, newGtrend, gtStep, held } from './goldtrend.js';
 import { newShadow, shadowStep } from './shadow.js';
+import { TRAIL, PIP, trailLevel } from './trail.js';
 
 export const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
@@ -37,7 +38,7 @@ export class Bot {
     this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
     this.sym = {};
     for (const epic of EPICS) {
-      this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), trend: newTrend(), gt: newGtrend(), shadow: newShadow(epic), attempt: null, days: [], daysAt: 0, m5: [], m5At: 0, h1: [], h1At: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
+      this.sym[epic] = { epic, cfg: { ...defaultConfig(epic), ...TRAIL, pipUsd: PIP[epic] }, enabled: false, basket: newBasket(epic), trend: newTrend(), gt: newGtrend(), shadow: newShadow(epic), attempt: null, days: [], daysAt: 0, m5: [], m5At: 0, h1: [], h1At: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
     }
   }
 
@@ -197,6 +198,7 @@ export class Bot {
       for (const a of res.actions) await this.execute(s, a, floating);
       await this.syncStop(s);
     }
+    await this.trailStops();
 
     // robot fantôme : ce que la stratégie aurait fait, exécuté ou non en réel
     for (const s of Object.values(this.sym)) {
@@ -226,7 +228,7 @@ export class Bot {
     if (res.gone) {
       const g = res.gone;
       const est = g.dir * ((g.dir > 0 ? s.quote.bid : s.quote.ask) - g.level) * g.size;
-      this.history.push({ t: now, epic: s.epic, layers: 1, reason: 'trend-stop', profit: g.lastUpl ?? est, start: g.time });
+      this.history.push({ t: now, epic: s.epic, layers: 1, reason: g.trailed ? 'trend-trail' : 'trend-stop', profit: g.lastUpl ?? est, start: g.time });
     }
     if (tr.pos) {
       const p = this.positions.find((x) => x.dealId === tr.pos.dealId);
@@ -275,6 +277,51 @@ export class Bot {
     }
   }
 
+  // ---------- stop suiveur sur gain ----------
+  /** Positions automatiques concernées : Tendance (une position) et Tendance lente (morceaux). */
+  trailLegs(s) {
+    if (s.cfg.mode === 'trend') return s.trend.pos ? [s.trend.pos] : [];
+    if (s.cfg.mode === 'gtrend') return s.gt.legs;
+    return [];
+  }
+
+  /** Remonte les stops d'après les positions lues (this.positions). Appelé à chaque cycle et toutes les 5 s. */
+  async trailStops() {
+    for (const s of Object.values(this.sym)) {
+      const c = s.cfg;
+      if (!c.trailOn || !(c.trailPips > 0)) continue;
+      for (const l of this.trailLegs(s)) {
+        const p = this.positions.find((x) => x.dealId === l.dealId);
+        if (!p) continue;
+        const dir = l.dir ?? 1;
+        const cur = Number.isFinite(l.stop) ? l.stop : (Number.isFinite(p.stop) ? p.stop : null);
+        const lvl = trailLevel({ dir, entry: l.level ?? p.level, price: dir > 0 ? p.bid : p.ask, stop: cur, pip: c.pipUsd || PIP[s.epic], startPips: c.trailPips, keepPct: c.trailKeep, decimals: SYMBOLS[s.epic].decimals });
+        if (lvl === null) continue;
+        try {
+          await this.broker.updatePosition(l.dealId, lvl, Number.isFinite(p.tp) ? p.tp : undefined);
+          const first = !l.trailed;
+          l.stop = lvl;
+          l.trailed = true;
+          if (s.trend.pos === l) l.brokerStop = true;
+          const kept = ((lvl - (l.level ?? p.level)) * dir) / (c.pipUsd || PIP[s.epic]);
+          if (first) this.log(s.epic, 'order', `Stop suiveur activé · stop remonté à ${lvl.toFixed(2)} (+${Math.round(kept)} pips garantis)`);
+          else if (Date.now() - (l.trailLogAt || 0) > 5 * 60e3) this.log(s.epic, 'info', `Stop suiveur remonté à ${lvl.toFixed(2)} (+${Math.round(kept)} pips garantis)`);
+          if (first || Date.now() - (l.trailLogAt || 0) > 5 * 60e3) l.trailLogAt = Date.now();
+        } catch (e) {
+          if (Date.now() - (l.trailErrAt || 0) > 60e3) { l.trailErrAt = Date.now(); this.log(s.epic, 'error', `Stop suiveur refusé (${l.dealId}) : ${e.message}`); }
+        }
+      }
+    }
+  }
+
+  /** Passage rapide (toutes les 5 s) : positions du courtier, puis stops. Rien d'autre. */
+  async trailPass() {
+    if (!Object.values(this.sym).some((s) => s.cfg.trailOn && this.trailLegs(s).length)) return false;
+    this.positions = await this.broker.positions();
+    await this.trailStops();
+    return true;
+  }
+
   // ---------- mode Tendance lente (or) ----------
   async gtCycle(s, now, alive) {
     const st = s.gt;
@@ -288,7 +335,7 @@ export class Bot {
       if (e.kind === 'signal' && !s.enabled && !st.legs.length) continue;
       this.log(s.epic, e.kind, e.text);
     }
-    for (const l of res.gone) this.history.push({ t: now, epic: s.epic, layers: 1, reason: 'gt-manual', profit: l.lastUpl ?? 0, start: l.time });
+    for (const l of res.gone) this.history.push({ t: now, epic: s.epic, layers: 1, reason: l.trailed ? 'gt-trail' : 'gt-manual', profit: l.lastUpl ?? 0, start: l.time });
     for (const l of st.legs) {
       const p = this.positions.find((x) => x.dealId === l.dealId);
       if (p) l.lastUpl = p.upl;
@@ -297,7 +344,8 @@ export class Bot {
     for (const a of res.actions) {
       if (a.type === 'add') await this.gtAdd(s, a.size);
       else if (a.type === 'closeAll') await this.gtCloseAll(s, a.reason);
-      else if (a.type === 'rebuild') { if (await this.gtCloseAll(s, 'rebal')) await this.gtAdd(s, a.size); }
+      // une réduction de taille ne défait pas un stop suiveur déjà remonté
+      else if (a.type === 'rebuild') { if (st.legs.some((l) => l.trailed)) { st.want = null; continue; } if (await this.gtCloseAll(s, 'rebal')) await this.gtAdd(s, a.size); }
     }
   }
 
@@ -504,16 +552,16 @@ export class Bot {
       s.gt = newGtrend();
       s.daysAt = 0;
     }
-    const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600], entryDays: [10, 100], exitDays: [5, 60], stopAtr: [0.5, 5], riskPct: [0.1, 3], maxRiskPct: [0.1, 5], fast: [10, 100], slow: [50, 300], volTarget: [5, 30], maxLev: [0.5, 5], rebalPct: [5, 50] };
+    const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600], entryDays: [10, 100], exitDays: [5, 60], stopAtr: [0.5, 5], riskPct: [0.1, 3], maxRiskPct: [0.1, 5], fast: [10, 100], slow: [50, 300], volTarget: [5, 30], maxLev: [0.5, 5], rebalPct: [5, 50], trailPips: [0, 100000], trailKeep: [5, 95], pipUsd: [0.0001, 100] };
     for (const [k, [lo, hi]] of Object.entries(nums)) {
       if (patch[k] === undefined || patch[k] === '') continue;
       const v = +String(patch[k]).replace(',', '.');
       if (!Number.isFinite(v)) throw new Error(`Valeur invalide pour ${k}`);
-      next[k] = Math.min(hi, Math.max(lo, ['maxLayers', 'entryDays', 'exitDays', 'fast', 'slow'].includes(k) ? Math.round(v) : v));
+      next[k] = Math.min(hi, Math.max(lo, ['maxLayers', 'entryDays', 'exitDays', 'fast', 'slow', 'trailPips'].includes(k) ? Math.round(v) : v));
     }
     if (next.fast !== undefined && next.slow <= next.fast) throw new Error('L\'EMA lente doit être plus longue que la rapide.');
     if (patch.tpMode && ['FIXED', 'SCALED'].includes(patch.tpMode)) next.tpMode = patch.tpMode;
-    for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
+    for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard', 'trailOn']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
     s.cfg = next;
     this.log(epic, 'info', 'Réglages mis à jour');
   }
