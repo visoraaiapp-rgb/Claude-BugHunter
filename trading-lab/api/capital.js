@@ -7,7 +7,7 @@
 //   ?action=activity&hours=1 ordres réellement passés sur le compte (ouvertures, clôtures),
 //                            avec positions ouvertes et solde : utilisé pour les notifications
 
-import { checkAuth, loadConfig, tradingMode, maxAmount } from '../lib/server.js';
+import { checkAuth, loadConfig, tradingMode } from '../lib/server.js';
 import { CapitalClient, capitalConfigured, capitalEnv } from '../lib/capital.js';
 import { hlAllPerps, matchMarkets } from '../lib/markets.js';
 import { buildJournal } from '../lib/journal.js';
@@ -71,7 +71,6 @@ export default async function handler(req, res) {
     env: capitalEnv(),
     configured: capitalConfigured(),
     telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
-    maxUsd: maxAmount(),
   };
   try {
     const cfg = loadConfig();

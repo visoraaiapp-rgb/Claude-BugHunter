@@ -1,7 +1,7 @@
 {
   "name": "Trading Lab",
   "short_name": "Trading Lab",
-  "description": "Backtesting, suivi smart money, alertes et copy-trading.",
+  "description": "Copy-trading automatique des meilleurs traders Hyperliquid sur Capital.com, avec notifications Telegram.",
   "lang": "fr",
   "start_url": "/",
   "scope": "/",

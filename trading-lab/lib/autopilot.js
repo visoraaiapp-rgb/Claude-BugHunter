@@ -349,20 +349,24 @@ export async function autopilotStep(cfg, { now = Date.now(), deadline = 0, persi
 }
 
 /** Message Telegram du pilote (null : rien à signaler). */
+const leadersLabel = (n) => (n > 1 ? `${n} leaders copiés` : n === 1 ? '1 leader copié' : 'aucun leader copié');
+
+/** Message Telegram du pilote : combien de leaders sont copiés (1, 2 ou 3), lesquels et pourquoi. */
 export function describeAuto(r) {
   if (!r?.searched) return null;
   const who = (a, n) => `${n ? `${n} ` : ''}${a.slice(0, 6)}…${a.slice(-4)}`;
   const team = r.team || [];
-  if (!team.length && !r.error) return `🏆 Pilote automatique : trader retiré (${r.reason}). Aucun trader valide pour l'instant, nouvelle recherche automatique.`;
-  if (r.error) return `🏆 Pilote automatique : recherche (${r.reason}) sans résultat — ${r.error}.`;
-  if (!r.changed) return `🔄 Pilote automatique (${r.reason}) : ${team.map((m) => who(m.address, m.name)).join(', ')} ${team.length > 1 ? 'restent copiés' : 'reste copié'}.`;
+  if (!team.length && !r.error) return `👥 Pilote automatique : ${leadersLabel(0)} (${r.reason}). Aucun trader valide pour l'instant, nouvelle recherche automatique.`;
+  if (r.error) return `👥 Pilote automatique : recherche (${r.reason}) sans résultat — ${r.error}.`;
+  if (!r.changed) return `🔄 Pilote automatique (${r.reason}) : ${leadersLabel(team.length)}, inchangé${team.length > 1 ? 's' : ''} — ${team.map((m) => who(m.address, m.name)).join(', ')}.`;
   const pct = (x) => `${((+x || 0) * 100).toFixed(1)} %`;
   const stats = (m) => `ROI 30 j ${pct(m.roiMonth)} · 7 j ${pct(m.roiWeek)} · gains du jour ${Math.round(m.pnlDay).toLocaleString('fr-FR')} $ · compte ${Math.round(m.accountValue).toLocaleString('fr-FR')} $`;
   const warn = r.saved?.error ? `\n⚠️ Non enregistré dans la tâche : ${r.saved.error}` : '';
   if (team.length === 1) {
     const m = team[0];
-    return `🏆 Pilote automatique (${r.reason}) : nouveau trader copié ${who(m.address, m.name)}\n${m.address}\n${stats(m)}${warn}`;
+    return `👥 ${leadersLabel(1)} (${r.reason}) : nouveau trader copié ${who(m.address, m.name)}\n${m.address}\n${stats(m)}${warn}`;
   }
   const lines = team.map((m, i) => `${i + 1}. ${who(m.address, m.name)} · ${stats(m)}\n${m.address}`);
-  return `🏆 Pilote automatique (${r.reason}) : nouvelle équipe copiée (vote 2 sur 3)\n${lines.join('\n')}${warn}`;
+  const vote = team.length >= 3 ? ' — vote 2 sur 3' : '';
+  return `👥 ${leadersLabel(team.length)} (${r.reason})${vote}\n${lines.join('\n')}${warn}`;
 }

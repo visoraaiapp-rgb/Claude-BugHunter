@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rankDay, rankPro, chooseTeam, findBestTrader, needSearch, applyPick, normalizeAuto, autopilotStep, parisDay, parisWeek, describeAuto, INACTIVE_MS, _resetCache } from '../lib/autopilot.js';
-import { normalizeCopy, planCopy, runCopy, runTrail, trailLevel, pipSize } from '../lib/server.js';
+import { normalizeCopy, planCopy, runCopy, breakevenLevel, pipSize } from '../lib/server.js';
 import { tradeAmount } from '../js/copysim.js';
 
 const A = (c) => '0x' + c.repeat(40);
@@ -61,16 +61,41 @@ test('normalizeCopy : le pilote impose un seul leader et toutes ses positions', 
   const c = normalizeCopy({ leaders: [A('1'), A('2')], minAgree: 2, auto: { enabled: true, leader: A('9') } });
   assert.deepEqual(c.leaders, [A('9')]);
   assert.equal(c.minAgree, 1);
-  assert.equal(c.joinExisting, true);
+  assert.equal(c.joinExisting, false); // nouveaux signaux seulement
   const c2 = normalizeCopy({ leaders: [A('1')], auto: { enabled: true } });
   assert.deepEqual(c2.leaders, []);
 });
 
-test('planCopy : après un changement de trader, les positions de l\'ancien sont fermées', () => {
-  const copy = normalizeCopy({ markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' }, maxPositions: 3, auto: { enabled: true, leader: A('d'), prevLeader: A('c'), since: now - 60e3 } });
-  const acts = planCopy({ copy, leaderPositions: [{ coin: 'ETH', size: 1, value: 5000, leader: A('d'), account: 1e5 }], leaderFills: [], mine: [{ epic: 'BTCUSD', dir: 1, dealId: 'X', size: 1 }], now });
-  assert.ok(acts.some((a) => a.type === 'close' && a.epic === 'BTCUSD' && /changement/.test(a.reason)));
-  assert.ok(acts.some((a) => a.type === 'open' && a.epic === 'ETHUSD')); // position existante du nouveau trader rejointe
+test('planCopy : après un changement de trader, seules les positions ouvertes par le pilote sont fermées', () => {
+  const copy = normalizeCopy({ markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' }, maxPositions: 3, owned: ['X'], auto: { enabled: true, leader: A('d'), prevLeader: A('c'), since: now - 60e3 } });
+  const pos = [{ coin: 'ETH', size: 1, value: 5000, leader: A('d'), account: 1e5 }];
+  const mine = [{ epic: 'BTCUSD', dir: 1, dealId: 'X', size: 1 }, { epic: 'BTCUSD', dir: 1, dealId: 'MANUEL', size: 2 }];
+  const acts = planCopy({ copy, leaderPositions: pos, leaderFills: [], mine, now });
+  assert.deepEqual(acts.filter((a) => a.type === 'close').map((a) => a.dealId), ['X']); // la position ouverte à la main reste
+  assert.ok(acts.some((a) => a.type === 'skip' && /1 position\(s\) non ouverte\(s\) par le pilote/.test(a.reason)));
+  assert.ok(!acts.some((a) => a.type === 'open')); // position déjà ouverte du nouveau trader : pas rejointe
+  const acts2 = planCopy({ copy, leaderPositions: pos, leaderFills: [{ ...fill('ETH', now - 30e3), leader: A('d') }], mine: [], now });
+  assert.ok(acts2.some((a) => a.type === 'open' && a.epic === 'ETHUSD')); // nouveau signal copié
+  // aucune position connue du pilote (liste vide) : rien n'est fermé
+  const acts3 = planCopy({ copy: { ...copy, owned: [] }, leaderPositions: pos, leaderFills: [], mine, now });
+  assert.ok(!acts3.some((a) => a.type === 'close'));
+});
+
+test('positions du pilote : ajout des ouvertures, retrait des positions fermées, écriture en un appel', async () => {
+  const { nextOwned, jobWriter } = await import('../api/cron.js');
+  assert.deepEqual(nextOwned(['A', 'B'], ['C'], ['B', 'C', 'Z']), ['B', 'C']);
+  assert.deepEqual(nextOwned(['A'], [], null), ['A']); // positions illisibles : on ne retire rien
+  const calls = [];
+  class Fake {
+    async findAll() { calls.push('GET /jobs'); return { job: { jobId: 7 } }; }
+    async upsert(job, id) { calls.push(`PATCH ${id}`); this.last = job; Fake.body = JSON.parse(job.extendedData.body); }
+  }
+  const w = jobWriter({ headers: { 'x-cronjob-key': 'K', host: 'w.app' } }, { config: { copy: { markets: { BTC: 'BTCUSD' } } } }, { Client: Fake });
+  await w.owned(['D1']);
+  await w.auto({ team: [{ address: A('e') }] });
+  assert.deepEqual(calls, ['GET /jobs', 'PATCH 7', 'PATCH 7']); // identifiant gardé : un appel par écriture
+  assert.deepEqual(Fake.body.config.copy.owned, ['D1']); // l'état du pilote garde la liste
+  assert.deepEqual(Fake.body.config.copy.leaders, [A('e')]);
 });
 
 test('autopilotStep (day) : perte → recherche, nouveau trader enregistré dans la tâche', async () => {
@@ -175,55 +200,31 @@ test('findBestTrader (pro) : écarte les scalpeurs', async () => {
   assert.match(r.checked[0].why, /scalping/);
 });
 
-// ---------------------------------------------------------------- taille et stop suiveur
+// ---------------------------------------------------------------- taille et breakeven
 test('tradeAmount proportionnelle : même part du capital que le leader', () => {
   assert.equal(tradeAmount({ sizing: 'proportional', amountUsd: 100 }, { leaderValue: -50000, leaderAccount: 1e6, myEquity: 2000 }), 100);
   assert.equal(tradeAmount({ sizing: 'proportional', amountUsd: 100 }, { leaderValue: 250000, leaderAccount: 1e6, myEquity: 2000 }), 500);
   assert.equal(tradeAmount({ sizing: 'proportional', amountUsd: 80 }, { leaderValue: 1, leaderAccount: 0, myEquity: 2000 }), 80); // repli
 });
 
-test('stop suiveur : rien avant 60 pips, puis la moitié du gain max., jamais en arrière', () => {
+test('breakeven : 30 pips de gain → stop au prix d\'entrée, jamais relâché', () => {
   assert.equal(pipSize(1.0842), 0.0001);
   assert.equal(pipSize(151.2), 0.01);
   assert.equal(pipSize(97000), 1);
-  // or acheté à 3 500 : 1 pip = 1 $
-  const gold = { dir: 1, level: 3500, bid: 3559, offer: 3559.5, stopLevel: 3480, profitLevel: 3650 };
-  assert.equal(trailLevel(gold, 60), null); // +59 pips : rien
-  assert.equal(trailLevel({ ...gold, bid: 3560 }, 60), 3530); // +60 → garde 30
-  assert.equal(trailLevel({ ...gold, bid: 3600, stopLevel: 3530 }, 60), 3550); // +100 → garde 50
-  assert.equal(trailLevel({ ...gold, bid: 3580, stopLevel: 3550 }, 60), null); // recul : le stop reste à 3 550
-  assert.equal(trailLevel({ ...gold, bid: 3560.37 }, 60), 3530.18); // arrondi prudent
-  // bitcoin vendu à 90 000
-  const btc = { dir: -1, level: 90000, bid: 89900, offer: 89940, stopLevel: 91000 };
-  assert.equal(trailLevel(btc, 60), 89970); // +60 → stop à 90 000 − 30
-  assert.equal(trailLevel({ ...btc, offer: 89800, stopLevel: 89970 }, 60), 89900);
-  assert.equal(trailLevel({ ...btc, offer: 89950, stopLevel: 89900 }, 60), null);
-  assert.equal(trailLevel(gold, 0), null);
-  assert.equal(trailLevel({ ...gold, bid: 3600, trailing: true }, 60), null); // stop suiveur natif : non touché
-  assert.equal(trailLevel({ ...gold, bid: 3600 }, 60, 70), 3570);
-  assert.equal(normalizeCopy({}).trailStartPips, 60);
-  assert.equal(normalizeCopy({ breakevenPips: 30 }).breakevenPips, undefined);
+  const long = { dir: 1, level: 1.1, bid: 1.1031, offer: 1.1032, stopLevel: 1.09 };
+  assert.equal(breakevenLevel(long, 30), 1.1);
+  assert.equal(breakevenLevel({ ...long, bid: 1.1020 }, 30), null); // 20 pips seulement
+  assert.equal(breakevenLevel({ ...long, stopLevel: 1.1 }, 30), null); // déjà fait
+  const short = { dir: -1, level: 3000, bid: 2968, offer: 2969, stopLevel: null };
+  assert.equal(breakevenLevel(short, 30), 3000);
+  assert.equal(breakevenLevel({ ...short, offer: 2975 }, 30), null);
+  assert.equal(breakevenLevel(long, 0), null);
 });
 
-test('runTrail : remonte le stop en gardant le take-profit du leader', async () => {
+test('runCopy : taille proportionnelle au capital, plus de breakeven à 30 pips', async () => {
   const calls = [];
   const capital = {
-    positions: async () => [
-      { dealId: 'G', epic: 'GOLD', dir: 1, size: 1, level: 3500, bid: 3580, offer: 3580.5, stopLevel: 3480, profitLevel: 3650, trailing: false },
-      { dealId: 'B', epic: 'BTCUSD', dir: 1, size: 0.01, level: 90000, bid: 90020, offer: 90030, stopLevel: 89000, profitLevel: null, trailing: false },
-    ],
-    updateStops: async (id, u) => { calls.push([id, u]); return true; },
-  };
-  const env = { CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p', CAPITAL_ENV: 'demo' };
-  const r = await runTrail({ copy: { enabled: true, dryRun: false, leaders: [A('1')], markets: { BTC: 'BTCUSD', 'xyz:GOLD': 'GOLD' } } }, { env, deps: { capital } });
-  assert.deepEqual(calls, [['G', { stopLevel: 3540, profitLevel: 3650 }]]);
-  assert.equal(r.actions[0].first, true);
-});
-
-test('runCopy : taille proportionnelle au capital et stop suiveur envoyé à Capital.com', async () => {
-  const calls = [];
-  const capital = {
-    positions: async () => [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01, level: 90000, bid: 90060, offer: 90061, stopLevel: 88000, profitLevel: null, trailing: false }],
+    positions: async () => [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01, level: 90000, bid: 90040, offer: 90041, stopLevel: 88000, profitLevel: null, trailing: false }],
     accounts: async () => [{ preferred: true, balance: 10000, pnl: 0 }],
     market: async () => ({ status: 'TRADEABLE', bid: 3000, offer: 3001, minSize: 0.01, maxSize: 1000, decimals: 2 }),
     open: async (o) => { calls.push(['open', o]); return { dealId: 'N1', level: 3001, size: o.size }; },
@@ -237,7 +238,7 @@ test('runCopy : taille proportionnelle au capital et stop suiveur envoyé à Cap
     deps: {
       capital,
       hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 1, value: 90000 }, { coin: 'ETH', size: 20, value: 60000 }] }),
-      hlFills: async () => [],
+      hlFills: async () => [fill('ETH', now - 20e3)],
     },
   });
   assert.equal(r.status, 'ok');
@@ -245,7 +246,7 @@ test('runCopy : taille proportionnelle au capital et stop suiveur envoyé à Cap
   assert.ok(open, 'ouverture ETH');
   // 60 000 $ sur un compte de 1 M$ = 6 % ; 6 % de 10 000 = 600 $ → 0,19 ETH à 3 001
   assert.equal(open[1].size, 0.19); // arrondi vers le bas au pas de 0,01
-  const tr = calls.find((c) => c[0] === 'stops');
-  assert.deepEqual(tr, ['stops', 'D1', { stopLevel: 90030 }]); // +60 pips → moitié gardée
-  assert.ok(r.actions.some((a) => a.trailed));
+  // +40 pips : ni breakeven (retiré) ni stop suiveur (dès +60 pips) → stop du leader inchangé
+  assert.equal(calls.find((c) => c[0] === 'stops'), undefined);
+  assert.ok(!r.actions.some((a) => a.breakeven));
 });

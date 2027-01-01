@@ -1,7 +1,7 @@
 // Logique serveur partagée par les fonctions Vercel : authentification,
 // configuration, alertes 24h/24 et copy-trading vers Capital.com.
 
-import { hlState, hlFills, hlTriggerOrders, leaderStops, pmTrades, formatAlert, isAddress } from '../js/smartmoney.js';
+import { hlState, hlFills, hlTriggerOrders, leaderStops, isAddress } from '../js/smartmoney.js';
 import { CapitalClient, capitalEnv, capitalConfigured, roundSize } from './capital.js';
 import { isEpic } from './markets.js';
 import { tradeAmount } from '../js/copysim.js';
@@ -36,7 +36,7 @@ function safeEqual(a, b) {
 
 export const DEFAULT_COPY = {
   enabled: false,
-  dryRun: true, // simulation : aucun ordre n'est envoyé
+  dryRun: false, // ordres réels (compte démo ou réel selon CAPITAL_ENV) ; aperçu : forceDry
   leader: '',
   markets: { BTC: 'BTCUSD', ETH: 'ETHUSD' },
   amountUsd: 100,
@@ -44,16 +44,15 @@ export const DEFAULT_COPY = {
   joinExisting: false, // ne pas entrer sur une position du leader ouverte depuis longtemps
   freshMinutes: 15,
   minLeaderNotional: 1000,
-  capUsd: 100000, // plafond par trade choisi dans l'application
   sizing: 'proportional', // 'proportional' (même part du capital que le leader), 'fixed' ou 'conviction'
-  trailStartPips: 60, // stop suiveur sur gain : actif dès 60 pips de gain maximal (0 = désactivé)
-  trailKeepPct: 50, // part du gain maximal atteint que le stop garantit
+  breakevenPips: 0, // plus de breakeven : le stop suiveur protège mieux (voir trailLevel)
+  trail: true, // stop suiveur serveur dès +60 pips
   maxMult: 3, // conviction : multiplicateur maximal du montant de base
   slPct: 0, // stop-loss en % du prix d'entrée (0 = aucun)
   tpPct: 0, // take-profit en % (0 = aucun)
   trailing: false, // stop suiveur
   stopsMode: 'leader', // 'leader' : mêmes TP/SL que le leader ; 'fixed' : % fixes ; 'none'
-  passes: 2, // vérifications par minute (1 à 3) : plus de réactivité
+  passes: 3, // vérification toutes les 20 s
   closeWindowMin: 3, // une clôture du leader est suivie si elle date de moins de N minutes
   leaders: [], // plusieurs portefeuilles leaders copiés en même temps
   minAgree: 1, // nombre minimal de leaders dans le même sens pour ouvrir
@@ -61,9 +60,8 @@ export const DEFAULT_COPY = {
 
 export const MAX_LEADERS = 20;
 
-/** Plafond absolu par trade : aucun réglage ne peut le dépasser. */
-export const HARD_MAX_USD = 100000;
-export const CAP_CHOICES = [100, 500, 1000, 5000, 10000, 25000, 50000, 100000];
+/** Protection identique pour toutes les copies (non modifiable). */
+export const FIXED = { breakevenPips: 0, trailStartPips: 60, trailLock: 0.5 };
 
 /** Configuration non secrète, stockée en JSON dans la variable TL_CONFIG. */
 export function loadConfig(env = process.env) {
@@ -79,32 +77,47 @@ export function loadConfig(env = process.env) {
 }
 
 /**
- * Configuration complète { alerts, copy } à partir d'un objet : TL_CONFIG, ou
+ * Configuration complète { copy, notify } à partir d'un objet : TL_CONFIG, ou
  * le corps envoyé par le planificateur (la configuration est alors stockée
  * dans la tâche cron-job.org, sans variable Vercel à recopier).
  */
 export function parseConfig(raw = {}) {
-  const alerts = raw.alerts || {};
-  const wallets = (Array.isArray(alerts.wallets) ? alerts.wallets : [])
-    .filter((w) => w && isAddress(w.address))
-    .slice(0, 30)
-    .map((w) => ({
-      address: w.address.trim(),
-      platform: w.platform === 'polymarket' ? 'polymarket' : 'hyperliquid',
-      label: String(w.label || '').slice(0, 40),
-    }));
   return {
-    alerts: { minNotional: Math.max(0, +alerts.minNotional || 0), wallets },
+    // surveillance de portefeuilles retirée : une ancienne liste enregistrée dans la tâche est ignorée
+    alerts: { minNotional: 0, wallets: [] },
     copy: normalizeCopy(raw.copy || {}),
+    notify: normalizeNotify(raw.notify),
   };
+}
+
+/**
+ * Alertes Telegram du serveur : leaders copiés (sélection, changement, retrait), signaux
+ * copiés (ouvertures), clôtures et breakeven. `tg` : bot de secours enregistré dans la
+ * tâche si Vercel n'a pas TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.
+ */
+export function normalizeNotify(raw = {}) {
+  const n = raw && typeof raw === 'object' ? raw : {};
+  const out = { leaders: n.leaders !== false, signals: n.signals !== false, closes: n.closes !== false };
+  const token = String(n.tg?.token || '').trim();
+  const chat = String(n.tg?.chat || '').trim();
+  if (/^\d+:[\w-]{20,}$/.test(token) && /^-?\d{3,}$|^@\w{4,}$/.test(chat)) out.tg = { token, chat };
+  return out;
+}
+
+/** Identifiants Telegram à utiliser : variables Vercel, sinon le bot des réglages. */
+export function tgEnv(cfg, env = process.env) {
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) return env;
+  const tg = cfg?.notify?.tg;
+  return tg ? { TELEGRAM_BOT_TOKEN: tg.token, TELEGRAM_CHAT_ID: tg.chat } : {};
 }
 
 /** Normalise des réglages de copy-trading (valeurs bornées, marchés valides). */
 export function normalizeCopy(raw = {}) {
   const copy = { ...DEFAULT_COPY, ...raw };
   copy.enabled = Boolean(copy.enabled);
-  copy.dryRun = copy.dryRun !== false;
-  copy.joinExisting = Boolean(copy.joinExisting);
+  // règles fixes : ordres réels, nouveaux signaux seulement (jamais les positions déjà ouvertes)
+  copy.dryRun = false;
+  copy.joinExisting = false;
   copy.leader = String(copy.leader || '').trim();
   const list = [...(Array.isArray(copy.leaders) ? copy.leaders : []), copy.leader].map((a) => String(a || '').trim());
   const seen = new Set();
@@ -112,11 +125,13 @@ export function normalizeCopy(raw = {}) {
   copy.leader = copy.leaders[0] || copy.leader;
   // pilote automatique : l'équipe choisie (1 trader, ou 3 avec un vote 2 sur 3), toutes ses positions
   copy.auto = normalizeAuto(raw.auto);
+  // positions ouvertes par le copy-trading (identifiants Capital.com) : seules celles-ci sont
+  // fermées quand le pilote change de trader, les positions ouvertes à la main sont gardées
+  copy.owned = [...new Set((Array.isArray(raw.owned) ? raw.owned : []).map((x) => String(x || '').trim()).filter((x) => x && x.length <= 64))].slice(-200);
   if (copy.auto.enabled) {
     copy.leaders = copy.auto.team.map((m) => m.address);
     copy.leader = copy.leaders[0] || '';
     copy.minAgree = copy.leaders.length >= 3 ? 2 : 1;
-    copy.joinExisting = true;
   }
   copy.minAgree = Math.min(Math.max(1, copy.leaders.length), Math.max(1, Math.floor(+copy.minAgree || 1)));
   copy.amountUsd = Math.max(0, +copy.amountUsd || 0);
@@ -124,42 +139,24 @@ export function normalizeCopy(raw = {}) {
   copy.freshMinutes = Math.max(1, +copy.freshMinutes || DEFAULT_COPY.freshMinutes);
   copy.minLeaderNotional = Math.max(0, +copy.minLeaderNotional || 0);
   copy.sizing = ['proportional', 'conviction', 'fixed'].includes(copy.sizing) ? copy.sizing : 'proportional';
-  delete copy.breakevenPips; // remplacé par le stop suiveur sur gain
-  copy.trailStartPips = Math.min(10000, Math.max(0, Number.isFinite(+copy.trailStartPips) ? +copy.trailStartPips : DEFAULT_COPY.trailStartPips));
-  copy.trailKeepPct = Math.min(95, Math.max(5, Number.isFinite(+copy.trailKeepPct) && +copy.trailKeepPct > 0 ? +copy.trailKeepPct : DEFAULT_COPY.trailKeepPct));
+  // protection identique pour toutes les copies : TP/SL du leader, stop suiveur serveur dès
+  // +60 pips (plus de breakeven à 30 pips), vérification toutes les 20 s (3 passages par minute)
+  copy.breakevenPips = FIXED.breakevenPips;
+  copy.trail = true;
   copy.maxMult = Math.min(10, Math.max(1, +copy.maxMult || 3));
-  copy.slPct = Math.min(50, Math.max(0, +copy.slPct || 0));
-  copy.tpPct = Math.min(500, Math.max(0, +copy.tpPct || 0));
-  copy.trailing = Boolean(copy.trailing) && copy.slPct > 0;
-  copy.stopsMode = ['leader', 'fixed', 'none'].includes(copy.stopsMode) ? copy.stopsMode : 'leader';
-  copy.passes = Math.min(3, Math.max(1, Math.floor(+copy.passes || 1)));
+  copy.slPct = 0;
+  copy.tpPct = 0;
+  copy.trailing = false; // pas de stop suiveur Capital.com : il remplacerait le SL du leader
+  copy.stopsMode = 'leader';
+  copy.passes = 3;
   copy.closeWindowMin = Math.min(15, Math.max(1, +copy.closeWindowMin || 3));
-  const cap = +copy.capUsd;
-  copy.capUsd = cap > 0 ? Math.min(cap, HARD_MAX_USD) : HARD_MAX_USD;
+  delete copy.capUsd; // plus de plafond par trade
   const markets = {};
   for (const [coin, epic] of Object.entries(copy.markets || {}).slice(0, 300)) {
     if (/^[A-Za-z0-9:_.-]{1,40}$/.test(coin) && isEpic(epic)) markets[coin] = epic.toUpperCase();
   }
   copy.markets = markets;
   return copy;
-}
-
-/** Plafond serveur par trade : 100 000 $, ou moins avec la variable COPY_MAX_USD. */
-export function maxAmount(env = process.env) {
-  const v = +env.COPY_MAX_USD;
-  return v > 0 ? Math.min(v, HARD_MAX_USD) : HARD_MAX_USD;
-}
-
-/** Plafond effectif : le plus petit entre celui choisi dans l'application et celui du serveur. */
-export function effectiveCap(copy, env = process.env) {
-  return Math.min(copy.capUsd > 0 ? copy.capUsd : HARD_MAX_USD, maxAmount(env));
-}
-
-export function capError(copy, env = process.env) {
-  const cap = effectiveCap(copy, env);
-  if (copy.amountUsd <= cap) return '';
-  const who = cap === maxAmount(env) && cap < (copy.capUsd || HARD_MAX_USD) ? 'du serveur (COPY_MAX_USD)' : 'choisi';
-  return `Montant par trade de ${copy.amountUsd} $ refusé : au-dessus du plafond ${who} de ${cap} $.`;
 }
 
 /**
@@ -171,8 +168,6 @@ export function manualCopy(body, env = process.env) {
   if (!copy.leaders.length) throw new Error(copy.auto.enabled ? 'Le pilote automatique n\'a pas encore choisi de trader : lance « Rechercher le meilleur trader maintenant ».' : 'Aucun portefeuille leader valide.');
   if (!Object.keys(copy.markets).length) throw new Error('Aucun marché associé : ajoute au moins une ligne ACTIF=EPIC.');
   if (!(copy.amountUsd > 0)) throw new Error('Montant par trade invalide.');
-  const err = capError(copy, env);
-  if (err) throw new Error(err);
   return copy;
 }
 
@@ -191,49 +186,22 @@ export async function telegram(text, env = process.env, fetchImpl = globalThis.f
 
 // ------------------------------------------------------------ alertes
 
-/**
- * Sans base de données, on traite la minute précédente complète :
- * [début de la minute - 60 s, début de la minute). Appelé chaque minute,
- * chaque ordre tombe dans exactement une fenêtre.
- */
-export function alertWindow(now, periodMs = 60e3) {
-  const to = Math.floor(now / periodMs) * periodMs;
-  return { from: to - periodMs, to };
-}
-
-export async function runAlerts(cfg, { now = Date.now(), periodMs = 60e3, deps = {}, deadline = 0 } = {}) {
-  const fetchHl = deps.hlFills || hlFills;
-  const fetchPm = deps.pmTrades || pmTrades;
-  const { from, to } = alertWindow(now, periodMs);
-  const out = [];
-  // portefeuilles lus en parallèle (4 à la fois) : lus un par un, une longue liste faisait
-  // dépasser les 30 s de cron-job.org. Ceux qui ne répondent pas à temps sont ignorés.
-  const lim = limiter(4);
-  await Promise.all(cfg.alerts.wallets.map((w) => lim(async () => {
-    if (deadline && Date.now() > deadline) return;
-    try {
-      const events = w.platform === 'polymarket' ? await fetchPm(w.address, 50) : await fetchHl(w.address, from);
-      for (const e of events) {
-        if (e.time >= from && e.time < to && e.notional >= cfg.alerts.minNotional) out.push({ wallet: w, event: e, text: formatAlert(w, e) });
-      }
-    } catch (err) {
-      out.push({ wallet: w, error: err.message, text: `⚠️ ${w.label || w.address} : ${err.message}` });
-    }
-  })));
-  return out.sort((a, b) => (a.event?.time || 0) - (b.event?.time || 0));
-}
-
 // ------------------------------------------------------------ copy-trading
 
 /**
  * Réconciliation sans état : on compare la direction du leader (Hyperliquid)
  * avec tes positions Capital.com sur chaque marché associé, puis on calcule
  * les actions pour aligner la direction (pas la taille : montant fixe par trade).
- * Toutes les positions ouvertes sur un epic associé sont considérées comme
- * gérées par le copy-trading : utilise un compte dédié.
+ * Seules les positions ouvertes par le copy-trading (copy.owned) sont gérées : une position
+ * ouverte à la main n'est jamais fermée ni modifiée.
  */
 export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const actions = [];
+  // seules les positions ouvertes par le copy-trading (copy.owned) sont gérées : une position
+  // ouverte à la main n'est jamais fermée, retournée ni modifiée, même si un leader clôture
+  const owned = new Set((copy.owned || []).map(String));
+  const manual = mine.filter((p) => !owned.has(String(p.dealId)));
+  mine = mine.filter((p) => owned.has(String(p.dealId)));
   const freshSince = now - copy.freshMinutes * 60e3;
   const epicsOpen = new Set(mine.map((p) => p.epic));
   const minAgree = Math.max(1, copy.minAgree || 1);
@@ -242,8 +210,8 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const isFollowed = (f) => !f.leader || !followed.size || followed.has(String(f.leader).toLowerCase());
   const stopsSync = [];
   const candidates = [];
-  // pilote automatique : pendant 5 min après un changement de trader, les positions que le
-  // nouveau trader n'a pas sont fermées (copie uniquement du meilleur trader du jour)
+  // pilote automatique : pendant 5 min après un changement de trader, les positions (du pilote)
+  // que le nouveau trader n'a pas sont fermées
   const auto = copy.auto || {};
   const switched = Boolean(auto.enabled && ((auto.changedAt && now - auto.changedAt < 5 * 60e3)
     || (auto.prevLeader && auto.leader && auto.prevLeader.toLowerCase() !== auto.leader.toLowerCase() && now - auto.since < 5 * 60e3)));
@@ -343,6 +311,11 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const closes = actions.filter((x) => x.type === 'close');
   const opens = actions.filter((x) => x.type === 'open');
   const skips = actions.filter((x) => x.type === 'skip');
+  if (manual.length) {
+    const epics = [...new Set(manual.map((p) => p.epic))];
+    skips.unshift({ type: 'skip', coin: '', epic: epics.slice(0, 3).join(', ') + (epics.length > 3 ? '…' : ''), dir: 0, manual: manual.length,
+      reason: `${manual.length} position(s) non ouverte(s) par le pilote (à la main ou avant sa mémorisation) : jamais fermée(s) ni modifiée(s)` });
+  }
   return [...closes, ...opens, ...skips].slice(0, 20).concat(stopsSync.slice(0, 5));
 }
 
@@ -413,8 +386,6 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   const copy = normalizeCopy(cfg.copy); // idempotent : bornes et liste des leaders garanties
   if (!copy.enabled) return { status: 'désactivé', actions: [] };
   if (!copy.leaders?.length) return { status: 'erreur', error: copy.auto?.enabled ? 'Le pilote automatique n\'a pas encore trouvé de trader actif à copier.' : 'Aucun portefeuille leader valide.', actions: [] };
-  const capErr = capError(copy, env);
-  if (capErr) return { status: 'erreur', error: capErr, actions: [] };
   const mode = tradingMode(copy, env, forceDry);
 
   // les marchés HIP-3 (ex. xyz:GOLD) ont leur propre état de compte par plateforme
@@ -491,16 +462,18 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   }
 
   let actions = planCopy({ copy, leaderPositions: state.positions, leaderFills: fills, mine, now });
-  // stop suiveur sur gain : dès N pips, le stop garantit la moitié du gain maximal atteint
-  if (copy.trailStartPips > 0) {
+  // stop suiveur (et breakeven s'il est réglé) : le stop de chaque position gagnante est remonté
+  if (copy.breakevenPips > 0 || copy.trail) {
     const closing = new Set(actions.filter((a) => a.type === 'close').map((a) => a.dealId));
     const coinOf = Object.fromEntries(Object.entries(copy.markets).map(([c, e]) => [e, c]));
+    const ownedIds = new Set((copy.owned || []).map(String));
     for (const p of mine) {
-      if (closing.has(p.dealId)) continue;
-      const lvl = trailLevel(p, copy.trailStartPips, copy.trailKeepPct);
+      if (closing.has(p.dealId) || !ownedIds.has(String(p.dealId))) continue;
+      const be = copy.breakevenPips > 0 ? breakevenLevel(p, copy.breakevenPips) : null;
+      const tr = copy.trail ? trailLevel(p, FIXED.trailStartPips) : null;
       const sync = actions.find((a) => a.type === 'stops' && a.dealId === p.dealId);
-      if (sync) sync.trail = lvl;
-      else if (lvl) actions.push({ type: 'stops', coin: coinOf[p.epic] || '', epic: p.epic, dealId: p.dealId, dir: p.dir, entry: p.level, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, bid: p.bid, offer: p.offer, trail: lvl });
+      if (sync) Object.assign(sync, { be, tr });
+      else if (be || tr) actions.push({ type: 'stops', coin: coinOf[p.epic] || '', epic: p.epic, dealId: p.dealId, dir: p.dir, entry: p.level, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, bid: p.bid, offer: p.offer, be, tr });
     }
   }
   // taille proportionnelle : ton capital Capital.com (lu une fois, seulement s'il y a une ouverture)
@@ -537,18 +510,18 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         const want = a.slRatio || a.tpRatio ? copyStops(copy, { dir: a.dir, price, slRatio: a.slRatio, tpRatio: a.tpRatio }) : {};
         delete want.trailingStop;
         delete want.stopDistance;
-        if (a.trail && (!want.stopLevel || (a.trail - want.stopLevel) * a.dir > 0)) { want.stopLevel = a.trail; a.trailed = true; }
+        if (a.be && (!want.stopLevel || (a.be - want.stopLevel) * a.dir > 0)) { want.stopLevel = a.be; a.breakeven = true; }
+        // stop suiveur : dès +60 pips, plus protecteur que le SL du leader
+        if (a.tr && (!want.stopLevel || (a.tr - want.stopLevel) * a.dir > 0)) { want.stopLevel = a.tr; a.trail = true; a.breakeven = false; }
         // stop déjà au prix d'entrée (ou mieux) : il n'est plus jamais relâché
         const cur = a.current.stopLevel;
         if (want.stopLevel && cur && a.entry && (cur - a.entry) * a.dir >= 0 && (want.stopLevel - cur) * a.dir < 0) delete want.stopLevel;
         if (a.trailing) delete want.stopLevel;
-        const differs = (x, y) => Boolean(x) && (!y || Math.abs(x / y - 1) > (a.trailed ? 1e-9 : 0.003));
+        const differs = (x, y) => Boolean(x) && (!y || Math.abs(x / y - 1) > (a.breakeven || a.trail ? 1e-9 : 0.003));
         const upd = {};
         if (differs(want.stopLevel, a.current.stopLevel)) upd.stopLevel = want.stopLevel;
         if (differs(want.profitLevel, a.current.profitLevel)) upd.profitLevel = want.profitLevel;
         if (!upd.stopLevel && !upd.profitLevel) { a.unchanged = true; continue; }
-        // le take-profit en place (celui du leader) est renvoyé tel quel avec le nouveau stop
-        if (upd.stopLevel && !upd.profitLevel && a.current.profitLevel) upd.profitLevel = a.current.profitLevel;
         a.stops = upd;
         if (mode !== 'simulation') await client.updateStops(a.dealId, upd);
         a.done = true;
@@ -564,8 +537,8 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         const m = await client.market(a.epic);
         if (m.status && m.status !== 'TRADEABLE') throw new Error(`marché ${a.epic} fermé (${m.status})`);
         const price = a.dir > 0 ? m.offer : m.bid;
-        // montant : fixe, ou selon la conviction du leader, toujours sous le plafond
-        a.amountUsd = Math.min(tradeAmount(copy, { leaderValue: a.leaderValue, leaderAccount: a.leaderAccount, myEquity }), effectiveCap(copy, env));
+        // montant : proportionnel au capital, fixe, ou selon la conviction du leader
+        a.amountUsd = tradeAmount(copy, { leaderValue: a.leaderValue, leaderAccount: a.leaderAccount, myEquity });
         if (copy.sizing === 'proportional') {
           a.note = myEquity > 0
             ? `taille proportionnelle : ${Math.round(Math.abs(a.leaderValue)).toLocaleString('fr-FR')} $ sur un compte de ${Math.round(a.leaderAccount).toLocaleString('fr-FR')} $ chez le leader, pour ${Math.round(myEquity).toLocaleString('fr-FR')} de capital`
@@ -577,8 +550,6 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         }
         a.size = Math.min(size, m.maxSize);
         a.price = price;
-        // dernier garde-fou : la valeur réelle de l'ordre ne dépasse jamais le plafond
-        if (a.size * price > effectiveCap(copy, env) * 1.001) throw new Error(`ordre de ${Math.round(a.size * price)} $ au-dessus du plafond`);
         a.stops = copyStops(copy, { dir: a.dir, price, slRatio: a.slRatio, tpRatio: a.tpRatio, decimals: m.decimals });
         if (mode !== 'simulation') {
           const send = (stops) => client.open({ epic: a.epic, dir: a.dir, size: a.size, ...stops });
@@ -631,7 +602,7 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
     leaderPositions: leaderDiag,
     leaderFills: fills.length,
     lastFill: fills.reduce((m, f) => Math.max(m, f.time), 0) || null,
-    mine: mine.map((p) => ({ epic: p.epic, dir: p.dir, size: p.size, stopLevel: p.stopLevel, profitLevel: p.profitLevel })),
+    mine: mine.map((p) => ({ epic: p.epic, dir: p.dir, size: p.size, stopLevel: p.stopLevel, profitLevel: p.profitLevel, pilot: (copy.owned || []).includes(String(p.dealId)) })),
     capital: Boolean(client),
     leaders: copy.leaders.length,
     leaderErrors,
@@ -639,7 +610,11 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   diag.timing = timing;
   // clôtures du leader (gain ou perte) : le pilote relance la recherche après une perte
   const leaderCloses = fills.filter((f) => f.closedPnl).map((f) => ({ leader: f.leader, time: f.time, coin: f.coin, closedPnl: f.closedPnl })).slice(0, 50);
-  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag, leaderCloses };
+  // positions ouvertes pendant ce passage (ordres réels) et positions encore présentes :
+  // mémorisées dans la tâche pour ne fermer, au changement de trader, que celles du pilote
+  const opened = mode === 'simulation' ? [] : actions.filter((a) => a.type === 'open' && a.done && a.dealId).map((a) => String(a.dealId));
+  const mineIds = mine.map((p) => String(p.dealId));
+  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag, leaderCloses, opened, mineIds };
 }
 
 /**
@@ -672,68 +647,78 @@ export function pipSize(price) {
 }
 
 /**
- * Stop suiveur sur gain. Tant que la position n'a pas gagné `startPips` pips, rien ne change.
- * Ensuite, le stop garantit `keepPct` % (la moitié par défaut) du gain maximal atteint :
- * stop = entrée + keepPct % × gain. Le stop ne recule jamais : le stop en place est le souvenir
- * du meilleur gain déjà vu, et un niveau moins protecteur est ignoré (null).
+ * Breakeven : prix d'entrée si la position gagne au moins `pips` pips et que son stop est
+ * encore moins protecteur que l'entrée ; sinon null.
  */
-export function trailLevel(p, startPips, keepPct = 50) {
-  if (!(startPips > 0) || p.trailing || !(p.level > 0)) return null;
+export function breakevenLevel(p, pips) {
+  if (!(pips > 0) || p.trailing || !(p.level > 0)) return null;
   const price = p.dir > 0 ? p.bid : p.offer; // prix de clôture de la position
   if (!(price > 0)) return null;
   const gain = (price - p.level) * p.dir;
-  if (gain + 1e-9 < startPips * pipSize(p.level)) return null;
-  const tick = pipSize(p.level) >= 1 ? 0.01 : pipSize(p.level) / 10;
-  const raw = p.level + p.dir * gain * (keepPct / 100);
-  // arrondi du côté prudent (vers l'entrée) pour ne jamais dépasser la part promise
-  const lvl = +((p.dir > 0 ? Math.floor(raw / tick + 1e-9) : Math.ceil(raw / tick - 1e-9)) * tick).toFixed(6);
-  if (p.stopLevel && (lvl - p.stopLevel) * p.dir <= 1e-9) return null; // jamais en arrière
-  return lvl;
+  if (gain + 1e-9 < pips * pipSize(p.level)) return null;
+  if (p.stopLevel && (p.stopLevel - p.level) * p.dir >= 0) return null; // déjà au prix d'entrée ou mieux
+  return p.level;
 }
 
 /**
- * Suivi rapide du stop (toutes les 10 s) : seulement les positions copiées, seulement
- * Capital.com (aucune lecture Hyperliquid). Renvoie les actions « stops » exécutées.
+ * Stop suiveur serveur : dès `startPips` pips de gain (60), le stop verrouille 50 % du gain
+ * maximal atteint et ne redescend jamais. Au déclenchement il est déjà à +30 pips, donc au-delà
+ * du prix d'entrée : un breakeven à 30 pips ne sert plus qu'à couper les trades sur un simple
+ * bruit de marché. Le TP du leader reste en place. Renvoie le nouveau niveau, ou null s'il
+ * n'améliore pas le stop d'au moins startPips/8 pips (pour limiter les appels à Capital.com).
  */
-export async function runTrail(cfg, { env = process.env, forceDry = false, deps = {} } = {}) {
-  const copy = normalizeCopy(cfg.copy);
-  if (!copy.enabled || !(copy.trailStartPips > 0) || !capitalConfigured(env)) return { actions: [] };
-  const mode = tradingMode(copy, env, forceDry);
-  const client = deps.capital || new CapitalClient(env);
-  const epics = new Set(Object.values(copy.markets));
-  const mine = (await client.positions()).filter((p) => epics.has(p.epic));
-  const actions = [];
-  for (const p of mine) {
-    const lvl = trailLevel(p, copy.trailStartPips, copy.trailKeepPct);
-    if (!lvl) continue;
-    const upd = { stopLevel: lvl };
-    if (p.profitLevel) upd.profitLevel = p.profitLevel; // TP inchangé
-    const a = { type: 'stops', epic: p.epic, dealId: p.dealId, dir: p.dir, entry: p.level, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, stops: upd, trailed: true, first: !p.stopLevel || (p.stopLevel - p.level) * p.dir < 0 };
-    try {
-      if (mode !== 'simulation') await client.updateStops(p.dealId, upd);
-      a.done = true;
-    } catch (e) { a.error = e.message; }
-    actions.push(a);
-  }
-  return { mode, actions };
+export function trailLevel(p, startPips = FIXED.trailStartPips, { lock = FIXED.trailLock } = {}) {
+  if (!(startPips > 0) || p.trailing || !(p.level > 0)) return null;
+  const price = p.dir > 0 ? p.bid : p.offer;
+  if (!(price > 0)) return null;
+  const pip = pipSize(p.level);
+  const gain = (price - p.level) * p.dir;
+  if (gain + 1e-9 < startPips * pip) return null;
+  const tick = pip / 10;
+  const dec = Math.max(0, Math.round(-Math.log10(tick)));
+  const lvl = +(Math.round((p.level + p.dir * gain * lock) / tick) * tick).toFixed(dec);
+  const step = Math.max((startPips * pip) / 8, tick);
+  if (p.stopLevel && (lvl - p.stopLevel) * p.dir < step - 1e-9) return null;
+  return lvl;
 }
 
-export function describeAction(a, mode) {
+const fmt = (x) => (Number.isFinite(+x) && +x !== 0 ? (+x).toLocaleString('fr-FR', { maximumFractionDigits: +x >= 1000 ? 1 : +x >= 1 ? 4 : 6 }) : '—');
+
+/**
+ * Message d'une action de copie. ctx : { names: {adresse → nom}, breakevenPips, trail }.
+ * Les ouvertures (« signal copié ») détaillent lot, prix, SL, TP et stop suiveur.
+ */
+export function describeAction(a, mode, ctx = {}) {
   const tag = mode === 'simulation' ? '🧪 [SIMULATION]' : mode === 'réel' ? '💶 [RÉEL]' : '🎓 [DÉMO]';
   const side = a.dir > 0 ? 'ACHAT' : 'VENTE';
+  const fail = a.error ? `\n❌ ÉCHEC : ${a.error}` : '';
   if (a.type === 'open') {
-    const who = a.leaders?.length > 1 ? ` [${a.leaders.length} leaders d'accord]` : '';
-    const prot = a.stops ? [a.stops.stopLevel && `stop ${a.stops.stopLevel}`, a.stops.trailingStop && `stop suiveur ${a.stops.stopDistance}`, a.stops.profitLevel && `objectif ${a.stops.profitLevel}`].filter(Boolean).join(', ') : '';
-    const detail = (a.size ? `${a.size} @ ${a.price} (≈ ${Math.round(a.amountUsd)} $)` : `${a.amountUsd} $`) + (prot ? ` · ${prot}` : '');
-    return `${tag} Copy-trading : ouverture ${side} ${a.epic} ${detail}${who}${a.note ? ` (${a.note})` : ''}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
+    const names = ctx.names || {};
+    const who = (a.leaders || []).map((x) => `${names[x.toLowerCase()] ? `${names[x.toLowerCase()]} ` : ''}${x.slice(0, 6)}…${x.slice(-4)}`);
+    const st = a.stops || {};
+    const lines = [`📡 ${tag} Signal copié : ${side} ${a.epic}${a.coin && a.coin !== a.epic ? ` (${a.coin})` : ''}`];
+    if (who.length) lines.push(`👤 Leader${who.length > 1 ? `s d'accord (${who.length})` : ''} : ${who.join(', ')}`);
+    lines.push(a.size ? `📦 Lot ${a.size} @ ${fmt(a.price)} · ≈ ${Math.round(a.amountUsd).toLocaleString('fr-FR')} $` : `📦 ≈ ${Math.round(a.amountUsd)} $`);
+    const prot = [
+      st.stopLevel ? `🛑 SL ${fmt(st.stopLevel)}` : st.trailingStop ? `🛑 stop suiveur ${fmt(st.stopDistance)}` : '🛑 SL aucun',
+      st.profitLevel ? `🎯 TP ${fmt(st.profitLevel)}` : '🎯 TP aucun',
+    ];
+    if (ctx.breakevenPips > 0 && a.price > 0) {
+      prot.push(`⚖️ breakeven à ${fmt(a.price + a.dir * ctx.breakevenPips * pipSize(a.price))} (+${ctx.breakevenPips} pips)`);
+    }
+    if (ctx.trail && a.price > 0) prot.push(`📈 stop suiveur dès ${fmt(a.price + a.dir * FIXED.trailStartPips * pipSize(a.price))} (+${FIXED.trailStartPips} pips)`);
+    lines.push(prot.join(' · '));
+    if (a.note) lines.push(`ℹ️ ${a.note}`);
+    return lines.join('\n') + fail;
   }
   if (a.type === 'stops') {
-    const parts = [a.stops?.stopLevel && `stop ${a.stops.stopLevel}`, a.stops?.profitLevel && `objectif ${a.stops.profitLevel}`].filter(Boolean).join(', ');
-    const what = a.trailed ? `stop suiveur (moitié du gain max. garantie, entrée ${a.entry})` : 'TP/SL alignés sur le leader';
-    return `${tag} Copy-trading : ${what}, ${a.epic} → ${parts}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
+    const parts = [a.stops?.stopLevel && `SL ${fmt(a.stops.stopLevel)}`, a.stops?.profitLevel && `TP ${fmt(a.stops.profitLevel)}`].filter(Boolean).join(' · ');
+    const what = a.trail ? `📈 ${tag} Stop suiveur : 50 % du gain verrouillé (entrée ${fmt(a.entry)})`
+      : a.breakeven ? `⚖️ ${tag} Breakeven : stop remonté au prix d'entrée ${fmt(a.entry)}` : `🔧 ${tag} TP/SL alignés sur le leader`;
+    return `${what}, ${a.epic}${parts ? ` → ${parts}` : ''}${fail}`;
   }
   if (a.type === 'close') {
-    return `${tag} Copy-trading : clôture ${a.epic} (${a.reason})${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
+    return `🔚 ${tag} Position clôturée : ${a.epic} (${a.reason})${fail}`;
   }
   return `${tag} Copy-trading : ${a.epic} ignoré (${a.reason})`;
 }
