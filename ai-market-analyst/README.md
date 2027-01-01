@@ -176,6 +176,13 @@ deux positions de demi-taille, stop et objectifs aux niveaux du plan, taille pou
 Même clé que l'onglet Robot (`CRON_SECRET`). Refus si `AUTOTRADE_ENABLED` n'est pas `true` (simulation), si une
 position est déjà ouverte sur ce marché, si le marché est fermé ou si le prix a déjà dépassé le stop ou l'objectif 1.
 
+### Backtest du robot
+
+Onglet **Robot > Backtest du robot** : rejoue exactement les règles du robot sur 1 an à 2 ans d'historique 1h
+des 21 marchés (`api/history.js` : Binance pour la crypto, Yahoo Finance pour le forex et l'or). Taux de réussite,
+rendement, drawdown, profit factor, TP1 / TP2 atteints, résultat par marché, courbe du capital. Spread déduit ;
+frais overnight et glissement non simulés. Un résultat passé ne garantit rien.
+
 Ordre conseillé : démo en simulation, démo avec `AUTOTRADE_ENABLED=true` pendant quelques jours, puis
 `CAPITAL_ENV=live`.
 
@@ -190,6 +197,8 @@ js/engine.js          moteur de signaux, régimes, supports/résistances, figure
 js/outcome.js         issue d'un signal ou d'une position (stop / objectifs)
 js/localAnalyst.js    analyste local gratuit (avis et réponses sans IA générative)
 js/strategy5520.js    stratégie de cassure 55/20 journalière (achat seul) pour l'alerte
+api/history.js        historique 1h long (1 à 2 ans) pour le backtest du robot
+js/robotBacktest.js   backtest aux règles exactes du robot (signaux forts, TP1 / TP2, portefeuille)
 api/trade.js          ordre manuel « Suivre le plan analyste IA » sur Capital.com
 js/app.js             interface : tableau de bord, analyse, signaux, alertes, robot
 api/forex.js          relais forex (Yahoo Finance ; or en temps réel via Capital.com)
