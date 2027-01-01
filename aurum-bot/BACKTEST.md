@@ -276,3 +276,23 @@ chaque trade, ce qui rend ces petits avantages impossibles à exploiter.
 
 **Conclusion : aucune stratégie rentable trouvée pour l'or dans la session de Tokyo avec 3-4 trades par jour.**
 Cohérent avec les tests précédents (ouverture de Tokyo à contre-tendance, session de 3 h, scalping de volatilité).
+
+### Un seul trade par session de Tokyo, sur pic de volatilité (`--maxt 1`, famille `spike`)
+
+Signal : 1re bougie M5 de la session (02h-07h Paris) dont l'amplitude dépasse k × ATR(14) M5 et dont le corps fait plus
+de la moitié → **suivre** ou **contrer** le mouvement ; stop au-delà de la bougie (+0 à 1 ATR) ; objectif 1, 2, 3 ATR
+ou sortie à 07h. 96 réglages.
+
+| | Entraînement 01/2024-06/2025 | Test 07/2025-12/2026 |
+|---|---|---|
+| Suivre le pic (48 réglages) | 0 positif · −0,27 R/trade en moyenne | 30 positifs · +0,05 R/trade |
+| Contrer le pic (48 réglages) | 9 positifs · −0,23 R/trade | 1 positif · −0,23 R/trade |
+| Réglage choisi sur l'entraînement (contrer, k 3, objectif 3 ATR) | +0,26 R · +14 % | −0,26 R · −17 % |
+| Meilleur réglage du test (suivre, k 1,5, sortie 07h) | −0,37 R · **−52 %** | +0,44 R · +128 % |
+
+Aucun réglage n'est positif sur les deux périodes. Suivre le pic ne marche que pendant la forte tendance de l'or
+2025-2026 (et perdait partout avant) ; contrer ne marchait que sur une partie de 2024-2025. C'est le régime de marché
+qui décide, pas la stratégie. Les autres familles limitées à 1 trade/jour (Bollinger, RSI, VWAP, fausse cassure,
+cassure, momentum) sont toutes négatives en test (−0,03 à −0,22 R).
+
+**Conclusion : pas de stratégie fiable à 1 trade par session de Tokyo non plus.**

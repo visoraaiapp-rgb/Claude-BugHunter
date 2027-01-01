@@ -29,7 +29,7 @@ opt = lambda k, d: args[args.index(k) + 1] if k in args else d
 SPREAD = float(opt('--spread', 0.5))
 T0, T1 = (int(x) for x in opt('--tokyo', '1,6').split(','))
 OUT = opt('--out', None)
-MAXT = 5
+MAXT = int(opt('--maxt', 5))
 SPLIT = '2025-07-01'
 
 rows = []
@@ -147,6 +147,15 @@ def run(family, p):
                     if H5[i] > rh and c < rh: d = -1
                     elif L5[i] < rl and c > rl: d = 1
                     if d: sl = (H5[i] if d < 0 else L5[i]) - d * p['sl'] * at; tp = (rl + rh) / 2 if p['tp'] == 'mid' else c + d * p['tp'] * at
+            elif family == 'spike':
+                # pic de volatilité : bougie M5 dont l'amplitude dépasse k × ATR → suivre ou contrer
+                rng = H5[i] - L5[i]
+                if rng > p['k'] * at and abs(c - O5[i]) > 0.5 * rng:
+                    d = int(np.sign(c - O5[i])) * (1 if p['mode'] == 'suivre' else -1)
+                if d:
+                    sl = (L5[i] if d > 0 else H5[i]) - d * p['sl'] * at if p['mode'] == 'suivre' else c - d * p['sl'] * at
+                    if p['mode'] == 'contrer': sl = (H5[i] if d < 0 else L5[i]) - d * p['sl'] * at
+                    tp = None if p['tp'] == 'fin' else c + d * p['tp'] * at
             elif family == 'mom':
                 body = c - O5[i]
                 if abs(body) > p['k'] * at: d = int(np.sign(body))
@@ -157,7 +166,7 @@ def run(family, p):
             if j0 is None: continue
             entry = o1[j0]
             risk = abs(entry - sl)
-            if risk < 0.3 or d * (tp - entry) <= SPREAD: continue  # objectif déjà atteint / trop proche
+            if risk < 0.3 or (tp is not None and d * (tp - entry) <= SPREAD) or d * (entry - sl) <= 0: continue  # objectif déjà atteint / trop proche
             x, kind, jx = exit_path(j0, d, entry, sl, tp, tend)
             pnl = d * (x - entry) - SPREAD
             trades.append((int(dd), pnl, risk + SPREAD / 2))
@@ -181,6 +190,7 @@ GRID = {
     'brk': [dict(sl=s, tp=tp) for s in (1, 1.5, 2) for tp in (1, 2, 3)],
     'mom': [dict(k=k, sl=s, tp=tp, trend=tr) for k in (1, 1.5, 2) for s in (1, 1.5) for tp in (1, 2) for tr in (0, 1)],
     'drift': [dict()],
+    'spike': [dict(k=k, mode=m, sl=s, tp=tp) for k in (1.5, 2, 2.5, 3) for m in ('suivre', 'contrer') for s in (0, 0.5, 1) for tp in (1, 2, 3, 'fin')],
 }
 only = opt('--family', None)
 res = {}
@@ -192,7 +202,7 @@ for fam, grid in GRID.items():
         trn = [x for x in tr if datetime.fromtimestamp(x[0] * 86400, timezone.utc).strftime('%Y-%m-%d') < SPLIT]
         tst = [x for x in tr if datetime.fromtimestamp(x[0] * 86400, timezone.utc).strftime('%Y-%m-%d') >= SPLIT]
         rows_.append(dict(p=p, train=stats(trn), test=stats(tst)))
-    ok = [r for r in rows_ if r['train'] and (fam == 'drift' or 2 <= r['train']['par_jour'] <= 5)]
+    ok = [r for r in rows_ if r['train'] and (fam == 'drift' or (2 <= r['train']['par_jour'] <= 5 if MAXT > 1 else r['train']['n'] >= 100))]
     best = max(ok, key=lambda r: r['train']['R']) if ok else None
     pos_test = sum(1 for r in rows_ if r['test'] and r['test']['R'] > 0)
     res[fam] = dict(choisi=best, configs=len(rows_), positives_en_test=pos_test, toutes=rows_)
