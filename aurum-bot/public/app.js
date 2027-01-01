@@ -738,7 +738,7 @@ function renderSettings() {
     ${isTrend(s) || isGt(s) ? `<div class="sec">Signaux automatiques</div>
     <div class="card set">
       ${toggle('noSignalClose', 'Aucune clôture par signal', c.noSignalClose, 'Un trade en cours ne se ferme que par son stop (ou le bouton Clôturer)')}
-      ${toggle('sameDirOnly', 'Même sens uniquement', c.sameDirOnly, `Un signal n'est envoyé que si un trade ${MK[epic].name} est déjà ouvert dans ce sens`)}
+      ${toggle('sameDirOnly', 'Jamais contre un trade en cours', c.sameDirOnly, `Un signal est bloqué si un trade ${MK[epic].name} est ouvert dans le sens inverse`)}
     </div>` : ''}
     ${isTrend(s) || isGt(s) ? `<div class="sec">Stop suiveur</div>
     <div class="card set">

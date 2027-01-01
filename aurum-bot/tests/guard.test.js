@@ -25,17 +25,20 @@ test('réglages par défaut : aucune clôture par signal, même sens uniquement'
   assert.equal(g.cfg.sameDirOnly, true);
 });
 
-test('entrée envoyée seulement si un trade du même sens est ouvert sur ce marché', async () => {
+test('entrée bloquée seulement si un trade du même marché est ouvert dans le sens inverse', async () => {
   const { bot, calls, g } = setup();
+  // compte vide sur l'or (une vente bitcoin ne compte pas) : l'achat or est envoyé
+  bot.positions = [{ dealId: 'X', epic: 'BTCUSD', dir: -1, level: 90000, bid: 90000, ask: 90030 }];
   g.gt.want = { target: 0.5, day: Date.now() };
-  bot.positions = [{ dealId: 'X', epic: 'BTCUSD', dir: 1, level: 90000, bid: 90000, ask: 90030 }, { dealId: 'Y', epic: 'GOLD', dir: -1, level: 3600, bid: 3500, ask: 3500.4 }];
-  await bot.gtCycle(g, Date.now(), new Set(['X', 'Y']));
-  assert.equal(calls.length, 0, 'seulement une vente or ouverte : achat non envoyé');
-  assert.ok(bot.feed.some((e) => /non envoyé : aucun trade ACHAT/.test(e.text)));
-  bot.positions.push({ dealId: 'Z', epic: 'GOLD', dir: 1, level: 3400, bid: 3500, ask: 3500.4 }); // achat manuel
-  g.gt.want = { target: 0.5, day: Date.now() };
-  await bot.gtCycle(g, Date.now(), new Set(['X', 'Y', 'Z']));
+  await bot.gtCycle(g, Date.now(), new Set(['X']));
   assert.deepEqual(calls, [['open', 'GOLD', 1, 0.5]]);
+  // une vente or ouverte (même à côté d'achats) : l'achat est bloqué
+  calls.length = 0;
+  bot.positions.push({ dealId: 'Y', epic: 'GOLD', dir: -1, level: 3600, bid: 3500, ask: 3500.4 }, { dealId: 'Z', epic: 'GOLD', dir: 1, level: 3400, bid: 3500, ask: 3500.4 });
+  g.gt.want = { target: 1, day: Date.now() };
+  await bot.gtCycle(g, Date.now(), new Set([...bot.positions.map((p) => p.dealId), ...g.gt.legs.map((l) => l.dealId)]));
+  assert.equal(calls.length, 0);
+  assert.ok(bot.feed.some((e) => /ACHAT bloqué : 1 trade\(s\) VENTE/.test(e.text)));
 });
 
 test('signal de sortie ou de réduction : le trade reste ouvert', async () => {

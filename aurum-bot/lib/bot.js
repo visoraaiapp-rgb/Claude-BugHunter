@@ -10,7 +10,8 @@ import { newShadow, shadowStep } from './shadow.js';
 import { TRAIL, PIP, trailLevel } from './trail.js';
 // Garde-fous des signaux automatiques (modes Tendance et Tendance lente) :
 //  noSignalClose : aucun signal ne clôture un trade en cours (seuls les stops et le bouton Clôturer le font) ;
-//  sameDirOnly : une entrée n'est envoyée que si au moins un trade du même marché est déjà ouvert dans ce sens.
+//  sameDirOnly : une entrée est bloquée si au moins un trade du même marché est ouvert dans le sens inverse
+//                (compte vide ou trades dans le même sens : l'entrée est envoyée).
 export const GUARD = { noSignalClose: true, sameDirOnly: true };
 
 export const EPICS = Object.keys(SYMBOLS);
@@ -248,14 +249,15 @@ export class Bot {
     }
   }
 
-  /** Un trade du même marché est-il déjà ouvert dans ce sens ? Sinon le signal n'est pas envoyé (journal une fois). */
+  /** Bloque l'entrée si un trade du même marché est ouvert dans le sens inverse (journal une fois). */
   sameDirOk(s, dir, st) {
     if (!s.cfg.sameDirOnly) return true;
-    if (this.positions.some((p) => p.epic === s.epic && p.dir === dir)) return true;
+    const against = this.positions.filter((p) => p.epic === s.epic && p.dir === -dir).length;
+    if (!against) return true;
     const key = `${st.signal?.t || st.want?.day || ''}:${dir}`;
     if (st.sameDirWarned !== key) {
       st.sameDirWarned = key;
-      this.log(s.epic, 'warn', `Signal ${D(dir)} non envoyé : aucun trade ${D(dir)} ${SYMBOLS[s.epic].label} en cours sur le compte (réglage « même sens uniquement »)`);
+      this.log(s.epic, 'warn', `Signal ${D(dir)} bloqué : ${against} trade(s) ${D(-dir)} ${SYMBOLS[s.epic].label} en cours sur le compte (réglage « jamais contre un trade en cours »)`);
     }
     return false;
   }
