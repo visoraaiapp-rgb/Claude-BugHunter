@@ -24,6 +24,16 @@ export function capitalConfigured(env = process.env) {
   return Boolean(env.CAPITAL_API_KEY && env.CAPITAL_IDENTIFIER && env.CAPITAL_PASSWORD);
 }
 
+// Sessions partagées entre les passages d'une même instance Vercel : Capital.com limite
+// fortement les connexions (POST /session). En ouvrir une à chaque passage (2 à 3 par
+// minute, 24h/24) déclenchait « error.too-many.requests » (429). Une session reste
+// valable 10 min après sa dernière utilisation : on la réutilise pendant 8 min.
+const SESSION_TTL = 8 * 60e3;
+const sessions = new Map(); // compte → { tokens, used }
+const blocks = new Map(); // compte → { until, strikes } après un refus 429 de connexion
+
+export function _resetSessions() { sessions.clear(); blocks.clear(); }
+
 export class CapitalClient {
   constructor(env = process.env, fetchImpl = globalThis.fetch) {
     if (!capitalConfigured(env)) {
@@ -36,24 +46,46 @@ export class CapitalClient {
     this.password = env.CAPITAL_PASSWORD;
     this.fetch = fetchImpl;
     this.tokens = null;
+    this.account = `${this.env}|${this.key}|${this.identifier}`;
   }
 
-  async login() {
+  async login({ force = false } = {}) {
+    const now = Date.now();
+    const cached = sessions.get(this.account);
+    if (!force && cached && now - cached.used < SESSION_TTL) {
+      this.tokens = cached.tokens;
+      return this;
+    }
+    // après un refus 429, on attend : chaque nouvel essai prolonge le blocage chez Capital.com
+    const block = blocks.get(this.account);
+    if (block && now < block.until) {
+      throw new Error(`Capital.com limite les connexions (429) : pause de sécurité, nouvel essai dans ${Math.ceil((block.until - now) / 1000)} s`);
+    }
     const r = await this.fetch(`${this.base}/session`, {
       method: 'POST',
       headers: { 'X-CAP-API-KEY': this.key, 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier: this.identifier, password: this.password, encryptedPassword: false }),
       signal: AbortSignal.timeout(10000),
     });
+    if (r.status === 429) {
+      // 1 min, puis 2, 4, 8… jusqu'à 15 min tant que Capital.com refuse
+      const strikes = (block?.strikes || 0) + 1;
+      const wait = Math.min(15 * 60e3, 60e3 * 2 ** (strikes - 1));
+      blocks.set(this.account, { until: Date.now() + wait, strikes });
+      sessions.delete(this.account);
+      throw new Error(`Connexion Capital.com refusée (429) : ${await errorText(r)} · trop de connexions, pause de ${Math.round(wait / 60e3)} min avant le prochain essai`);
+    }
     if (!r.ok) throw new Error(`Connexion Capital.com refusée (${r.status}) : ${await errorText(r)}`);
     const cst = r.headers.get('CST');
     const sec = r.headers.get('X-SECURITY-TOKEN');
     if (!cst || !sec) throw new Error('Capital.com n\'a pas renvoyé les jetons de session (CST / X-SECURITY-TOKEN).');
     this.tokens = { CST: cst, 'X-SECURITY-TOKEN': sec };
+    blocks.delete(this.account);
+    sessions.set(this.account, { tokens: this.tokens, used: Date.now() });
     return this;
   }
 
-  async request(method, path, body) {
+  async request(method, path, body, retried = false) {
     if (!this.tokens) await this.login();
     const r = await this.fetch(`${this.base}${path}`, {
       method,
@@ -62,7 +94,16 @@ export class CapitalClient {
       // une réponse qui traîne ne doit pas faire dépasser les 30 s de cron-job.org
       signal: AbortSignal.timeout(10000),
     });
+    if (r.status === 401 && !retried) {
+      // session expirée (ou fermée ailleurs) : une seule reconnexion, puis on rejoue la requête
+      sessions.delete(this.account);
+      this.tokens = null;
+      await this.login({ force: true });
+      return this.request(method, path, body, true);
+    }
     if (!r.ok) throw new Error(`Capital.com ${method} ${path} → ${r.status} : ${await errorText(r)}`);
+    const s = sessions.get(this.account);
+    if (s && s.tokens === this.tokens) s.used = Date.now();
     const txt = await r.text();
     return txt ? JSON.parse(txt) : {};
   }

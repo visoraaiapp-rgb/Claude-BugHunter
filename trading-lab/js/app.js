@@ -11,7 +11,7 @@ import {
 import { simulateCopy, copyScore, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2027-01-02 · nouvelle interface et tableau de bord';
+const APP_VERSION = '2027-01-02b · sessions Capital.com réutilisées';
 
 // ================================================================= utilitaires
 
