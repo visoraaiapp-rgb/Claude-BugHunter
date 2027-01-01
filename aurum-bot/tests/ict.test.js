@@ -107,4 +107,7 @@ test('réglages : mode Smart Money réservé à l\'or, valeurs bornées', () => 
   bot.setConfig('GOLD', { mode: 'auto' });
   bot.setConfig('GOLD', { mode: 'ict' });
   assert.equal(bot.sym.GOLD.cfg.minRR, 5, 'réglages Smart Money personnalisés conservés');
+  assert.equal(bot.sym.GOLD.cfg.tokyoStart, 1, 'Tokyo 02h-07h Paris par défaut');
+  assert.equal(bot.sym.GOLD.cfg.tokyoEnd, 6);
+  assert.throws(() => bot.setConfig('GOLD', { tokyoStart: 5, tokyoEnd: 4 }), /Tokyo/);
 });

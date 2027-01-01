@@ -289,7 +289,7 @@ function ictBody(s) {
       <div><span>Setups</span><b>${[s.cfg.stratA && 'A', s.cfg.stratB && 'B'].filter(Boolean).join(' + ') || 'aucun'}</b></div>
       <div><span>Risque</span><b class="amber">${fmtN(s.cfg.riskPct, 1)} %</b></div>
     </div>
-    <div class="hint">A · ${esc(r.a || 'range de Tokyo 01h-07h Paris, puis Londres 07h-12h')}<br>B · ${esc(r.b || 'jambe de Londres → OTE 62-79 %, entrée 13h-18h Paris')}</div>`;
+    <div class="hint">A · ${esc(r.a || `range de Tokyo ${s.cfg.tokyoStart + 1} h-${s.cfg.tokyoEnd + 1} h Paris, puis Londres jusqu'à 12 h`)}<br>B · ${esc(r.b || 'jambe de Londres → OTE 62-79 %, entrée 13h-18h Paris')}</div>`;
   }
   const done = p.legs.filter((l) => l.closed === 'tp').length;
   return `<div class="kv">
@@ -348,7 +348,7 @@ function renderRadar() {
     const p = s.ict?.pos;
     const sig = p ? (p.dir > 0 ? '<span class="pos">▲ ACHAT</span>' : '<span class="neg">▼ VENTE</span>') : '<span class="dim">ATTENTE</span>';
     const h = new Date().getUTCHours();
-    const sess = h < 6 ? 'Tokyo (range)' : h < 11 ? 'Londres · setup A' : h < 12 ? 'Londres terminé' : h < 17 ? 'New York · setup B' : 'hors fenêtre';
+    const sess = h < s.cfg.tokyoStart ? 'avant Tokyo' : h < s.cfg.tokyoEnd ? 'Tokyo (range)' : h < 11 ? 'Londres · setup A' : h < 12 ? 'Londres terminé' : h < 17 ? 'New York · setup B' : 'hors fenêtre';
     $('#radar').innerHTML = `<h2>Smart Money</h2><div class="sig">${sig}</div>
       <div class="gauge"><div class="gh"><span>Session</span><b>${sess}</b></div></div>
       <div class="gauge"><div class="gh"><span>A</span><b style="font-size:11px;text-align:right">${esc((r.a || '—').slice(0, 70))}</b></div></div>
@@ -703,11 +703,13 @@ function renderSettings() {
     <div class="card set">
       <div class="it col"><label>Mode</label>${seg('mode', modeOpts(epic), c.mode)}</div>
     </div>
-    ${isIct(s) ? `<div class="alert info"><b>Smart Money</b> : les 2 setups de la vidéo (heures de Paris en hiver).<br><b>A</b> · FVG H1 intact au-dessus (ou au-dessous) du range de la session de Tokyo (01h-07h Paris = 9h-15h Tokyo) ; Londres (07h-12h) liquide le plus haut de Tokyo (Asian High) dans le FVG, puis un FVG M5 est cassé (IFVG) → vente, stop au-dessus de la chasse, objectif l'Asian Low.<br><b>B</b> · Jambe de Londres ≥ ${c.legAtr} ATR H1 ; le prix revient dans l'OTE 62-79 %, un FVG M5 est cassé → entrée entre ${c.bStart + 1} h et 18 h, objectif le bout de la jambe.<br>3 TP (1/3, 2/3, objectif), stop à l'entrée après TP1, reste clôturé à ${c.closeHour + 1} h.</div>
-    <div class="alert"><b>Backtest 2024-2026 (or, 122 trades) : pas rentable.</b> A ≈ 0 (−0,03 R/trade), B −0,13 R/trade ; compte à 1 % de risque : −12 % sur 3 ans. Le robot fantôme (Prédictions) permet de le suivre sans risque.</div>
+    ${isIct(s) ? `<div class="alert info"><b>Smart Money</b> : les 2 setups de la vidéo (heures de Paris en hiver).<br><b>A</b> · FVG H1 intact au-dessus (ou au-dessous) du range de la session de Tokyo (${c.tokyoStart + 1} h-${c.tokyoEnd + 1} h Paris) ; Londres (${c.tokyoEnd + 1} h-12 h) liquide le plus haut de Tokyo (Asian High) dans le FVG, puis un FVG M5 est cassé (IFVG) → vente, stop au-dessus de la chasse, objectif l'Asian Low.<br><b>B</b> · Jambe de Londres ≥ ${c.legAtr} ATR H1 ; le prix revient dans l'OTE 62-79 %, un FVG M5 est cassé → entrée entre ${c.bStart + 1} h et 18 h, objectif le bout de la jambe.<br>3 TP (1/3, 2/3, objectif), stop à l'entrée après TP1, reste clôturé à ${c.closeHour + 1} h.</div>
+    <div class="alert"><b>Backtest 2024-2026 : pas rentable de façon fiable.</b> A avec Tokyo 02h-07h : +4,5 % sur 3 ans, mais grâce à 2 trades (sans eux : perdant) ; avec 01h-07h : −1,6 %. B : −0,13 R/trade (−10,6 %). Le robot fantôme (Prédictions) permet de le suivre sans risque.</div>
     <div class="card set">
       ${toggle('stratA', 'Setup A · FVG H1 + Asian liquidé', c.stratA, 'Session de Londres')}
       ${toggle('stratB', 'Setup B · OTE H1 + IFVG M5', c.stratB, 'Session de New York')}
+      ${field('tokyoStart', 'Session de Tokyo · début (heure UTC)', c.tokyoStart, '1', `${c.tokyoStart + 1} h à Paris en hiver`)}
+      ${field('tokyoEnd', 'Session de Tokyo · fin (heure UTC)', c.tokyoEnd, '1', `${c.tokyoEnd + 1} h à Paris en hiver`)}
       ${field('riskPct', 'Risque par trade (% des capitaux)', c.riskPct, '0.1', 'Perte si le stop est touché')}
       ${field('maxRiskPct', 'Risque max. accepté (%)', c.maxRiskPct, '0.1', 'Trade annulé si la taille minimale dépasse ce risque')}
       ${field('minRR', 'Gain/risque minimum', c.minRR, '0.1', 'Objectif final ÷ distance du stop')}

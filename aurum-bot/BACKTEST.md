@@ -245,3 +245,9 @@ correspond à la séance de Tokyo (9h-15h heure de Tokyo). Variantes testées po
 | 00-08 | 01h-09h | 26 | +0,06 | +1,3 % | non |
 
 Tous proches de zéro ; le +0,11 R de 01-06 est isolé (ses voisins 00-06 et 02-06 sont à zéro) : du bruit, pas un avantage.
+
+**Réglage du robot (demandé)** : session de Tokyo 02h-07h Paris (`tokyoStart` 1, `tokyoEnd` 6 en UTC), modifiable dans
+les Réglages. Avec ces horaires, setup A : 46 trades, +0,11 R/trade, +4,5 % sur 3 ans à 1 % de risque, baisse max. 5,7 %.
+Fragile : sans les 2 meilleurs trades (dont celui de la vidéo) −0,07 R/trade ; 31 % de probabilité que l'avantage réel
+soit nul ou négatif (bootstrap) ; 2024-06/2025 −0,49 R/trade, 07/2025-2026 +0,27 R/trade ; sans TP partiels −0,03 R.
+Le moteur JS retrouve les 46 signaux du backtest Python.

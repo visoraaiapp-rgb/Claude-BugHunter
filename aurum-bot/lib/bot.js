@@ -546,13 +546,14 @@ export class Bot {
       s.m5At = 0;
       s.h1At = 0;
     }
-    const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600], entryDays: [10, 100], exitDays: [5, 60], stopAtr: [0.5, 5], riskPct: [0.1, 3], maxRiskPct: [0.1, 5], minRR: [1, 5], legAtr: [1, 8], closeHour: [12, 23], bStart: [11, 16] };
+    const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600], entryDays: [10, 100], exitDays: [5, 60], stopAtr: [0.5, 5], riskPct: [0.1, 3], maxRiskPct: [0.1, 5], minRR: [1, 5], legAtr: [1, 8], closeHour: [12, 23], bStart: [11, 16], tokyoStart: [0, 5], tokyoEnd: [3, 8] };
     for (const [k, [lo, hi]] of Object.entries(nums)) {
       if (patch[k] === undefined || patch[k] === '') continue;
       const v = +String(patch[k]).replace(',', '.');
       if (!Number.isFinite(v)) throw new Error(`Valeur invalide pour ${k}`);
-      next[k] = Math.min(hi, Math.max(lo, ['maxLayers', 'entryDays', 'exitDays', 'closeHour', 'bStart'].includes(k) ? Math.round(v) : v));
+      next[k] = Math.min(hi, Math.max(lo, ['maxLayers', 'entryDays', 'exitDays', 'closeHour', 'bStart', 'tokyoStart', 'tokyoEnd'].includes(k) ? Math.round(v) : v));
     }
+    if (next.tokyoEnd !== undefined && next.tokyoEnd <= next.tokyoStart) throw new Error('La session de Tokyo doit finir après son début.');
     if (patch.tpMode && ['FIXED', 'SCALED'].includes(patch.tpMode)) next.tpMode = patch.tpMode;
     for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard', 'stratA', 'stratB']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
     s.cfg = next;

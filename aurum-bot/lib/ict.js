@@ -21,7 +21,8 @@
 
 import { trendSize } from './turtle.js';
 
-export const ICT = { riskPct: 1, maxRiskPct: 2, minRR: 1.5, legAtr: 3, stratA: true, stratB: true, closeHour: 20, bStart: 12 };
+// tokyoStart / tokyoEnd : session de Tokyo en heures UTC (1-6 = 02h-07h Paris en hiver).
+export const ICT = { riskPct: 1, maxRiskPct: 2, minRR: 1.5, legAtr: 3, stratA: true, stratB: true, closeHour: 20, bStart: 12, tokyoStart: 1, tokyoEnd: 6 };
 const H = 3600e3;
 const M5 = 300e3;
 const BUF = 0.5;
@@ -94,9 +95,11 @@ const signal = (strat, dir, b, stop, target, minRR) => {
  * ou null, avec radar.a = ce qu'on attend.
  */
 export function scanA(bars, h1, cfg, radar = {}) {
-  const asia = bars.filter((b) => hourOf(b.t) < 6);
-  const lon = bars.filter((b) => hourOf(b.t) >= 6 && hourOf(b.t) < 11);
-  if (asia.length < 60 || !lon.length) { radar.a = 'attente de la fin de la session de Tokyo (06:00 UTC)'; return null; }
+  const t0 = cfg.tokyoStart ?? 0;
+  const t1 = cfg.tokyoEnd ?? 6;
+  const asia = bars.filter((b) => hourOf(b.t) >= t0 && hourOf(b.t) < t1);
+  const lon = bars.filter((b) => hourOf(b.t) >= t1 && hourOf(b.t) < 11);
+  if (asia.length < (t1 - t0) * 12 * 0.8 || !lon.length) { radar.a = `attente de la fin de la session de Tokyo (${t1 + 1} h Paris)`; return null; }
   const AH = Math.max(...asia.map((b) => b.h));
   const AL = Math.min(...asia.map((b) => b.l));
   const tLon = lon[0].t;
