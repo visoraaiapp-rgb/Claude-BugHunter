@@ -75,7 +75,7 @@ let feed = [];
 let epic = localStorage.getItem('aurum_epic') || 'GOLD';
 let view = 'home';
 const candles = { GOLD: [], BTCUSD: [] };
-const ui = { posFilter: 'all', jFilter: 'all', posMore: false };
+const ui = { posFilter: 'all', jFilter: 'all', posMore: false, pDay: null, pMk: 'all', pEx: 'all', pMore: false };
 
 // ---------------- API ----------------
 async function api(path, body) {
@@ -192,6 +192,7 @@ function render() {
   liveCandle();
   if (view === 'home') renderHome();
   else if (view === 'exposure') renderExposure();
+  else if (view === 'predictions') renderPredictions();
   else if (view === 'history') renderHistory();
   else if (view === 'journal') renderJournal();
   else if (view === 'calendar') renderCalendar();
@@ -441,6 +442,119 @@ function posCard(p, mine) {
   </div>`;
 }
 
+// ---------------- Prédictions ----------------
+const EXEC = {
+  executed: ['EXÉCUTÉ', 'ok'], margin: ['BLOQUÉ · MARGE', 'mrg'], refused: ['REFUSÉ', 'mrg'],
+  off: ['ROBOT ARRÊTÉ', 'off'], halted: ['ARRÊT JOURNALIER', 'warn'], missed: ['NON SUIVI', 'warn'],
+};
+const EXEC_WHY = {
+  executed: 'Ordre passé en réel par AURUM X4.',
+  margin: 'Ordre impossible : marge trop serrée sur le compte Capital.com.',
+  refused: 'Ordre refusé par Capital.com.',
+  off: 'Non lancé en réel : robot arrêté.',
+  halted: 'Non lancé : perte journalière maximale atteinte.',
+  missed: 'Signal vu par le robot fantôme mais pas lancé en réel au même moment.',
+};
+const CLOSE = { tp: 'objectif atteint', maxloss: 'perte max. du panier', exit: 'sortie de tendance', stop: 'stop touché', abandon: 'abandonnée (changement de mode)' };
+const EXF = { all: () => true, executed: (p) => p.exec === 'executed', margin: (p) => p.exec === 'margin' || p.marginShort, skipped: (p) => ['off', 'halted', 'missed', 'refused'].includes(p.exec) };
+const usd = (v, d = 2) => (fin(v) ? `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtN(Math.abs(v), d)}\u00a0$` : '—');
+const dkey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const dur = (ms) => { const m = Math.round(ms / 60e3); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${pad(m % 60)}` : `${Math.floor(m / 1440)} j ${Math.floor((m % 1440) / 60)} h`; };
+const rate = (list) => { const c = list.filter((p) => p.closedAt && fin(p.profit)); return c.length ? (c.filter((p) => p.profit > 0).length / c.length) * 100 : NaN; };
+const tone = (pct) => (!fin(pct) ? 'none' : pct >= 60 ? 'pos' : pct >= 45 ? 'mid' : 'neg');
+
+function dial(pct, label) {
+  const R0 = 92, C = 2 * Math.PI * R0, span = 0.75; // arc de 270°
+  const off = C * (1 - span * (fin(pct) ? pct / 100 : 0));
+  const ticks = Array.from({ length: 11 }, (_, i) => {
+    const a = (135 + i * 27) * Math.PI / 180;
+    return `<line class="tick" x1="${115 + Math.cos(a) * 106}" y1="${115 + Math.sin(a) * 106}" x2="${115 + Math.cos(a) * (i % 5 ? 110 : 114)}" y2="${115 + Math.sin(a) * (i % 5 ? 110 : 114)}"/>`;
+  }).join('');
+  return `<div class="dial ${tone(pct)}"><svg viewBox="0 0 230 230">
+    <defs>
+      <linearGradient id="gPos" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#3de0ff"/><stop offset="1" stop-color="#2ef2a0"/></linearGradient>
+      <linearGradient id="gMid" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ff9f43"/><stop offset="1" stop-color="#f5c056"/></linearGradient>
+      <linearGradient id="gNeg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#8b6cff"/><stop offset="1" stop-color="#ff4d6d"/></linearGradient>
+    </defs>
+    ${ticks}
+    <circle class="trk" cx="115" cy="115" r="${R0}" stroke-dasharray="${C * span} ${C}" transform="rotate(135 115 115)"/>
+    <circle class="arc" cx="115" cy="115" r="${R0}" stroke-dasharray="${C} ${C}" stroke-dashoffset="${off}" transform="rotate(135 115 115)"/>
+  </svg><div class="c"><b>${fin(pct) ? Math.round(pct) : '—'}${fin(pct) ? '<small>%</small>' : ''}</b><span>${label}</span></div></div>`;
+}
+
+function predCard(p) {
+  const [lab, c] = EXEC[p.exec] || [p.exec, 'off'];
+  const open = !p.closedAt;
+  const v = open ? p.floating : p.profit;
+  const basket = p.mode !== 'trend';
+  const why = [EXEC_WHY[p.exec]];
+  if (p.note && p.exec !== 'executed' || p.note && p.marginShort) why.push(p.note);
+  if (fin(p.marginFree)) why.push(`Marge libre au signal ${fmtN(p.marginFree, 2)} · requise ≈ ${fmtN(p.marginNeed, 2)}${p.marginShort ? ' → insuffisante' : ' → suffisante'}`);
+  return `<div class="prd">
+    <div class="r1"><div><b>${MK[p.epic]?.name || esc(p.epic)} <span class="badge ${p.dir > 0 ? 'buy' : 'sell'}">${SIDE(p.dir)}</span> <span class="badge ${open ? 'run' : c}">${open ? 'EN COURS' : lab}</span></b>
+      <div class="meta">${MODE[p.mode] || esc(p.mode)} · ${fmtN(p.size, p.size < 1 ? 2 : 0)}${basket ? ` · ${p.layers} couche(s)` : ''}<br>
+      ${dmy(p.openedAt)} ${hm(p.openedAt)} → ${open ? 'en cours' : `${dmy(p.closedAt)} ${hm(p.closedAt)}`} (${dur((p.closedAt || Date.now()) - p.openedAt)})<br>
+      Entrée ${fmtN(p.entry, 2)}${open ? '' : ` → sortie ${fmtN(p.exit, 2)} · ${CLOSE[p.closeReason] || esc(p.closeReason || '')}`}</div></div>
+      <div class="v ${cls(v)}">${usd(v)}<small>${open ? 'flottant' : 'résultat'}</small></div></div>
+    ${open ? `<div class="meta">Statut réel : <b class="${c === 'mrg' ? 'neg' : ''}">${lab}</b></div>` : ''}
+    <div class="why ${p.exec === 'margin' || p.marginShort ? 'neg' : ''}">${why.map(esc).join('<br>')}</div>
+  </div>`;
+}
+
+function renderPredictions() {
+  const all = (S.preds || []).filter((p) => ui.pMk === 'all' || p.epic === ui.pMk);
+  const todayK = dkey(Date.now());
+  const byDay = {};
+  for (const p of all) (byDay[dkey(p.closedAt || p.openedAt)] ||= []).push(p);
+  const keys = [...new Set([todayK, ...Object.keys(byDay)])].sort().reverse().slice(0, 30);
+  if (!ui.pDay || !keys.includes(ui.pDay)) ui.pDay = todayK;
+  const dayList = byDay[ui.pDay] || [];
+  const closed = dayList.filter((p) => p.closedAt && fin(p.profit));
+  const wins = closed.filter((p) => p.profit > 0);
+  const pnl = closed.reduce((a, p) => a + p.profit, 0);
+  const openN = all.filter((p) => !p.closedAt).length;
+  const mrg = dayList.filter(EXF.margin);
+  const mrgPnl = mrg.filter((p) => p.closedAt && fin(p.profit)).reduce((a, p) => a + p.profit, 0);
+  const pct = rate(dayList);
+  // depuis le début
+  const allC = all.filter((p) => p.closedAt && fin(p.profit));
+  const allM = all.filter(EXF.margin);
+  const allMp = allM.filter((p) => p.closedAt && fin(p.profit)).reduce((a, p) => a + p.profit, 0);
+  const list = dayList.filter(EXF[ui.pEx]).sort((x, y) => (y.closedAt || y.openedAt) - (x.closedAt || x.openedAt));
+  const shown = ui.pMore ? list : list.slice(0, 40);
+  const dayLab = (k) => (k === todayK ? 'Aujourd\'hui' : new Date(`${k}T12:00:00`).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' }));
+  const f = (grp, k, t) => `<button data-v="${k}" class="${ui[grp] === k ? 'on' : ''}">${t}</button>`;
+  $('#v-predictions').innerHTML = `
+    <div class="vh"><h1>Prédictions</h1><span>robot fantôme</span></div>
+    <div class="filters" data-f="pMk">${f('pMk', 'all', 'Or + Bitcoin')}${f('pMk', 'GOLD', 'Or')}${f('pMk', 'BTCUSD', 'Bitcoin')}</div>
+    <div class="days" data-days>${keys.map((k) => { const r = rate(byDay[k] || []); return `<button data-day="${k}" class="${k === ui.pDay ? 'on' : ''}"><small>${dayLab(k)}</small><b class="${tone(r) === 'mid' ? 'gold' : tone(r)}">${fin(r) ? `${Math.round(r)} %` : '—'}</b></button>`; }).join('')}</div>
+    <div class="card">
+      ${dial(pct, ui.pDay === todayK ? 'réussite du jour' : 'réussite')}
+      <div class="kpis">
+        <div class="stat"><span>Clôturés</span><b>${closed.length}</b></div>
+        <div class="stat"><span>Gagnants</span><b class="pos">${wins.length}</b></div>
+        <div class="stat"><span>Perdants</span><b class="neg">${closed.length - wins.length}</b></div>
+      </div>
+      <div class="kpis" style="margin-top:8px">
+        <div class="stat"><span>Résultat</span><b class="${cls(pnl)}">${usd(pnl)}</b></div>
+        <div class="stat"><span>Bloqués marge</span><b class="${mrg.length ? 'neg' : ''}">${mrg.length}</b></div>
+        <div class="stat"><span>En cours</span><b class="cyan">${openN}</b></div>
+      </div>
+      ${mrg.length ? `<div class="alert" style="margin-top:12px"><b>${mrg.length} trade(s) bloqué(s) ou menacé(s) par la marge</b> ce jour : résultat ${usd(mrgPnl)} ${mrgPnl >= 0 ? 'manqué' : 'évité'}.</div>` : ''}
+    </div>
+    <div class="sec">Depuis le début</div>
+    <div class="kpis">
+      <div class="stat"><span>Trades</span><b>${allC.length}</b><span>réussite ${fin(rate(all)) ? `${Math.round(rate(all))} %` : '—'}</span></div>
+      <div class="stat"><span>Résultat</span><b class="${cls(allC.reduce((a, p) => a + p.profit, 0))}">${usd(allC.reduce((a, p) => a + p.profit, 0), 0)}</b></div>
+      <div class="stat"><span>Marge</span><b class="${allM.length ? 'neg' : ''}">${allM.length}</b><span>${allM.length ? `${usd(allMp, 0)} ${allMp >= 0 ? 'manqués' : 'évités'}` : 'aucun blocage'}</span></div>
+    </div>
+    <div class="sec">Trades ${ui.pDay === todayK ? 'du jour' : `du ${dayLab(ui.pDay)}`}</div>
+    <div class="filters" data-f="pEx">${f('pEx', 'all', 'Tous')}${f('pEx', 'executed', 'Exécutés')}${f('pEx', 'margin', 'Bloqués marge')}${f('pEx', 'skipped', 'Non lancés')}</div>
+    <div class="card"><div class="list">${shown.map(predCard).join('') || '<div class="empty">Aucun trade prédit pour ce jour.<br>Le robot fantôme suit les signaux de la stratégie de chaque marché, même robot arrêté.</div>'}</div>
+      ${list.length > shown.length ? `<button class="more" data-act="pmore">Afficher les ${list.length - shown.length} autres</button>` : ''}</div>
+    <div class="note">Robot fantôme : mêmes stratégies et réglages que tes robots, rejoués sur les prix réels Capital.com avec des ordres virtuels, qu'ils soient en marche ou non. Résultats en dollars (unités de prix × taille), écart achat/vente inclus, sans glissement ni frais de financement. Marge requise estimée : or 5 %, bitcoin 50 % de la valeur. Une prédiction n'est pas une garantie.</div>`;
+}
+
 // ---------------- Historique ----------------
 function renderHistory() {
   const h = S.history;
@@ -619,10 +733,12 @@ document.addEventListener('click', async (e) => {
   const filt = t.closest('.filters button');
   if (filt) {
     const f = filt.parentElement.dataset.f;
-    if (f === 'pos') { ui.posFilter = filt.dataset.v; ui.posMore = false; } else ui.jFilter = filt.dataset.v;
+    if (f === 'pos') { ui.posFilter = filt.dataset.v; ui.posMore = false; } else if (f === 'pMk' || f === 'pEx') { ui[f] = filt.dataset.v; ui.pMore = false; } else ui.jFilter = filt.dataset.v;
     haptic();
     return render();
   }
+  const dayBtn = t.closest('[data-day]');
+  if (dayBtn) { haptic(); ui.pDay = dayBtn.dataset.day; ui.pMore = false; return render(); }
   const close = t.closest('[data-close]');
   if (close) return closePos(close.dataset.close);
   if (t.closest('#go')) return startStop();
@@ -674,6 +790,7 @@ async function doAct(el) {
   haptic();
   try {
     if (a === 'more') { ui.posMore = true; return render(); }
+    if (a === 'pmore') { ui.pMore = true; return render(); }
     if (a === 'closeall') {
       const tp = S.symbols[el.dataset.epic].trend?.pos;
       if (!confirm(tp ? `Clôturer la position tendance ${MK[el.dataset.epic].name} (${SIDE(tp.dir)} ${tp.size}) ?` : `Clôturer toutes les couches du panier ${MK[el.dataset.epic].name} ?`)) return;

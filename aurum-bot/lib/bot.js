@@ -5,6 +5,7 @@
 import { snapshot } from './indicators.js';
 import { SYMBOLS, MODES, defaultConfig, newBasket, step, onFilled, onOpenFailed, onClosed, tpTarget } from './strategy.js';
 import { TREND, DAY, newTrend, trendStep } from './turtle.js';
+import { newShadow, shadowStep } from './shadow.js';
 
 export const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
@@ -20,6 +21,7 @@ export class Bot {
     this.calendar = calendar;
     this.feed = [];
     this.history = [];
+    this.preds = [];
     this.account = null;
     this.positions = [];
     this.orders = [];
@@ -32,7 +34,7 @@ export class Bot {
     this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
     this.sym = {};
     for (const epic of EPICS) {
-      this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), trend: newTrend(), days: [], daysAt: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
+      this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), trend: newTrend(), shadow: newShadow(epic), attempt: null, days: [], daysAt: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
     }
   }
 
@@ -52,11 +54,12 @@ export class Bot {
         if (['opening', 'closing'].includes(t.basket.phase) && Date.now() - (s.lastTick || 0) > 60e3) t.basket.phase = t.basket.layers.length ? 'active' : 'idle';
       }
       if (x.trend) t.trend = { ...newTrend(), ...x.trend };
+      if (x.shadow) t.shadow = { ...newShadow(epic), ...x.shadow };
       t.days = x.days || [];
       t.daysAt = x.daysAt || 0;
       Object.assign(t, { quote: x.quote || null, candles: x.candles || [], ind: x.ind || null, barTime: x.barTime || 0, candlesAt: x.candlesAt || 0 });
     }
-    for (const k of ['feed', 'history', 'positions', 'orders']) if (Array.isArray(s[k])) this[k] = s[k];
+    for (const k of ['feed', 'history', 'preds', 'positions', 'orders']) if (Array.isArray(s[k])) this[k] = s[k];
     for (const k of ['account', 'hedgingMode', 'hedgingAt', 'status', 'lastError', 'lastTick', 'lastCron']) if (s[k] !== undefined) this[k] = s[k];
     this.broker.restore?.(s.broker);
     this.calendar.restore?.(s.calendar);
@@ -70,10 +73,11 @@ export class Bot {
       global: this.global,
       sym: Object.fromEntries(EPICS.map((e) => {
         const t = this.sym[e];
-        return [e, { cfg: t.cfg, enabled: t.enabled, basket: t.basket, trend: t.trend, days: t.days.slice(-80), daysAt: t.daysAt, quote: t.quote, candles: t.candles.slice(-240), ind: t.ind, barTime: t.barTime, candlesAt: t.candlesAt }];
+        return [e, { cfg: t.cfg, enabled: t.enabled, basket: t.basket, trend: t.trend, shadow: t.shadow, days: t.days.slice(-80), daysAt: t.daysAt, quote: t.quote, candles: t.candles.slice(-240), ind: t.ind, barTime: t.barTime, candlesAt: t.candlesAt }];
       })),
       feed: this.feed.slice(-300),
       history: this.history.slice(-200),
+      preds: this.preds.slice(-300),
       positions: this.positions,
       orders: this.orders,
       account: this.account,
@@ -154,6 +158,7 @@ export class Bot {
     const block = this.calendar.block(now, this.global.newsBefore, this.global.newsAfter);
 
     for (const s of Object.values(this.sym)) {
+      s.attempt = null;
       if (!s.quote || !Number.isFinite(s.quote.bid)) continue;
       if (s.cfg.mode === 'trend') { await this.trendCycle(s, now, alive); continue; }
       const b = s.basket;
@@ -178,6 +183,17 @@ export class Bot {
       }
       for (const a of res.actions) await this.execute(s, a, floating);
       await this.syncStop(s);
+    }
+
+    // robot fantôme : ce que la stratégie aurait fait, exécuté ou non en réel
+    for (const s of Object.values(this.sym)) {
+      try {
+        shadowStep(s.shadow, s, this.preds, {
+          now, quote: s.quote, ind: s.ind, barTime: s.barTime, days: s.days.filter((d) => d.t + DAY <= now),
+          newsBlock: s.cfg.newsGuard && !!block, rules: this.broker.rules(s.epic), decimals: SYMBOLS[s.epic].decimals,
+          account: this.account, attempt: s.attempt, robotOn: s.enabled, halted: this.global.halted, canTrade: this.canTrade(),
+        });
+      } catch (e) { this.log(s.epic, 'error', `Prédictions : ${e.message}`); }
     }
   }
 
@@ -214,15 +230,18 @@ export class Bot {
     const stop = +a.stop.toFixed(SYMBOLS[s.epic].decimals);
     let fill;
     let brokerStop = true;
+    let lastErr = '';
     try {
       fill = await this.broker.open(s.epic, a.dir, a.size, stop);
     } catch (e) {
+      lastErr = e.message;
       this.log(s.epic, 'error', `Ouverture avec stop refusée : ${e.message}`);
       if (e.status && e.status < 500 && /stop/i.test(e.message)) {
-        try { fill = await this.broker.open(s.epic, a.dir, a.size); brokerStop = false; } catch (e2) { this.log(s.epic, 'error', `Ouverture impossible : ${e2.message}`); }
+        try { fill = await this.broker.open(s.epic, a.dir, a.size); brokerStop = false; } catch (e2) { lastErr = e2.message; this.log(s.epic, 'error', `Ouverture impossible : ${e2.message}`); }
       }
     }
-    if (!fill) { tr.failUntil = Date.now() + 5 * 60e3; return; }
+    if (!fill) { tr.failUntil = Date.now() + 5 * 60e3; s.attempt = { ok: false, error: lastErr }; return; }
+    s.attempt = { ok: true };
     tr.pos = { dealId: fill.dealId, dir: a.dir, size: fill.size, level: fill.level, stop, brokerStop, time: fill.time };
     tr.want = null;
     this.log(s.epic, 'order', `Tendance ${D(a.dir)} ${fill.size} @ ${fill.level.toFixed(2)} · stop ${stop.toFixed(2)}${brokerStop ? ' chez le courtier' : ' (surveillance virtuelle)'} · ticket ${fill.dealId}`);
@@ -315,7 +334,8 @@ export class Bot {
       this.global.dayStart = null;
       this.global.halted = false;
       this.history = [];
-      for (const s of Object.values(this.sym)) { s.basket = newBasket(s.epic); s.trend = newTrend(); }
+      this.preds = [];
+      for (const s of Object.values(this.sym)) { s.basket = newBasket(s.epic); s.trend = newTrend(); s.shadow = newShadow(s.epic); }
       if (!first || this.broker.name !== 'sim') this.log(null, 'info', `Compte ${this.account.name || this.account.id} (${this.account.currency}) · compteurs remis à zéro`);
     }
     const key = new Date(now).toISOString().slice(0, 10);
@@ -336,11 +356,13 @@ export class Bot {
     if (a.type === 'open') {
       try {
         const fill = await this.broker.open(s.epic, a.dir, a.size);
+        if (a.layer === 1) s.attempt = { ok: true };
         onFilled(b, s.cfg, a, fill, s.ind, this.broker.rules(s.epic));
         this.log(s.epic, 'order', `L${a.layer} ${D(a.dir)} ${fill.size} @ ${fill.level.toFixed(2)} · ticket ${fill.dealId}`);
         if (!b.pending) this.log(s.epic, 'warn', `Couches max. (${s.cfg.maxLayers}) atteintes · attente de l'objectif ou de la perte max.`);
       } catch (e) {
         onOpenFailed(b);
+        if (a.layer === 1) s.attempt = { ok: false, error: e.message };
         this.log(s.epic, 'error', `Ouverture L${a.layer} impossible : ${e.message}`);
         if (!b.layers.length) { b.phase = 'cooldown'; b.cooldownUntil = Date.now() + 60e3; }
       }
@@ -471,6 +493,7 @@ export class Bot {
       positions: this.positions,
       orders: this.orders,
       history: this.history.slice(-50).reverse(),
+      preds: this.preds.slice(-300),
       calendar: { events: this.calendar.upcoming(now), next: this.calendar.nextHigh(now), block, error: this.calendar.error },
       symbols: Object.fromEntries(Object.values(this.sym).map((s) => {
         const ids = new Set(s.basket.layers.map((l) => l.dealId));
