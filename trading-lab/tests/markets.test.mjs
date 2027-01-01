@@ -240,7 +240,7 @@ test('normalizeCopy : liste de leaders dédoublonnée, accord minimum borné', (
 
 test('planCopy multi-leaders : majorité, égalité, accord minimum', () => {
   const now = Date.now();
-  const copy = { ...DEFAULT_COPY, leaders: [LEADER, L2, L3], joinExisting: true, maxPositions: 10, markets: { BTC: 'BTCUSD', ETH: 'ETHUSD', SOL: 'SOLUSD' } };
+  const copy = { ...DEFAULT_COPY, leaders: [LEADER, L2, L3], joinExisting: true, maxPositions: 10, owned: ['X'], markets: { BTC: 'BTCUSD', ETH: 'ETHUSD', SOL: 'SOLUSD' } };
   const P = (leader, coin, size) => ({ leader, coin, size, value: Math.abs(size) * 1e4, account: 1e6 });
   const pos = [
     P(LEADER, 'BTC', 1), P(L2, 'BTC', 1), P(L3, 'BTC', -1), // 2 long contre 1 short → long

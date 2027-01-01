@@ -95,6 +95,12 @@ export default async function handler(req, res) {
 
     if (body.action === 'setup') {
       const config = parseConfig(body.config || {});
+      // positions ouvertes par le serveur depuis la dernière synchronisation de l'application :
+      // gardées (sinon elles ne seraient plus fermées au prochain changement de trader)
+      if (job) {
+        const prev = await cj.config(job.jobId).then((c) => c.config?.copy?.owned || [], () => []);
+        if (prev.length) config.copy.owned = [...new Set([...config.copy.owned, ...prev.map(String)])].slice(-200);
+      }
       if (config.copy.enabled && !config.copy.leaders.length && !config.copy.auto.enabled) throw new Error('Aucun portefeuille leader valide.');
       if (config.copy.enabled && !Object.keys(config.copy.markets).length) throw new Error('Aucun marché copié.');
       if (config.copy.enabled && tradingMode(config.copy) !== 'simulation' && !server.capital) {

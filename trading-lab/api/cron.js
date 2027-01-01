@@ -16,25 +16,55 @@ import { hlPassWeight } from '../js/smartmoney.js';
 import { autopilotStep, describeAuto } from '../lib/autopilot.js';
 import { CronJobClient, buildJob } from '../lib/scheduler.js';
 
+const jobIds = new Map(); // URL de la tâche → identifiant cron-job.org (une recherche par instance)
+
 /**
- * Enregistre le nouvel état du pilote dans la tâche cron-job.org (sa configuration est le
- * corps de la requête) : 2 appels à l'API cron-job.org, seulement quand le trader change.
+ * Écriture de la configuration dans la tâche cron-job.org (sa configuration est le corps de la
+ * requête) : nouvel état du pilote, positions ouvertes par le copy-trading. Un appel (PATCH)
+ * quand l'identifiant de la tâche est connu : l'API cron-job.org est limitée à 100 appels/jour.
  */
-function persister(req, body) {
+export function jobWriter(req, body, { Client = CronJobClient } = {}) {
   const key = req.headers['x-cronjob-key'] || process.env.CRONJOB_API_KEY;
   if (!key) return null;
-  return async (auto) => {
-    const cj = new CronJobClient(key);
-    const host = req.headers['x-forwarded-host'] || req.headers.host;
-    const { job } = await cj.findAll(`https://${host}/api/cron`);
-    if (!job) throw new Error('tâche cron-job.org introuvable');
-    const raw = body.config || {};
-    const leaders = (auto.team || []).map((m) => m.address);
-    const config = { ...raw, copy: { ...(raw.copy || {}), auto, leaders, leader: leaders[0] || '' } };
-    const def = buildJob({ url: job.url, secret: process.env.CRON_SECRET, bypass: req.headers['x-vercel-protection-bypass'] || '', config, key });
-    await cj.upsert({ extendedData: def.extendedData }, job.jobId);
-    return { ok: true, jobId: job.jobId };
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const url = `https://${host}/api/cron`;
+  let raw = body.config || {};
+  const write = async (config) => {
+    const cj = new Client(key);
+    let id = jobIds.get(url);
+    if (!id) {
+      const { job } = await cj.findAll(url);
+      if (!job) throw new Error('tâche cron-job.org introuvable');
+      id = job.jobId;
+      jobIds.set(url, id);
+    }
+    const def = buildJob({ url, secret: process.env.CRON_SECRET, bypass: req.headers['x-vercel-protection-bypass'] || '', config, key });
+    try {
+      await cj.upsert({ extendedData: def.extendedData }, id);
+    } catch (e) {
+      if (/cron-job\.org 404/.test(e.message)) jobIds.delete(url);
+      throw e;
+    }
+    raw = config;
+    return { ok: true, jobId: id };
   };
+  return {
+    auto: (auto) => {
+      const leaders = (auto.team || []).map((m) => m.address);
+      return write({ ...raw, copy: { ...(raw.copy || {}), auto, leaders, leader: leaders[0] || '' } });
+    },
+    owned: (owned) => write({ ...raw, copy: { ...(raw.copy || {}), owned } }),
+  };
+}
+
+/**
+ * Liste des positions ouvertes par le copy-trading après un passage : les nouvelles, plus les
+ * anciennes encore ouvertes sur Capital.com (les positions fermées en sortent).
+ */
+export function nextOwned(prev = [], opened = [], mineIds = null) {
+  const still = mineIds ? new Set(mineIds.map(String)) : null;
+  const keep = prev.map(String).filter((x) => !still || still.has(x));
+  return [...new Set([...keep, ...opened.map(String)])].slice(-200);
 }
 
 function readBody(req) {
@@ -178,10 +208,11 @@ export default async function handler(req, res) {
     // préférences Telegram : ouvertures = « signaux », clôtures et breakeven = « clôtures »
     const tgWanted = (x) => Boolean(x.error) || (x.type === 'open' ? notify.signals : notify.closes);
     const pending = [];
+    const writer = scheduled && !dry ? jobWriter(req, body) : null;
 
     // pilote automatique : meilleur trader du jour (nouvelle journée, perte, inactivité > 2 h)
     if (scheduled && cfg.copy.enabled && cfg.copy.auto?.enabled) {
-      const persist = persister(req, body);
+      const persist = writer ? writer.auto : null;
       report.auto = await withTimeout(
         autopilotStep(cfg, { deadline: t0 + 13000, persist, normalize: normalizeCopy }).catch((e) => ({ searched: true, error: e.message })),
         14000, { searched: true, error: 'recherche trop lente, reprise à la minute suivante' },
@@ -208,6 +239,13 @@ export default async function handler(req, res) {
     const period = bgWait ? 60000 / passes : 30000 / passes;
     const bgEnd = t0 + BG_MS;
     report.spread = Boolean(bgWait);
+    let opened = false;
+    // enregistrement dans la tâche seulement si une position a été ouverte (les fermetures
+    // seules attendent la prochaine écriture) : au plus quelques appels cron-job.org par jour
+    const saveOwned = async () => {
+      if (!writer || !opened) return;
+      report.ownedSaved = await writer.owned(cfg.copy.owned).then(() => true, (e) => e.message);
+    };
     const runPass = async (i) => {
       const p0 = Date.now();
       const end = i > 0 && bgWait ? bgEnd : deadline;
@@ -218,6 +256,11 @@ export default async function handler(req, res) {
         readDeadline: i > 0 && bgWait ? Math.min(p0 + 12000, end - 5000) : Math.min(p0 + 12000, t0 + 17000),
       });
       last = Date.now() - p0;
+      // positions du pilote : connues des passages suivants de cette minute, puis enregistrées
+      if (copy.status === 'ok' && cfg.copy) {
+        cfg.copy.owned = nextOwned(cfg.copy.owned || [], copy.opened || [], copy.mineIds);
+        if (copy.opened?.length) opened = true;
+      }
       const messages = copy.actions.map((x) => describeAction(x, copy.mode, ctx));
       if (copy.error) messages.push(`⚠️ Copy-trading : ${copy.error}`);
       if (i === 0) report.copy = { ...copy, messages };
@@ -240,7 +283,9 @@ export default async function handler(req, res) {
     const sched = await spreadPasses({ passes, t0, period, end: deadline, bgEnd, bgWait, runPass, lastMs: () => last });
     if (sched.background) {
       report.background = sched.background;
-      bgWait(sched.rest.then(() => withTimeout(Promise.allSettled(pending), Math.max(0, bgEnd - Date.now()), null)));
+      bgWait(sched.rest.then(() => Promise.allSettled([saveOwned(), ...pending])).then(() => withTimeout(Promise.allSettled(pending), Math.max(0, bgEnd - Date.now()), null)));
+    } else {
+      await withTimeout(saveOwned().catch(() => {}), Math.max(0, left() - 1500), null);
     }
     // les messages Telegram partent en parallèle, sans dépasser l'échéance
     await withTimeout(Promise.allSettled(pending), Math.max(0, left() - 500), null);

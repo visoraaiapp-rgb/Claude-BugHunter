@@ -125,6 +125,9 @@ export function normalizeCopy(raw = {}) {
   copy.leader = copy.leaders[0] || copy.leader;
   // pilote automatique : l'équipe choisie (1 trader, ou 3 avec un vote 2 sur 3), toutes ses positions
   copy.auto = normalizeAuto(raw.auto);
+  // positions ouvertes par le copy-trading (identifiants Capital.com) : seules celles-ci sont
+  // fermées quand le pilote change de trader, les positions ouvertes à la main sont gardées
+  copy.owned = [...new Set((Array.isArray(raw.owned) ? raw.owned : []).map((x) => String(x || '').trim()).filter((x) => x && x.length <= 64))].slice(-200);
   if (copy.auto.enabled) {
     copy.leaders = copy.auto.team.map((m) => m.address);
     copy.leader = copy.leaders[0] || '';
@@ -189,11 +192,16 @@ export async function telegram(text, env = process.env, fetchImpl = globalThis.f
  * Réconciliation sans état : on compare la direction du leader (Hyperliquid)
  * avec tes positions Capital.com sur chaque marché associé, puis on calcule
  * les actions pour aligner la direction (pas la taille : montant fixe par trade).
- * Toutes les positions ouvertes sur un epic associé sont considérées comme
- * gérées par le copy-trading : utilise un compte dédié.
+ * Seules les positions ouvertes par le copy-trading (copy.owned) sont gérées : une position
+ * ouverte à la main n'est jamais fermée ni modifiée.
  */
 export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const actions = [];
+  // seules les positions ouvertes par le copy-trading (copy.owned) sont gérées : une position
+  // ouverte à la main n'est jamais fermée, retournée ni modifiée, même si un leader clôture
+  const owned = new Set((copy.owned || []).map(String));
+  const manual = mine.filter((p) => !owned.has(String(p.dealId)));
+  mine = mine.filter((p) => owned.has(String(p.dealId)));
   const freshSince = now - copy.freshMinutes * 60e3;
   const epicsOpen = new Set(mine.map((p) => p.epic));
   const minAgree = Math.max(1, copy.minAgree || 1);
@@ -202,8 +210,8 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const isFollowed = (f) => !f.leader || !followed.size || followed.has(String(f.leader).toLowerCase());
   const stopsSync = [];
   const candidates = [];
-  // pilote automatique : pendant 5 min après un changement de trader, les positions que le
-  // nouveau trader n'a pas sont fermées (copie uniquement du meilleur trader du jour)
+  // pilote automatique : pendant 5 min après un changement de trader, les positions (du pilote)
+  // que le nouveau trader n'a pas sont fermées
   const auto = copy.auto || {};
   const switched = Boolean(auto.enabled && ((auto.changedAt && now - auto.changedAt < 5 * 60e3)
     || (auto.prevLeader && auto.leader && auto.prevLeader.toLowerCase() !== auto.leader.toLowerCase() && now - auto.since < 5 * 60e3)));
@@ -303,6 +311,11 @@ export function planCopy({ copy, leaderPositions, leaderFills, mine, now }) {
   const closes = actions.filter((x) => x.type === 'close');
   const opens = actions.filter((x) => x.type === 'open');
   const skips = actions.filter((x) => x.type === 'skip');
+  if (manual.length) {
+    const epics = [...new Set(manual.map((p) => p.epic))];
+    skips.unshift({ type: 'skip', coin: '', epic: epics.slice(0, 3).join(', ') + (epics.length > 3 ? '…' : ''), dir: 0, manual: manual.length,
+      reason: `${manual.length} position(s) non ouverte(s) par le pilote (à la main ou avant sa mémorisation) : jamais fermée(s) ni modifiée(s)` });
+  }
   return [...closes, ...opens, ...skips].slice(0, 20).concat(stopsSync.slice(0, 5));
 }
 
@@ -453,8 +466,9 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   if (copy.breakevenPips > 0 || copy.trail) {
     const closing = new Set(actions.filter((a) => a.type === 'close').map((a) => a.dealId));
     const coinOf = Object.fromEntries(Object.entries(copy.markets).map(([c, e]) => [e, c]));
+    const ownedIds = new Set((copy.owned || []).map(String));
     for (const p of mine) {
-      if (closing.has(p.dealId)) continue;
+      if (closing.has(p.dealId) || !ownedIds.has(String(p.dealId))) continue;
       const be = copy.breakevenPips > 0 ? breakevenLevel(p, copy.breakevenPips) : null;
       const tr = copy.trail ? trailLevel(p, FIXED.trailStartPips) : null;
       const sync = actions.find((a) => a.type === 'stops' && a.dealId === p.dealId);
@@ -588,7 +602,7 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
     leaderPositions: leaderDiag,
     leaderFills: fills.length,
     lastFill: fills.reduce((m, f) => Math.max(m, f.time), 0) || null,
-    mine: mine.map((p) => ({ epic: p.epic, dir: p.dir, size: p.size, stopLevel: p.stopLevel, profitLevel: p.profitLevel })),
+    mine: mine.map((p) => ({ epic: p.epic, dir: p.dir, size: p.size, stopLevel: p.stopLevel, profitLevel: p.profitLevel, pilot: (copy.owned || []).includes(String(p.dealId)) })),
     capital: Boolean(client),
     leaders: copy.leaders.length,
     leaderErrors,
@@ -596,7 +610,11 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   diag.timing = timing;
   // clôtures du leader (gain ou perte) : le pilote relance la recherche après une perte
   const leaderCloses = fills.filter((f) => f.closedPnl).map((f) => ({ leader: f.leader, time: f.time, coin: f.coin, closedPnl: f.closedPnl })).slice(0, 50);
-  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag, leaderCloses };
+  // positions ouvertes pendant ce passage (ordres réels) et positions encore présentes :
+  // mémorisées dans la tâche pour ne fermer, au changement de trader, que celles du pilote
+  const opened = mode === 'simulation' ? [] : actions.filter((a) => a.type === 'open' && a.done && a.dealId).map((a) => String(a.dealId));
+  const mineIds = mine.map((p) => String(p.dealId));
+  return { status: 'ok', mode, leader: copy.leader, leaders: copy.leaders, actions, diag, leaderCloses, opened, mineIds };
 }
 
 /**
