@@ -5,7 +5,8 @@ import { CapitalClient, roundSize, _resetSessions } from '../lib/capital.js';
 
 const SECRET = 'x'.repeat(32);
 const LEADER = '0x' + 'ab'.repeat(20);
-const copyCfg = (o = {}) => ({ ...DEFAULT_COPY, enabled: true, leader: LEADER, ...o });
+const PILOT = ['D1', 'D2', 'D3', 'D9', 'X', 'G1', 'E1', 'N1', 'DEAL', 'B1', 'S1'];
+const copyCfg = (o = {}) => ({ ...DEFAULT_COPY, enabled: true, leader: LEADER, owned: PILOT, ...o });
 
 test('auth : refus sans secret, mauvais secret ; accepte le bon', () => {
   assert.equal(checkAuth({ headers: {} }, {}).status, 500);
@@ -460,7 +461,7 @@ test('stop suiveur : dès +60 pips, 50 % du gain verrouillé, jamais relâché',
     positions: async () => [{ dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01, level: 90000, bid: 90200, offer: 90201, stopLevel: 88000, profitLevel: null, trailing: false }],
     updateStops: async (id, u) => { calls.push([id, u]); return true; },
   };
-  const r = await runCopy({ copy: { enabled: true, leaders: [LEADER], markets: { BTC: 'BTCUSD' } } }, { env: ENV, now, deps: { capital, hlOrders: async () => [], hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 1, value: 9e4 }] }), hlFills: async () => [] } });
+  const r = await runCopy({ copy: { enabled: true, leaders: [LEADER], markets: { BTC: 'BTCUSD' }, owned: ['D1'] } }, { env: ENV, now, deps: { capital, hlOrders: async () => [], hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 1, value: 9e4 }] }), hlFills: async () => [] } });
   assert.deepEqual(calls, [['D1', { stopLevel: 90100 }]]);
   assert.ok(r.actions.some((a) => a.trail));
 });
@@ -503,4 +504,24 @@ test('cron : passages répartis à 0, 20 et 40 s, les deux derniers en arrière-
   const got = [];
   globalThis[sym] = { get: () => ({ waitUntil: (p) => got.push(p) }) };
   try { vercelWaitUntil()(Promise.resolve(1)); assert.equal(got.length, 1); } finally { delete globalThis[sym]; }
+});
+
+test('positions ouvertes à la main : jamais fermées (clôture ou retournement du leader) ni modifiées', async () => {
+  const mine = [
+    { dealId: 'D1', epic: 'BTCUSD', dir: 1, size: 0.01, level: 90000, bid: 90200, offer: 90201, stopLevel: 88000 },
+    { dealId: 'MAIN1', epic: 'BTCUSD', dir: 1, size: 0.44, level: 90000, bid: 90200, offer: 90201, stopLevel: 88000 },
+  ];
+  const copy = copyCfg({ markets: { BTC: 'BTCUSD' }, owned: ['D1'] });
+  // le leader vient de clôturer : seule la position du pilote est fermée
+  let acts = planCopy({ copy, leaderPositions: [], leaderFills: [{ coin: 'BTC', time: now - 30e3, dir: 'Close Long' }], mine, now });
+  assert.deepEqual(acts.filter((a) => a.type === 'close').map((a) => a.dealId), ['D1']);
+  assert.ok(acts.some((a) => a.manual === 1 && /jamais fermée/.test(a.reason)));
+  // le leader se retourne : idem
+  acts = planCopy({ copy, leaderPositions: [{ coin: 'BTC', size: -1, value: -9e4, account: 1e6 }], leaderFills: [], mine, now });
+  assert.deepEqual(acts.filter((a) => a.type === 'close').map((a) => a.dealId), ['D1']);
+  // stop suiveur : seule la position du pilote est modifiée
+  const log = [];
+  const capital = { ...fakeCapital(log), positions: async () => mine.map((p) => ({ ...p, bid: 90100, offer: 90101 })), updateStops: async (id, u) => { log.push(['stops', id, u]); } };
+  await runCopy({ copy: { ...copy, dryRun: false } }, { env: ENV, now, deps: { capital, hlOrders: async () => [], hlState: async () => ({ accountValue: 1e6, positions: [{ coin: 'BTC', size: 1, value: 9e4 }] }), hlFills: async () => [] } });
+  assert.deepEqual(log.filter((l) => l[0] === 'stops').map((l) => l[1]), ['D1']);
 });

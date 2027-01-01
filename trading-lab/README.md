@@ -107,6 +107,12 @@ position par marché, il suit la **majorité** des leaders positionnés sur ce m
   (5 positions max. par passage) si le leader les déplace. Si Capital.com refuse les niveaux (distance minimale),
   la position est ouverte sans eux et c'est signalé. Ce réglage est **fixe** pour toutes les copies.
 
+**Positions du pilote seulement :** le serveur mémorise l'identifiant Capital.com de chaque position qu'il
+ouvre (liste enregistrée dans la tâche, un appel cron-job.org après chaque ouverture). Lui seul est géré :
+clôtures, retournements, changement de trader, TP/SL et stop suiveur. Une position ouverte **à la main** (ou
+avant cette version) n'est **jamais** fermée ni modifiée, même si un leader clôture ou se retourne sur ce
+marché ; elle n'occupe pas non plus de place dans « Positions max. ».
+
 **Clôtures :** une position copiée n'est fermée que si un leader suivi **vient réellement de clôturer** ce marché
 (exécution de clôture de moins de 3 minutes) ou s'il **se retourne**. Une position sans leader en face mais sans
 clôture récente (lecture Hyperliquid manquée, trade passé à la main, réglage différent) est **conservée**.
@@ -173,10 +179,7 @@ officiel Hyperliquid. Deux stratégies :
 
 Le pilote copie 1 trader, ou 3 avec un vote à la majorité (une position n'est ouverte que si
 2 des 3 sont dans le même sens). Seuls leurs nouveaux signaux sont copiés. Au changement d'équipe,
-les positions que la nouvelle équipe n'a pas sont fermées, **mais seulement celles ouvertes par le
-copy-trading** : le serveur mémorise l'identifiant Capital.com de chaque position qu'il ouvre (liste
-enregistrée dans la tâche, un appel cron-job.org après chaque ouverture). Une position ouverte à la main,
-ou ouverte avant cette version, est conservée. L'équipe et
+les positions que la nouvelle équipe n'a pas sont fermées. L'équipe et
 l'historique sont enregistrés dans la tâche cron-job.org : après une mise à jour, clique une fois
 sur « Activer le fonctionnement 24h/24 ». Chaque changement est signalé sur Telegram.
 
