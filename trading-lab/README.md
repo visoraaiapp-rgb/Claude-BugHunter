@@ -203,6 +203,42 @@ ou 90 jours, comparés à la copie théorique du leader sur la même période.
 Sans base de données, les alertes portent sur la minute pleine précédente. Une minute sautée par le planificateur
 n'est pas rattrapée.
 
+### Pilote automatique : choix des traders copiés
+
+Activé par défaut (carte « Pilote automatique » de l'onglet Copy-trading). Source : le classement
+officiel Hyperliquid. Deux stratégies :
+
+- **Pro · 30 jours (recommandée, par défaut)** : score = 60 % ROI 30 jours + 25 % ROI 7 jours
+  + 15 % ROI depuis le début (plafonné à 300 %). Seuls les traders avec un ROI positif sur 7 jours,
+  30 jours et depuis le début, un ROI 30 jours entre +10 % et +150 % (au-delà : levier excessif),
+  un compte d'au moins 100 000 $, 1 M$ de volume sur 30 jours et pas de scalping (plus de
+  400 trades sur la période) sont retenus. Nouvelle sélection chaque semaine (heure de Paris) :
+  le trader en place est gardé si aucun candidat ne fait 20 % de mieux. Remplacement immédiat
+  si son ROI 7 jours devient négatif ou s'il ne trade plus pendant 24 h (contrôle chaque heure).
+- **Meilleur du jour** : le trader qui a le plus gagné sur 24 h, nouvelle recherche chaque jour,
+  après chaque trade perdant et après 2 h d'inactivité.
+
+Le pilote copie 1 trader, ou 3 avec un vote à la majorité (une position n'est ouverte que si
+2 des 3 sont dans le même sens). Toutes leurs positions sont copiées, y compris celles déjà
+ouvertes ; au changement d'équipe, les positions qu'elle n'a pas sont fermées. L'équipe et
+l'historique sont enregistrés dans la tâche cron-job.org : après une mise à jour, clique une fois
+sur « Activer le fonctionnement 24h/24 ». Chaque changement est signalé sur Telegram.
+
+### Taille, TP/SL et breakeven
+
+- **Taille proportionnelle au capital** (par défaut) : même part du capital que le leader. S'il
+  engage 6 % de son compte, la position copiée vaut 6 % de ton capital Capital.com (solde + P&L
+  du compte préféré), toujours sous le plafond par trade. Le capital est compté tel quel, sans
+  conversion EUR/USD.
+- **TP/SL comme le leader** : mêmes distances au prix que ses ordres TP/SL, réalignées s'il les
+  déplace.
+- **Breakeven à 30 pips** (réglable, 0 = désactivé) : dès 30 pips de gain, le stop passe au prix
+  d'entrée et n'est plus jamais relâché, même si le leader élargit le sien. 1 pip = 0,0001 sous 10,
+  0,01 de 10 à 1 000, 1 au-delà (30 pips = 30 $ sur BTC ou l'or, 0,30 $ sur une action à 150 $).
+
+L'onglet **Podium** affiche les 3 meilleurs traders (puis les suivants) par gain moyen par jour, sur le jour,
+la semaine, le mois, depuis le début, ou en moyenne des trois, ainsi que l'historique des traders copiés.
+
 ## 5. Application mobile
 
 Le site s'installe comme une application :

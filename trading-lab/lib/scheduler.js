@@ -92,9 +92,10 @@ export class CronJobClient {
 }
 
 /** Définition de la tâche : POST /api/cron chaque minute, configuration dans le corps. */
-export function buildJob({ url, secret, bypass, config, enabled = true }) {
+export function buildJob({ url, secret, bypass, config, enabled = true, key = '' }) {
   const headers = { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' };
   if (bypass) headers['x-vercel-protection-bypass'] = bypass;
+  if (key) headers['x-cronjob-key'] = key; // pilote automatique : enregistre le trader choisi
   return {
     url,
     title: JOB_TITLE,

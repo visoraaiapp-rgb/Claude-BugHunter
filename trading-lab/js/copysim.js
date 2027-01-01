@@ -9,8 +9,13 @@
 //    et frais de financement de nuit (taux annuel sur la durée de détention).
 
 /** Montant d'un trade : fixe, ou modulé par la part du compte que le leader engage. */
-export function tradeAmount(copy, { leaderValue = 0, leaderAccount = 0 } = {}) {
+export function tradeAmount(copy, { leaderValue = 0, leaderAccount = 0, myEquity = 0 } = {}) {
   const base = Math.max(0, +copy.amountUsd || 0);
+  // proportionnelle : même part du capital que le leader (sa position / son compte × ton capital)
+  if (copy.sizing === 'proportional') {
+    if (!(leaderAccount > 0) || !(myEquity > 0)) return base;
+    return Math.round(Math.abs(leaderValue) / leaderAccount * myEquity * 100) / 100;
+  }
   if (copy.sizing !== 'conviction' || !(leaderAccount > 0)) return base;
   const weight = Math.abs(leaderValue) / leaderAccount; // part du compte du leader dans cette position
   const ref = (+copy.refWeight || 10) / 100; // 10 % du compte = montant de base
