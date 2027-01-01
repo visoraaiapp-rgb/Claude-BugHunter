@@ -203,6 +203,26 @@ ou 90 jours, comparés à la copie théorique du leader sur la même période.
 Sans base de données, les alertes portent sur la minute pleine précédente. Une minute sautée par le planificateur
 n'est pas rattrapée.
 
+### Pilote automatique : le meilleur trader du jour
+
+Activé par défaut (carte « Pilote automatique » de l'onglet Copy-trading). Le serveur ne copie qu'un seul
+portefeuille : le meilleur trader du jour selon le classement officiel Hyperliquid (gains des dernières 24 h),
+avec un compte d'au moins 10 000 $ (réglable), actif dans les 2 dernières heures et qui trade au moins un actif
+disponible sur Capital.com. Toutes ses positions sont copiées, y compris celles déjà ouvertes.
+
+Nouvelle recherche automatique :
+- chaque jour (heure de Paris) ;
+- après chaque trade perdant du trader copié (le même trader peut être choisi à nouveau) ;
+- si le trader copié reste inactif plus de 2 heures : il est retiré et remplacé.
+
+Au changement de trader, les positions que le nouveau trader n'a pas sont fermées. Le trader choisi et
+l'historique sont enregistrés dans la tâche cron-job.org (la clé API cron-job.org lui est transmise quand le
+pilote est actif) : après la mise à jour, clique une fois sur « Activer le fonctionnement 24h/24 ».
+Chaque changement est signalé sur Telegram.
+
+L'onglet **Podium** affiche les 3 meilleurs traders (puis les suivants) par gain moyen par jour, sur le jour,
+la semaine, le mois, depuis le début, ou en moyenne des trois, ainsi que l'historique des traders copiés.
+
 ## 5. Application mobile
 
 Le site s'installe comme une application :

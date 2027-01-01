@@ -11,7 +11,7 @@ import {
 import { simulateCopy, copyScore, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2026-12-23b · activité Capital.com pour notifications';
+const APP_VERSION = '2027-01-01 · pilote automatique et podium';
 
 // ================================================================= utilitaires
 
@@ -56,7 +56,7 @@ async function busy(btn, fn) {
 // ================================================================= onglets
 
 function showTab(name) {
-  if (!document.getElementById(`tab-${name}`)) name = 'backtest';
+  if (!document.getElementById(`tab-${name}`)) name = 'copy';
   for (const b of $$('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
   for (const s of $$('.tab')) {
     const on = s.id === `tab-${name}`;
@@ -67,6 +67,7 @@ function showTab(name) {
   moveInk();
   if (name === 'backtest') charts.resize();
   if (name === 'copy') renderCopyConfig();
+  if (name === 'podium') loadPodium().catch(() => {});
 }
 
 /** Indicateur lumineux qui glisse sous l'onglet actif. */
@@ -1069,11 +1070,15 @@ function setLeaders(list) {
 }
 
 function copySettings() {
+  const auto = autoSettings();
+  const manual = parseLeaders($('#cp-leaders').value);
+  const leaders = auto.enabled ? (auto.leader ? [auto.leader] : []) : manual;
   return {
     enabled: $('#cp-enabled').checked,
     dryRun: $('#cp-dry').checked,
-    leader: parseLeaders($('#cp-leaders').value)[0] || '',
-    leaders: parseLeaders($('#cp-leaders').value),
+    auto,
+    leader: leaders[0] || '',
+    leaders,
     minAgree: Math.max(1, Math.floor(+$('#cp-minagree').value || 1)),
     markets: parseMarkets($('#cp-markets').value),
     amountUsd: +$('#cp-amount').value || 0,
@@ -1355,7 +1360,7 @@ function actionsHtml(c) {
 async function launchCopy() {
   const out = $('#cp-out');
   const settings = copySettings();
-  if (!settings.leaders.length) { out.innerHTML = outCard('Réglage manquant', '<p>Ajoute au moins un portefeuille leader (Hyperliquid).</p>', 'bad'); return; }
+  if (!settings.leaders.length) { out.innerHTML = outCard('Réglage manquant', settings.auto.enabled ? '<p>Le pilote automatique n\'a pas encore choisi de trader : appuie sur « Rechercher le meilleur trader maintenant ».</p>' : '<p>Ajoute au moins un portefeuille leader (Hyperliquid).</p>', 'bad'); return; }
   if (settings.amountUsd > settings.capUsd) { out.innerHTML = outCard('Montant trop élevé', `<p>${settings.amountUsd} $ par trade dépasse le plafond choisi de ${settings.capUsd} $.</p>`, 'bad'); return; }
   if (!Object.keys(settings.markets).length) { out.innerHTML = outCard('Réglage manquant', '<p>Ajoute au moins un marché copié (ou utilise « Détecter tous les marchés compatibles »).</p>', 'bad'); return; }
   out.innerHTML = '<div class="skeleton"></div>';
@@ -1771,7 +1776,7 @@ async function setupBg({ silent = false } = {}) {
   const out = $('#bg-out');
   const cfg = bgConfig();
   if (cfg.copy.enabled) {
-    if (!cfg.copy.leaders.length) throw new Error('Ajoute au moins un portefeuille leader dans les réglages.');
+    if (!cfg.copy.leaders.length && !cfg.copy.auto?.enabled) throw new Error('Ajoute au moins un portefeuille leader dans les réglages.');
     if (!Object.keys(cfg.copy.markets).length) throw new Error('Ajoute au moins un marché copié.');
     if (cfg.copy.amountUsd > cfg.copy.capUsd) throw new Error(`${cfg.copy.amountUsd} $ par trade dépasse le plafond choisi de ${cfg.copy.capUsd} $.`);
   }
@@ -2049,6 +2054,11 @@ function applyCopySettings(saved) {
   if (saved.stopsMode) $('#cp-stops').value = saved.stopsMode;
   if (saved.passes) $('#cp-passes').value = String(saved.passes);
   if (CAPS.includes(+saved.capUsd)) cap.value = +saved.capUsd;
+  // pilote automatique : activé par défaut ; l'état (trader choisi) vient du serveur
+  $('#cp-auto').checked = saved.auto ? saved.auto.enabled !== false : true;
+  if (saved.auto?.minAccount !== undefined) $('#cp-auto-min').value = saved.auto.minAccount;
+  if (saved.auto && (saved.auto.leader || saved.auto.history?.length)) store.set('autoState', pickAutoState(saved.auto));
+  if (typeof renderAuto === 'function') renderAuto();
 }
 
 function initCopy() {
@@ -2057,6 +2067,7 @@ function initCopy() {
   $('#cp-secret').value = store.get('cronSecret', '');
   initCap();
   for (const id of CP_FIELDS) for (const ev of ['input', 'change']) $(`#${id}`).addEventListener(ev, saveCopy);
+  initAutoPilot();
   $('#cp-dry').addEventListener('change', (e) => {
     if (!e.target.checked && !confirm('Désactiver la simulation : le serveur enverra de vrais ordres sur Capital.com (compte démo, ou réel si CAPITAL_ENV=live). Continuer ?')) {
       e.target.checked = true;
@@ -2150,13 +2161,212 @@ function countUp(root) {
 
 // ================================================================= démarrage
 
+
+// ================================================== pilote automatique
+
+/** Champs d'état du pilote renvoyés par le serveur (trader choisi, historique). */
+function pickAutoState(a = {}) {
+  const k = ['leader', 'name', 'since', 'day', 'reason', 'prevLeader', 'pnlDay', 'roiDay', 'accountValue', 'history'];
+  return Object.fromEntries(k.filter((x) => a[x] !== undefined).map((x) => [x, a[x]]));
+}
+
+function autoSettings() {
+  const st = store.get('autoState', {});
+  return {
+    ...st,
+    enabled: $('#cp-auto').checked,
+    minAccount: Math.max(0, +$('#cp-auto-min').value || 0),
+    minVolume: 50000,
+  };
+}
+
+const ago = (t) => {
+  const m = Math.round((Date.now() - t) / 60e3);
+  if (m < 1) return 'à l\'instant';
+  if (m < 60) return `il y a ${m} min`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `il y a ${h} h ${String(m % 60).padStart(2, '0')}` : `le ${dt(t)}`;
+};
+
+function renderAuto() {
+  const on = $('#cp-auto').checked;
+  const st = store.get('autoState', {});
+  $('#cp-manual-leaders').hidden = on;
+  $('#cp-auto-hint').hidden = !on;
+  $('#auto-card').classList.toggle('off', !on);
+  const pill = $('#auto-state');
+  pill.className = `pill ${on ? (st.leader ? 'ok' : 'warn') : 'off'}`;
+  pill.textContent = on ? (st.leader ? 'Actif' : 'En recherche') : 'Désactivé';
+  if (!on) {
+    $('#auto-trader').innerHTML = '<p class="muted">Pilote désactivé : ce sont les portefeuilles de la liste « Portefeuilles leaders » qui sont copiés.</p>';
+    return;
+  }
+  if (!st.leader) {
+    $('#auto-trader').innerHTML = `<div class="trader-card none"><div class="tc-rank">—</div><div><b>Aucun trader choisi pour l'instant</b>
+      <p class="muted">Le serveur cherche le meilleur trader actif à chaque passage. Tu peux lancer la recherche maintenant.</p></div></div>`;
+    return;
+  }
+  $('#auto-trader').innerHTML = `<div class="trader-card">
+    <div class="tc-medal" aria-hidden="true">1</div>
+    <div class="tc-main">
+      <span class="tc-label">Trader copié · meilleur du jour</span>
+      ${addrCell(st.leader, st.name)}
+      <span class="muted">Choisi ${st.since ? ago(st.since) : ''}${st.reason ? ` · ${esc(st.reason)}` : ''}</span>
+    </div>
+    <div class="tc-stats">
+      <div><span>Gains du jour</span><b class="${sgn(st.pnlDay)}">${compact(st.pnlDay)}</b></div>
+      <div><span>ROI du jour</span><b class="${sgn(st.roiDay)}">${pct(st.roiDay)}</b></div>
+      <div><span>Compte</span><b>${compact(st.accountValue)}</b></div>
+    </div>
+  </div>`;
+}
+
+function setAutoState(a) {
+  store.set('autoState', pickAutoState(a));
+  renderAuto();
+  renderCopyConfig();
+}
+
+/** Recherche immédiate : enregistrée dans la tâche 24h/24 si elle est active, sinon locale. */
+async function autoSearch() {
+  const out = $('#auto-out');
+  out.innerHTML = '<div class="skeleton"></div>';
+  const settings = copySettings();
+  if (!Object.keys(settings.markets).length) throw new Error('Ajoute d\'abord des marchés copiés (carte « Marchés copiables »).');
+  let found;
+  let saved = false;
+  if (store.get('bgActive', false) && $('#bg-key').value.trim() && $('#cp-secret').value.trim() && !bg.dirty) {
+    const r = await bgCall('autopilot');
+    found = r.found;
+    if (r.auto) { setAutoState(r.auto); saved = true; }
+  } else {
+    const r = await fetch('api/hl-leaderboard?mode=best', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ markets: Object.keys(settings.markets), minAccount: settings.auto.minAccount }),
+    });
+    found = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(found.error || `Serveur ${r.status}`);
+    if (found.best) {
+      const st = store.get('autoState', {});
+      const same = st.leader && st.leader.toLowerCase() === found.best.address.toLowerCase();
+      const history = [...(st.history || [])];
+      if (!same) {
+        if (history.length && !history[history.length - 1].until) history[history.length - 1].until = Date.now();
+        history.push({ address: found.best.address, name: found.best.name, since: Date.now(), until: 0, reason: 'recherche manuelle', pnlDay: found.best.pnlDay, roiDay: found.best.roiDay });
+      }
+      setAutoState({ ...st, leader: found.best.address, name: found.best.name, since: same ? st.since : Date.now(), reason: 'recherche manuelle',
+        pnlDay: found.best.pnlDay, roiDay: found.best.roiDay, accountValue: found.best.accountValue, prevLeader: same ? st.prevLeader : st.leader || '', history: history.slice(-40) });
+      saveCopy();
+    }
+  }
+  const checked = (found.checked || []).map((c) => `<li class="${c.ok ? 'ok' : ''}"><span>${c.ok ? '✓' : '×'}</span>${esc(c.name || short(c.address))} · ${compact(c.pnlDay)} <em>${esc(c.why)}</em></li>`).join('');
+  if (!found.best) {
+    out.innerHTML = outCard('Aucun trader actif et copiable', `<p>${found.total || 0} trader(s) rentables aujourd'hui dans le classement officiel, aucun n'a tradé dans les 2 h sur tes marchés Capital.com.</p><ul class="checklist">${checked}</ul>`, 'warn');
+    return;
+  }
+  const b = found.best;
+  out.innerHTML = outCard(`Meilleur trader du jour : ${esc(b.name || short(b.address))}`,
+    `<p>Rang ${b.rank} du classement officiel (gains du jour) · dernier trade ${ago(b.lastTrade)} · ${b.copiable.length} actif(s) copiable(s) : ${esc(b.copiable.slice(0, 6).join(', '))}.</p>
+     <p>${saved ? '✅ Enregistré dans la tâche 24h/24 : le serveur le copie dès la prochaine minute.' : store.get('bgActive', false) ? '⚠️ Réglages non envoyés : appuie sur « Activer le fonctionnement 24h/24 » pour que le serveur le copie.' : 'Active le fonctionnement 24h/24 pour que le serveur le copie en continu.'}</p>
+     <ul class="checklist">${checked}</ul>`, 'good');
+}
+
+function initAutoPilot() {
+  renderAuto();
+  $('#cp-auto').addEventListener('change', () => { saveCopy(); renderAuto(); });
+  $('#cp-auto-min').addEventListener('change', saveCopy);
+  $('#auto-search').addEventListener('click', (e) => busy(e.target, () => autoSearch().catch((err) => { $('#auto-out').innerHTML = outCard('Recherche impossible', `<p>${esc(err.message)}</p>`, 'bad'); })));
+  $('#auto-podium').addEventListener('click', () => showTab('podium'));
+}
+
+// ================================================== podium
+
+const podium = { period: 'week', cache: new Map() };
+const PERIOD_LABEL = { day: 'jour', week: 'semaine', month: 'mois', allTime: 'depuis le début', avg: 'moyenne jour · semaine · mois' };
+
+async function loadPodium(force = false) {
+  const min = $('#pd-min').value;
+  const key = `${podium.period}|${min}`;
+  renderHistory();
+  if (!force && podium.cache.has(key)) return renderPodium(podium.cache.get(key));
+  $('#pd-stage').innerHTML = '<div class="skeleton tall"></div>';
+  $('#pd-table').innerHTML = '';
+  try {
+    const r = await fetch(`api/hl-leaderboard?mode=podium&period=${podium.period}&minAccount=${min}&limit=10`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `Serveur ${r.status}`);
+    podium.cache.set(key, j);
+    renderPodium(j);
+  } catch (e) {
+    $('#pd-stage').innerHTML = outCard('Podium indisponible', `<p>${esc(e.message)}</p>`, 'bad');
+  }
+}
+
+function renderPodium(j) {
+  const cur = (store.get('autoState', {}).leader || '').toLowerCase();
+  const rows = j.rows || [];
+  $('#pd-meta').textContent = `${rows.length ? `${j.total.toLocaleString('fr-FR')} comptes classés` : ''}`;
+  const per = j.period;
+  const pnlOf = (r) => (per === 'avg' ? r.perf.week?.pnl : r.perf[per]?.pnl);
+  const roiOf = (r) => (per === 'avg' ? r.perf.week?.roi : r.perf[per]?.roi);
+  const top = rows.slice(0, 3);
+  const order = [top[1], top[0], top[2]].filter(Boolean); // 2 · 1 · 3
+  $('#pd-stage').innerHTML = top.length ? order.map((r) => `
+    <article class="pd-step p${r.rank}${r.address.toLowerCase() === cur ? ' current' : ''}">
+      <div class="pd-medal" aria-label="Rang ${r.rank}">${r.rank}</div>
+      ${r.address.toLowerCase() === cur ? '<span class="pd-badge">Copié</span>' : ''}
+      <div class="pd-name">${addrCell(r.address, r.name)}</div>
+      <div class="pd-score"><b class="pos">${compact(r.score)}</b><span>${per === 'allTime' ? 'gains depuis le début' : 'gain moyen / jour'}</span></div>
+      <dl class="pd-kpis">
+        <div><dt>Gains ${per === 'avg' ? 'semaine' : PERIOD_LABEL[per]}</dt><dd class="${sgn(pnlOf(r))}">${compact(pnlOf(r))}</dd></div>
+        <div><dt>ROI</dt><dd class="${sgn(roiOf(r))}">${pct(roiOf(r))}</dd></div>
+        <div><dt>Compte</dt><dd>${compact(r.accountValue)}</dd></div>
+      </dl>
+      <div class="pd-base" aria-hidden="true"></div>
+    </article>`).join('') : '<p class="muted">Aucun trader ne correspond à ces critères.</p>';
+  $('#pd-table').innerHTML = rows.length > 3 ? `<thead><tr><th>#</th><th>Trader</th><th>Gain moyen / jour</th><th>Jour</th><th>Semaine</th><th>Mois</th><th>Compte</th></tr></thead><tbody>
+    ${rows.slice(3).map((r) => `<tr${r.address.toLowerCase() === cur ? ' class="current"' : ''}><td class="muted">${r.rank}</td><td>${addrCell(r.address, r.name)}</td>
+      <td class="pos">${compact(r.score)}</td><td class="${sgn(r.perf.day?.pnl)}">${compact(r.perf.day?.pnl)}</td>
+      <td class="${sgn(r.perf.week?.pnl)}">${compact(r.perf.week?.pnl)}</td><td class="${sgn(r.perf.month?.pnl)}">${compact(r.perf.month?.pnl)}</td>
+      <td>${compact(r.accountValue)}</td></tr>`).join('')}</tbody>` : '';
+}
+
+function renderHistory() {
+  const h = [...(store.get('autoState', {}).history || [])].reverse();
+  $('#pd-hist-count').textContent = h.length ? `(${h.length})` : '';
+  $('#pd-history').innerHTML = h.length ? h.map((x, i) => {
+    const end = x.until || Date.now();
+    const mins = Math.max(1, Math.round((end - x.since) / 60e3));
+    const dur = mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')}`;
+    return `<div class="tl-item${i === 0 && !x.until ? ' live' : ''}">
+      <span class="tl-dot" aria-hidden="true"></span>
+      <div class="tl-body">${addrCell(x.address, x.name)}
+        <span class="muted">${dt(x.since)} · ${x.until ? `copié ${dur}` : `en cours depuis ${dur}`} · ${esc(x.reason || '')}</span>
+        <span>Au moment du choix : <b class="${sgn(x.pnlDay)}">${compact(x.pnlDay)}</b> de gains du jour, ROI ${pct(x.roiDay)}</span>
+      </div></div>`;
+  }).join('') : '<p class="muted">Aucun trader copié par le pilote pour l\'instant. L\'historique apparaît ici dès la première recherche (synchronisé avec la tâche 24h/24).</p>';
+}
+
+function initPodium() {
+  for (const b of $$('#pd-period button')) {
+    b.addEventListener('click', () => {
+      podium.period = b.dataset.p;
+      for (const x of $$('#pd-period button')) x.setAttribute('aria-checked', String(x === b));
+      loadPodium().catch(() => {});
+    });
+  }
+  $('#pd-min').addEventListener('change', () => loadPodium().catch(() => {}));
+  $('#pd-load').addEventListener('click', (e) => busy(e.target, () => loadPodium(true)));
+}
+
 initTheme();
+initPodium();
 
 initBacktest();
 initSmart();
 initWatch();
 initCopy();
-showTab(store.get('tab', 'backtest'));
+showTab(store.get('tab', 'copy'));
 // Mise à jour automatique : on vérifie le service worker à chaque retour sur l'application
 // (une PWA iOS reste souvent en mémoire des jours entiers) et on recharge une fois
 // quand une nouvelle version prend la main.
