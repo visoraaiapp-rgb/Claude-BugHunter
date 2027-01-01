@@ -5,7 +5,6 @@
 import { snapshot } from './indicators.js';
 import { SYMBOLS, MODES, defaultConfig, newBasket, step, onFilled, onOpenFailed, onClosed, tpTarget } from './strategy.js';
 import { TREND, DAY, newTrend, trendStep } from './turtle.js';
-import { ICT, newIct, ictStep } from './ict.js';
 import { GTREND, newGtrend, gtStep, held } from './goldtrend.js';
 import { newShadow, shadowStep } from './shadow.js';
 
@@ -13,15 +12,11 @@ export const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
 const MISSING_GRACE_MS = 20e3;
 const D = (dir) => (dir > 0 ? 'ACHAT' : 'VENTE');
-export const MODE_NAMES = { auto: 'Couverture auto', volatile: 'Marché volatil', trend: 'Tendance (Turtle)', ict: 'Smart Money (FVG / OTE)', gtrend: 'Tendance lente (EMA 50/200)' };
+export const MODE_NAMES = { auto: 'Couverture auto', volatile: 'Marché volatil', trend: 'Tendance (Turtle)', gtrend: 'Tendance lente (EMA 50/200)' };
 // Le mode Tendance n'est proposé que là où il a tenu en backtest (bitcoin, 2018-2026).
 export const TREND_EPICS = ['BTCUSD'];
-// Setups Smart Money de la vidéo D.A.B (FVG H1 / OTE H1 + IFVG M5) : or uniquement.
-export const ICT_EPICS = ['GOLD'];
 // Tendance lente EMA 50/200 achat seul : validée sur l'or (PAXG 2020-2026).
 export const GT_EPICS = ['GOLD'];
-const HOUR = 3600e3;
-const M5 = 300e3;
 
 export class Bot {
   constructor({ broker, calendar }) {
@@ -42,7 +37,7 @@ export class Bot {
     this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
     this.sym = {};
     for (const epic of EPICS) {
-      this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), trend: newTrend(), ict: newIct(), gt: newGtrend(), shadow: newShadow(epic), attempt: null, days: [], daysAt: 0, m5: [], m5At: 0, h1: [], h1At: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
+      this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), trend: newTrend(), gt: newGtrend(), shadow: newShadow(epic), attempt: null, days: [], daysAt: 0, m5: [], m5At: 0, h1: [], h1At: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
     }
   }
 
@@ -56,15 +51,20 @@ export class Bot {
       const t = this.sym[epic];
       t.cfg = { ...t.cfg, ...x.cfg };
       t.enabled = !!x.enabled;
+      if (t.cfg.mode === 'ict') {
+        // mode Smart Money supprimé : l'or passe en Tendance lente, robot arrêté
+        for (const k of ['minRR', 'legAtr', 'stratA', 'stratB', 'closeHour', 'bStart', 'tokyoStart', 'tokyoEnd', 'riskPct', 'maxRiskPct']) delete t.cfg[k];
+        Object.assign(t.cfg, GTREND, { mode: 'gtrend', maxSpread: Math.max(t.cfg.maxSpread || 0, 2) });
+        t.enabled = false;
+        t.migrated = true;
+      }
       if (x.basket) {
         t.basket = { ...newBasket(epic), ...x.basket };
         // un cycle interrompu en pleine ouverture / clôture reprend dans un état stable
         if (['opening', 'closing'].includes(t.basket.phase) && Date.now() - (s.lastTick || 0) > 60e3) t.basket.phase = t.basket.layers.length ? 'active' : 'idle';
       }
       if (x.trend) t.trend = { ...newTrend(), ...x.trend };
-      if (x.ict) t.ict = { ...newIct(), ...x.ict };
       if (x.gt) t.gt = { ...newGtrend(), ...x.gt };
-      Object.assign(t, { m5: x.m5 || [], m5At: x.m5At || 0, h1: x.h1 || [], h1At: x.h1At || 0 });
       if (x.shadow) t.shadow = { ...newShadow(epic), ...x.shadow };
       t.days = x.days || [];
       t.daysAt = x.daysAt || 0;
@@ -74,6 +74,7 @@ export class Bot {
     for (const k of ['account', 'hedgingMode', 'hedgingAt', 'status', 'lastError', 'lastTick', 'lastCron']) if (s[k] !== undefined) this[k] = s[k];
     this.broker.restore?.(s.broker);
     this.calendar.restore?.(s.calendar);
+    for (const t of Object.values(this.sym)) if (t.migrated) { delete t.migrated; this.log(t.epic, 'warn', 'Mode Smart Money supprimé : robot passé en Tendance lente et arrêté'); }
     if (this.broker.env === 'live' && !this.global.liveArmed) for (const t of Object.values(this.sym)) t.enabled = false;
     return this;
   }
@@ -84,7 +85,7 @@ export class Bot {
       global: this.global,
       sym: Object.fromEntries(EPICS.map((e) => {
         const t = this.sym[e];
-        return [e, { cfg: t.cfg, enabled: t.enabled, basket: t.basket, trend: t.trend, ict: t.ict, gt: t.gt, shadow: t.shadow, days: t.days.slice(t.cfg.mode === 'gtrend' ? -320 : -80), daysAt: t.daysAt, m5: t.m5.slice(-300), m5At: t.m5At, h1: t.h1.slice(-100), h1At: t.h1At, quote: t.quote, candles: t.candles.slice(-240), ind: t.ind, barTime: t.barTime, candlesAt: t.candlesAt }];
+        return [e, { cfg: t.cfg, enabled: t.enabled, basket: t.basket, trend: t.trend, gt: t.gt, shadow: t.shadow, days: t.days.slice(t.cfg.mode === 'gtrend' ? -320 : -80), daysAt: t.daysAt, quote: t.quote, candles: t.candles.slice(-240), ind: t.ind, barTime: t.barTime, candlesAt: t.candlesAt }];
       })),
       feed: this.feed.slice(-300),
       history: this.history.slice(-200),
@@ -158,15 +159,6 @@ export class Bot {
       if ((s.cfg.mode === 'trend' || s.cfg.mode === 'gtrend') && (now - s.daysAt > 15 * 60e3 || Math.floor(now / DAY) !== Math.floor(s.daysAt / DAY))) {
         try { s.days = await this.broker.dailyCandles(s.epic, s.cfg.mode === 'gtrend' ? 320 : 80); s.daysAt = now; } catch (e) { this.log(s.epic, 'error', `Bougies journalières : ${e.message}`); s.daysAt = now - 14 * 60e3; }
       }
-      if (s.cfg.mode === 'ict') {
-        // M5 juste après chaque clôture de bougie (25 h d'historique), H1 à chaque heure (≈ 4 jours)
-        if (Math.floor(now / M5) !== Math.floor(s.m5At / M5) || now - s.m5At > 5 * 60e3) {
-          try { s.m5 = await this.broker.candles(s.epic, 300, 'MINUTE_5'); s.m5At = now; } catch (e) { this.log(s.epic, 'error', `Bougies M5 : ${e.message}`); }
-        }
-        if (Math.floor(now / HOUR) !== Math.floor(s.h1At / HOUR) || now - s.h1At > 15 * 60e3) {
-          try { s.h1 = await this.broker.candles(s.epic, 100, 'HOUR'); s.h1At = now; } catch (e) { this.log(s.epic, 'error', `Bougies H1 : ${e.message}`); }
-        }
-      }
     }
 
     // ordres d'abord, positions ensuite : un STOP déclenché entre les deux appels est vu au cycle suivant
@@ -181,7 +173,6 @@ export class Bot {
       s.attempt = null;
       if (!s.quote || !Number.isFinite(s.quote.bid)) continue;
       if (s.cfg.mode === 'trend') { await this.trendCycle(s, now, alive); continue; }
-      if (s.cfg.mode === 'ict') { await this.ictCycle(s, now, alive); continue; }
       if (s.cfg.mode === 'gtrend') { await this.gtCycle(s, now, alive); continue; }
       const b = s.basket;
       this.detectFill(s);
@@ -344,102 +335,6 @@ export class Bot {
     return true;
   }
 
-  // ---------- mode Smart Money (FVG / OTE) ----------
-  async ictCycle(s, now, alive) {
-    const st = s.ict;
-    const tradeable = !s.quote.status || s.quote.status === 'TRADEABLE';
-    const res = ictStep(st, s.cfg, {
-      now, m5: s.m5, h1: s.h1, bid: s.quote.bid, ask: s.quote.ask, alive,
-      enabled: s.enabled && tradeable && !this.global.halted && this.canTrade(),
-      equity: this.account.equity, rules: this.broker.rules(s.epic), maxSpread: s.cfg.maxSpread,
-    });
-    for (const e of res.events) {
-      if (e.kind === 'signal' && !s.enabled && !st.pos) continue;
-      this.log(s.epic, e.kind, e.text);
-    }
-    if (res.gone) this.ictDone(s, res.gone, res.gone.legs.some((l) => l.closed === 'tp') ? 'tp' : 'stop');
-    if (st.pos) {
-      for (const l of st.pos.legs) {
-        const p = this.positions.find((x) => x.dealId === l.dealId);
-        if (p) l.lastUpl = p.upl;
-      }
-    }
-    for (const a of res.actions) {
-      if (a.type === 'open') await this.ictOpen(s, a);
-      else if (a.type === 'move') await this.ictMove(s, a.stop);
-      else if (a.type === 'close') await this.ictClose(s, a.reason);
-    }
-  }
-
-  /** Résultat d'un morceau fermé chez le courtier (TP ou stop) : estimé au niveau touché. */
-  legProfit(p, l) {
-    if (Number.isFinite(l.profit)) return l.profit;
-    const exit = l.closed === 'tp' ? l.tp : p.stop;
-    return l.closed ? p.dir * (exit - p.entry) * l.size : (l.lastUpl ?? 0);
-  }
-
-  ictDone(s, p, reason) {
-    const profit = p.legs.reduce((a, l) => a + this.legProfit(p, l), 0);
-    this.history.push({ t: Date.now(), epic: s.epic, layers: p.legs.length, reason: `ict-${reason}`, profit, start: p.time, strat: p.strat });
-    this.log(s.epic, profit >= 0 ? 'tp' : 'stop', `Trade ${p.strat} terminé · ${p.legs.filter((l) => l.closed === 'tp').length}/${p.legs.length} TP · ${profit >= 0 ? '+' : ''}${profit.toFixed(2)} USD`);
-  }
-
-  async ictOpen(s, a) {
-    const st = s.ict;
-    const dec = SYMBOLS[s.epic].decimals;
-    const stop = +a.stop.toFixed(dec);
-    const legs = [];
-    let brokerStop = true;
-    let lastErr = '';
-    for (const l of a.legs) {
-      const tp = +l.tp.toFixed(dec);
-      let fill;
-      try {
-        fill = await this.broker.open(s.epic, a.dir, l.size, stop, tp);
-      } catch (e) {
-        lastErr = e.message;
-        this.log(s.epic, 'error', `TP${l.n} : ouverture avec stop/objectif refusée : ${e.message}`);
-        if (e.status && e.status < 500 && /stop|profit|limit|level/i.test(e.message)) {
-          try { fill = await this.broker.open(s.epic, a.dir, l.size); brokerStop = false; } catch (e2) { lastErr = e2.message; }
-        }
-      }
-      if (fill) legs.push({ n: l.n, dealId: fill.dealId, size: fill.size, tp, level: fill.level, closed: null });
-    }
-    if (!legs.length) { st.failUntil = Date.now() + 5 * 60e3; s.attempt = { ok: false, error: lastErr }; this.log(s.epic, 'error', `Trade ${a.strat} non ouvert : ${lastErr}`); return; }
-    s.attempt = { ok: true };
-    const entry = legs.reduce((x, l) => x + l.level * l.size, 0) / legs.reduce((x, l) => x + l.size, 0);
-    st.pos = { strat: a.strat, dir: a.dir, entry, stop, target: a.target, legs, brokerStop, be: false, time: Date.now() };
-    this.log(s.epic, 'order', `Smart Money ${a.strat} · ${D(a.dir)} ${legs.length} morceau(x) @ ${entry.toFixed(2)} · stop ${stop.toFixed(2)}${brokerStop ? ' et TP chez le courtier' : ' (surveillance virtuelle)'}`);
-  }
-
-  async ictMove(s, stop) {
-    const p = s.ict.pos;
-    if (!p) return;
-    const lvl = +stop.toFixed(SYMBOLS[s.epic].decimals);
-    for (const l of p.legs.filter((x) => !x.closed)) {
-      try { await this.broker.updatePosition(l.dealId, lvl, l.tp); } catch (e) {
-        p.brokerStop = false;
-        this.log(s.epic, 'error', `Stop à l'entrée refusé pour ${l.dealId} (${e.message}) · surveillance virtuelle`);
-      }
-    }
-  }
-
-  async ictClose(s, reason) {
-    const p = s.ict.pos;
-    if (!p) return;
-    let ok = true;
-    for (const l of p.legs.filter((x) => !x.closed)) {
-      try {
-        const r = await this.broker.close(l.dealId);
-        l.profit = Number.isFinite(r.profit) ? r.profit : (l.lastUpl ?? 0);
-        l.closed = reason;
-      } catch (e) { ok = false; this.log(s.epic, 'error', `Clôture ${l.dealId} : ${e.message}`); }
-    }
-    if (!ok) return;
-    s.ict.pos = null;
-    this.ictDone(s, p, reason);
-  }
-
   /** Le STOP de couverture a disparu : déclenché (nouvelle position) ou annulé hors du robot. */
   detectFill(s) {
     const b = s.basket;
@@ -513,7 +408,7 @@ export class Bot {
       this.global.halted = false;
       this.history = [];
       this.preds = [];
-      for (const s of Object.values(this.sym)) { s.basket = newBasket(s.epic); s.trend = newTrend(); s.ict = newIct(); s.gt = newGtrend(); s.shadow = newShadow(s.epic); }
+      for (const s of Object.values(this.sym)) { s.basket = newBasket(s.epic); s.trend = newTrend(); s.gt = newGtrend(); s.shadow = newShadow(s.epic); }
       if (!first || this.broker.name !== 'sim') this.log(null, 'info', `Compte ${this.account.name || this.account.id} (${this.account.currency}) · compteurs remis à zéro`);
     }
     const key = new Date(now).toISOString().slice(0, 10);
@@ -593,10 +488,8 @@ export class Bot {
     const s = this.sym[epic];
     if (!s) throw new Error('Symbole inconnu');
     const next = { ...s.cfg };
-    if (patch.mode && patch.mode !== s.cfg.mode && (MODES[patch.mode] || ['trend', 'ict', 'gtrend'].includes(patch.mode))) {
+    if (patch.mode && patch.mode !== s.cfg.mode && (MODES[patch.mode] || ['trend', 'gtrend'].includes(patch.mode))) {
       if (patch.mode === 'trend' && !TREND_EPICS.includes(epic)) throw new Error('Mode Tendance réservé au bitcoin : il n\'a pas été rentable sur l\'or en backtest.');
-      if (patch.mode === 'ict' && !ICT_EPICS.includes(epic)) throw new Error('Mode Smart Money réservé à l\'or.');
-      if (s.ict.pos) throw new Error('Un trade Smart Money est ouvert : clôture-le avant de changer de mode.');
       if (patch.mode === 'gtrend' && !GT_EPICS.includes(epic)) throw new Error('Tendance lente réservée à l\'or.');
       if (s.gt.legs.length) throw new Error('Une position tendance lente est ouverte : clôture-la avant de changer de mode.');
       if (s.basket.layers.length) throw new Error('Un panier est ouvert : clôture-le avant de changer de mode.');
@@ -605,27 +498,22 @@ export class Bot {
       // les réglages Tendance déjà personnalisés (risque max., canaux…) sont conservés
       const keep = (o) => Object.fromEntries(Object.keys(o).filter((k) => s.cfg[k] !== undefined).map((k) => [k, s.cfg[k]]));
       if (patch.mode === 'gtrend') Object.assign(next, GTREND, keep(GTREND), { mode: 'gtrend', maxSpread: Math.max(next.maxSpread, 2) });
-      else if (patch.mode === 'ict') Object.assign(next, ICT, keep(ICT), { mode: 'ict' }, s.cfg.mode === 'trend' ? { maxSpread: SYMBOLS[epic].maxSpread } : {});
       else if (patch.mode === 'trend') Object.assign(next, TREND, Object.fromEntries(Object.keys(TREND).filter((k) => Number.isFinite(s.cfg[k])).map((k) => [k, s.cfg[k]])), { mode: 'trend', maxSpread: Math.max(next.maxSpread, 150) });
       else Object.assign(next, MODES[patch.mode], { mode: patch.mode }, s.cfg.mode === 'trend' ? { maxSpread: SYMBOLS[epic].maxSpread } : {});
       s.trend = newTrend();
-      s.ict = newIct();
       s.gt = newGtrend();
       s.daysAt = 0;
-      s.m5At = 0;
-      s.h1At = 0;
     }
-    const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600], entryDays: [10, 100], exitDays: [5, 60], stopAtr: [0.5, 5], riskPct: [0.1, 3], maxRiskPct: [0.1, 5], minRR: [1, 5], legAtr: [1, 8], closeHour: [12, 23], bStart: [11, 16], tokyoStart: [0, 5], tokyoEnd: [3, 8], fast: [10, 100], slow: [50, 300], volTarget: [5, 30], maxLev: [0.5, 5], rebalPct: [5, 50] };
+    const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600], entryDays: [10, 100], exitDays: [5, 60], stopAtr: [0.5, 5], riskPct: [0.1, 3], maxRiskPct: [0.1, 5], fast: [10, 100], slow: [50, 300], volTarget: [5, 30], maxLev: [0.5, 5], rebalPct: [5, 50] };
     for (const [k, [lo, hi]] of Object.entries(nums)) {
       if (patch[k] === undefined || patch[k] === '') continue;
       const v = +String(patch[k]).replace(',', '.');
       if (!Number.isFinite(v)) throw new Error(`Valeur invalide pour ${k}`);
-      next[k] = Math.min(hi, Math.max(lo, ['maxLayers', 'entryDays', 'exitDays', 'closeHour', 'bStart', 'tokyoStart', 'tokyoEnd', 'fast', 'slow'].includes(k) ? Math.round(v) : v));
+      next[k] = Math.min(hi, Math.max(lo, ['maxLayers', 'entryDays', 'exitDays', 'fast', 'slow'].includes(k) ? Math.round(v) : v));
     }
     if (next.fast !== undefined && next.slow <= next.fast) throw new Error('L\'EMA lente doit être plus longue que la rapide.');
-    if (next.tokyoEnd !== undefined && next.tokyoEnd <= next.tokyoStart) throw new Error('La session de Tokyo doit finir après son début.');
     if (patch.tpMode && ['FIXED', 'SCALED'].includes(patch.tpMode)) next.tpMode = patch.tpMode;
-    for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard', 'stratA', 'stratB']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
+    for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
     s.cfg = next;
     this.log(epic, 'info', 'Réglages mis à jour');
   }
@@ -646,7 +534,6 @@ export class Bot {
     const s = this.sym[epic];
     if (!s) throw new Error('Symbole inconnu');
     if (s.trend.pos) return this.trendClose(s, 'manual');
-    if (s.ict.pos) return this.ictClose(s, 'manual');
     if (s.gt.legs.length) { s.gt.want = null; return this.gtCloseAll(s, 'manual'); }
     if (!s.basket.layers.length) return;
     const ids = new Set(s.basket.layers.map((l) => l.dealId));
@@ -696,7 +583,6 @@ export class Bot {
           basket: { ...s.basket, floating, target: tpTarget(s.cfg, s.basket.layers.length) },
           trend: { ...s.trend, floating: s.trend.pos ? (this.positions.find((p) => p.dealId === s.trend.pos.dealId)?.upl ?? 0) : 0 },
           gt: { ...s.gt, held: held(s.gt), floating: s.gt.legs.reduce((x, l) => x + (this.positions.find((p) => p.dealId === l.dealId)?.upl ?? 0), 0) },
-          ict: { ...s.ict, floating: s.ict.pos ? s.ict.pos.legs.reduce((x, l) => x + (l.closed ? this.legProfit(s.ict.pos, l) : (this.positions.find((p) => p.dealId === l.dealId)?.upl ?? 0)), 0) : 0 },
         }];
       })),
     };

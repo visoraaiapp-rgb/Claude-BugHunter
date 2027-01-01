@@ -28,12 +28,11 @@ const MK = {
 };
 const SIDE = (d) => (d > 0 ? 'ACHAT' : 'VENTE');
 const PHASE = { idle: 'En veille', active: 'Panier actif', cooldown: 'Repos', opening: 'Ouverture…', closing: 'Clôture…' };
-const MODE = { auto: 'Couverture auto', volatile: 'Marché volatil', trend: 'Tendance (Turtle)', ict: 'Smart Money (FVG / OTE)', gtrend: 'Tendance lente (EMA 50/200)' };
+const MODE = { auto: 'Couverture auto', volatile: 'Marché volatil', trend: 'Tendance (Turtle)', gtrend: 'Tendance lente (EMA 50/200)' };
 const TREND_EPICS = ['BTCUSD'];
-const ICT_EPICS = ['GOLD'];
-const modeOpts = (k) => [['auto', 'Couverture auto'], ['volatile', 'Marché volatil'], ...(TREND_EPICS.includes(k) ? [['trend', 'Tendance']] : []), ...(ICT_EPICS.includes(k) ? [['ict', 'Smart Money'], ['gtrend', 'Tendance lente']] : [])];
+const GT_EPICS = ['GOLD'];
+const modeOpts = (k) => [['auto', 'Couverture auto'], ['volatile', 'Marché volatil'], ...(TREND_EPICS.includes(k) ? [['trend', 'Tendance']] : []), ...(GT_EPICS.includes(k) ? [['gtrend', 'Tendance lente']] : [])];
 const isTrend = (s) => s.cfg.mode === 'trend';
-const isIct = (s) => s.cfg.mode === 'ict';
 const isGt = (s) => s.cfg.mode === 'gtrend';
 const STRAT = { A: 'FVG H1 + Asian High (Tokyo) liquidé + IFVG M5', B: 'OTE H1 + IFVG M5' };
 const TPM = { FIXED: 'Fixe', SCALED: 'Progressif' };
@@ -216,7 +215,7 @@ function liveCandle() {
   chart.dirty = true;
 }
 
-const robotIds = () => new Set(Object.values(S.symbols).flatMap((s) => [...s.basket.layers.map((l) => l.dealId), ...(s.trend?.pos ? [s.trend.pos.dealId] : []), ...(s.ict?.pos ? s.ict.pos.legs.map((l) => l.dealId) : []), ...(s.gt?.legs || []).map((l) => l.dealId)]));
+const robotIds = () => new Set(Object.values(S.symbols).flatMap((s) => [...s.basket.layers.map((l) => l.dealId), ...(s.trend?.pos ? [s.trend.pos.dealId] : []), ...(s.gt?.legs || []).map((l) => l.dealId)]));
 const mktOpen = (q) => q?.status === 'TRADEABLE';
 
 // ---------------- Accueil ----------------
@@ -293,33 +292,13 @@ function gtBody(s) {
     <div class="hint">Achat quand l'EMA ${s.cfg.fast} journalière passe au-dessus de l'EMA ${s.cfg.slow}, sortie quand elle repasse dessous · taille pour ${s.cfg.volTarget} % de volatilité${sg ? ` (volatilité actuelle ${fmtN(sg.vol * 100, 1)} %, taille visée ${fmtN(sg.target, 2)})` : ''} · évaluation chaque jour à 1 h (Paris)</div>`;
 }
 
-function ictBody(s) {
-  const t = s.ict || {};
-  const p = t.pos;
-  if (!p) {
-    const r = t.radar || {};
-    return `<div class="kv">
-      <div><span>État</span><b>En veille · attente d'un setup</b></div>
-      <div><span>Setups</span><b>${[s.cfg.stratA && 'A', s.cfg.stratB && 'B'].filter(Boolean).join(' + ') || 'aucun'}</b></div>
-      <div><span>Risque</span><b class="amber">${fmtN(s.cfg.riskPct, 1)} %</b></div>
-    </div>
-    <div class="hint">A · ${esc(r.a || `range de Tokyo ${s.cfg.tokyoStart + 1} h-${s.cfg.tokyoEnd + 1} h Paris, puis Londres jusqu'à 12 h`)}<br>B · ${esc(r.b || 'jambe de Londres → OTE 62-79 %, entrée 13h-18h Paris')}</div>`;
-  }
-  const done = p.legs.filter((l) => l.closed === 'tp').length;
-  return `<div class="kv">
-      <div><span>Trade ${p.strat}</span><b>${SIDE(p.dir)} · ${done}/${p.legs.length} TP</b></div>
-      <div><span>Flottant</span><b class="${cls(t.floating)}">${smoney(t.floating)}</b></div>
-      <div><span>Stop</span><b class="amber">${fmtN(p.stop, 2)}${p.be ? ' (entrée)' : ''}</b></div>
-    </div>
-    <div class="hint">${esc(STRAT[p.strat] || '')} · entrée ${fmtN(p.entry, 2)} · TP ${p.legs.map((l) => `${l.closed === 'tp' ? '✓' : ''}${fmtN(l.tp, 2)}`).join(' / ')} · clôture du reste à ${s.cfg.closeHour} h UTC</div>`;
-}
 
 function renderRobot() {
   const s = S.symbols[epic];
   const b = s.basket;
   const c = s.cfg;
   const n = b.layers.length;
-  const trend = isTrend(s) || isIct(s) || isGt(s);
+  const trend = isTrend(s) || isGt(s);
   const cells = trend ? '' : Array.from({ length: c.maxLayers }, (_, i) => {
     const l = b.layers[i];
     const k = l ? (l.dir > 0 ? 'buy' : 'sell') : b.pending && i === n ? 'next' : '';
@@ -346,7 +325,7 @@ function renderRobot() {
     <div class="seg" data-quick="mode">
       ${modeOpts(epic).map(([v, t]) => `<button class="${c.mode === v ? 'on' : ''}" data-v="${v}">${t}</button>`).join('')}
     </div>
-    ${isGt(s) ? gtBody(s) : isIct(s) ? ictBody(s) : trend ? trendBody(s) : `<div class="layers">${cells}</div>
+    ${isGt(s) ? gtBody(s) : trend ? trendBody(s) : `<div class="layers">${cells}</div>
     <div class="kv">
       <div><span>État</span><b>${PHASE[b.phase] || esc(b.phase)}</b></div>
       <div><span>Flottant</span><b class="${cls(b.floating)}">${smoney(b.floating)}</b></div>
@@ -366,18 +345,6 @@ function renderRadar() {
       <div class="gauge"><div class="gh"><span>EMA ${s.cfg.slow}</span><b>${fmtN(sg?.es, 0)}</b></div></div>
       <div class="gauge"><div class="gh"><span>Écart</span><b class="${cls(gap)}">${fin(gap) ? `${gap > 0 ? '+' : ''}${fmtN(gap, 1)} %` : '—'}</b></div></div>
       <div class="gauge"><div class="gh"><span>Volatilité 30 j</span><b>${sg ? `${fmtN(sg.vol * 100, 1)} %` : '—'}</b></div></div>`;
-    return;
-  }
-  if (isIct(s)) {
-    const r = s.ict?.radar || {};
-    const p = s.ict?.pos;
-    const sig = p ? (p.dir > 0 ? '<span class="pos">▲ ACHAT</span>' : '<span class="neg">▼ VENTE</span>') : '<span class="dim">ATTENTE</span>';
-    const h = new Date().getUTCHours();
-    const sess = h < s.cfg.tokyoStart ? 'avant Tokyo' : h < s.cfg.tokyoEnd ? 'Tokyo (range)' : h < 11 ? 'Londres · setup A' : h < 12 ? 'Londres terminé' : h < 17 ? 'New York · setup B' : 'hors fenêtre';
-    $('#radar').innerHTML = `<h2>Smart Money</h2><div class="sig">${sig}</div>
-      <div class="gauge"><div class="gh"><span>Session</span><b>${sess}</b></div></div>
-      <div class="gauge"><div class="gh"><span>A</span><b style="font-size:11px;text-align:right">${esc((r.a || '—').slice(0, 70))}</b></div></div>
-      <div class="gauge"><div class="gh"><span>B</span><b style="font-size:11px;text-align:right">${esc((r.b || '—').slice(0, 70))}</b></div></div>`;
     return;
   }
   if (isTrend(s)) {
@@ -469,21 +436,6 @@ function basketCard(s) {
       <div><span>Stop</span><b>sortie sur croisement</b></div>
     </div>
     <button class="btn red" style="margin-top:12px" data-act="closeall" data-epic="${s.epic}">Clôturer la position ${MK[s.epic].name}</button>` : `<div class="empty" style="padding:8px 0 2px">Aucune position · ${g.signal?.on ? 'tendance haussière' : 'attente du croisement haussier EMA 50 / 200'}</div>`}
-  </div>`;
-  }
-  if (isIct(s)) {
-    const p = s.ict?.pos;
-    return `<div class="card">
-    <div class="card-h"><h2>${MK[s.epic].name} · Smart Money</h2><span class="state ${s.enabled ? 'on' : ''}">${s.enabled ? 'EN MARCHE' : 'ARRÊTÉ'}</span></div>
-    ${p ? `<div class="kv" style="margin-top:0">
-      <div><span>Setup</span><b>${p.strat} · ${SIDE(p.dir)}</b></div>
-      <div><span>Morceaux</span><b>${p.legs.filter((l) => !l.closed).length}/${p.legs.length} ouverts</b></div>
-      <div><span>Flottant</span><b class="${cls(s.ict.floating)}">${smoney(s.ict.floating)}</b></div>
-      <div><span>Entrée</span><b>${fmtN(p.entry, 2)}</b></div>
-      <div><span>Stop</span><b class="amber">${fmtN(p.stop, 2)}</b></div>
-      <div><span>Objectif</span><b>${fmtN(p.target, 2)}</b></div>
-    </div>
-    <button class="btn red" style="margin-top:12px" data-act="closeall" data-epic="${s.epic}">Clôturer le trade ${MK[s.epic].name}</button>` : '<div class="empty" style="padding:8px 0 2px">Aucun trade · attente d\'un setup A ou B</div>'}
   </div>`;
   }
   if (isTrend(s)) {
@@ -578,7 +530,7 @@ function predCard(p) {
   const [lab, c] = EXEC[p.exec] || [p.exec, 'off'];
   const open = !p.closedAt;
   const v = open ? p.floating : p.profit;
-  const basket = !['trend', 'ict', 'gtrend'].includes(p.mode);
+  const basket = !['trend', 'gtrend'].includes(p.mode);
   const why = [EXEC_WHY[p.exec]];
   if (p.note && p.exec !== 'executed' || p.note && p.marginShort) why.push(p.note);
   if (fin(p.marginFree)) why.push(`Marge libre au signal ${fmtN(p.marginFree, 2)} · requise ≈ ${fmtN(p.marginNeed, 2)}${p.marginShort ? ' → insuffisante' : ' → suffisante'}`);
@@ -753,19 +705,6 @@ function renderSettings() {
       ${field('slow', 'EMA lente (jours)', c.slow, '1')}
       ${field('rebalPct', 'Ajustement si écart de taille > (%)', c.rebalPct, '1')}
       ${field('maxSpread', 'Écart achat/vente max. à l\'entrée', c.maxSpread)}
-    </div>` : isIct(s) ? `<div class="alert info"><b>Smart Money</b> : les 2 setups de la vidéo (heures de Paris en hiver).<br><b>A</b> · FVG H1 intact au-dessus (ou au-dessous) du range de la session de Tokyo (${c.tokyoStart + 1} h-${c.tokyoEnd + 1} h Paris) ; Londres (${c.tokyoEnd + 1} h-12 h) liquide le plus haut de Tokyo (Asian High) dans le FVG, puis un FVG M5 est cassé (IFVG) → vente, stop au-dessus de la chasse, objectif l'Asian Low.<br><b>B</b> · Jambe de Londres ≥ ${c.legAtr} ATR H1 ; le prix revient dans l'OTE 62-79 %, un FVG M5 est cassé → entrée entre ${c.bStart + 1} h et 18 h, objectif le bout de la jambe.<br>3 TP (1/3, 2/3, objectif), stop à l'entrée après TP1, reste clôturé à ${c.closeHour + 1} h.</div>
-    <div class="alert"><b>Backtest 2024-2026 : pas rentable de façon fiable.</b> A avec Tokyo 02h-07h : +4,5 % sur 3 ans, mais grâce à 2 trades (sans eux : perdant) ; avec 01h-07h : −1,6 %. B : −0,13 R/trade (−10,6 %). Le robot fantôme (Prédictions) permet de le suivre sans risque.</div>
-    <div class="card set">
-      ${toggle('stratA', 'Setup A · FVG H1 + Asian liquidé', c.stratA, 'Session de Londres')}
-      ${toggle('stratB', 'Setup B · OTE H1 + IFVG M5', c.stratB, 'Session de New York')}
-      ${field('tokyoStart', 'Session de Tokyo · début (heure UTC)', c.tokyoStart, '1', `${c.tokyoStart + 1} h à Paris en hiver`)}
-      ${field('tokyoEnd', 'Session de Tokyo · fin (heure UTC)', c.tokyoEnd, '1', `${c.tokyoEnd + 1} h à Paris en hiver`)}
-      ${field('riskPct', 'Risque par trade (% des capitaux)', c.riskPct, '0.1', 'Perte si le stop est touché')}
-      ${field('maxRiskPct', 'Risque max. accepté (%)', c.maxRiskPct, '0.1', 'Trade annulé si la taille minimale dépasse ce risque')}
-      ${field('minRR', 'Gain/risque minimum', c.minRR, '0.1', 'Objectif final ÷ distance du stop')}
-      ${field('legAtr', 'Jambe B minimum (× ATR H1)', c.legAtr, '0.5')}
-      ${field('closeHour', 'Clôture du reste (heure UTC)', c.closeHour, '1', 'Paris = UTC + 1 en hiver')}
-      ${field('maxSpread', 'Écart achat/vente max. à l\'entrée', c.maxSpread)}
     </div>` : isTrend(s) ? `<div class="alert info"><b>Tendance (Turtle)</b> : achat quand la clôture journalière dépasse le plus haut des ${c.entryDays} derniers jours, vente sous le plus bas ; sortie sur la cassure inverse de ${c.exitDays} jours ; stop à ${c.stopAtr} ATR posé chez le courtier. Peu de trades (environ 10 par an), la plupart perdants : ce sont quelques grandes tendances qui font le résultat.</div>
     <div class="card set">
       ${field('riskPct', 'Risque par trade (% des capitaux)', c.riskPct, '0.1', 'Perte si le stop est touché')}
@@ -798,7 +737,7 @@ function renderSettings() {
 
     <div class="sec">Protection</div>
     <div class="card set">
-      ${isTrend(s) || isIct(s) || isGt(s) ? '' : `${field('maxBasketLossUsd', `Perte max. par panier (${C})`, c.maxBasketLossUsd, '1', 'Clôture forcée de tout le panier')}
+      ${isTrend(s) || isGt(s) ? '' : `${field('maxBasketLossUsd', `Perte max. par panier (${C})`, c.maxBasketLossUsd, '1', 'Clôture forcée de tout le panier')}
       ${toggle('newsGuard', 'Garde des annonces', c.newsGuard, 'Aucune entrée autour des annonces USD majeures')}`}
       ${field('dailyLossUsd', `Perte max. par jour (${C})`, g.dailyLossUsd, '1', 'Plus de nouveau panier ce jour-là', 'data-glob')}
       ${field('newsBefore', 'Blocage avant annonce (min)', g.newsBefore, '1', '', 'data-glob')}
@@ -806,7 +745,7 @@ function renderSettings() {
       ${g.halted ? '<div class="it"><label class="neg">Arrêt journalier actif</label><button class="btn sm" data-act="unhalt">Lever</button></div>' : ''}
     </div>
 
-    ${s.basket.layers.length || s.trend?.pos || s.ict?.pos || s.gt?.held ? `<button class="btn red" data-act="closeall" data-epic="${epic}">Clôturer ${s.trend?.pos || s.ict?.pos || s.gt?.held ? 'la position' : 'le panier'} ${MK[epic].name}</button>` : ''}
+    ${s.basket.layers.length || s.trend?.pos || s.gt?.held ? `<button class="btn red" data-act="closeall" data-epic="${epic}">Clôturer ${s.trend?.pos || s.gt?.held ? 'la position' : 'le panier'} ${MK[epic].name}</button>` : ''}
     ${token ? '<button class="btn" data-act="logout">Se déconnecter</button>' : ''}
     <div class="note">Les gains passés ou montrés dans des vidéos ne garantissent rien. Ce robot peut perdre de l'argent : teste d'abord en démo, avec de petits lots.</div>`;
 }
@@ -889,8 +828,6 @@ async function startStop() {
     if (!S.global.liveArmed) { toast('Compte réel : arme d\'abord le trading réel dans Réglages.', true); return go('settings'); }
     const detail = isGt(s)
       ? `Achat seul quand l'EMA ${s.cfg.fast} > EMA ${s.cfg.slow} (journalier), taille pour ${s.cfg.volTarget} % de volatilité (≈ ${money((S.account.equity * s.cfg.volTarget) / 100 / Math.max(s.gt?.signal?.vol || 0.15, 0.01))} d'exposition)\nPas de stop : sortie au croisement inverse\nSignal actuel : ${s.gt?.signal ? (s.gt.signal.on ? 'tendance haussière → achat' : 'à plat, aucun achat pour l\'instant') : 'en attente'}`
-      : isIct(s)
-      ? `Risque par trade : ${s.cfg.riskPct} % des capitaux (≈ ${money((S.account.equity * s.cfg.riskPct) / 100)})\n3 TP + stop posés chez le courtier\nAttention : non rentable en backtest 2024-2026`
       : isTrend(s)
       ? `Risque par trade : ${s.cfg.riskPct} % des capitaux (≈ ${money((S.account.equity * s.cfg.riskPct) / 100)})\nStop à ${s.cfg.stopAtr} ATR posé chez le courtier\nEntrée à la prochaine cassure du canal ${s.cfg.entryDays} jours`
       : `Lot de départ : ${s.cfg.baseLot} · ${s.cfg.maxLayers} couches max.\nPerte max. par panier : ${money(s.cfg.maxBasketLossUsd, 0)}`;
@@ -910,7 +847,7 @@ async function doAct(el) {
     if (a === 'more') { ui.posMore = true; return render(); }
     if (a === 'pmore') { ui.pMore = true; return render(); }
     if (a === 'closeall') {
-      const tp = S.symbols[el.dataset.epic].trend?.pos || S.symbols[el.dataset.epic].ict?.pos || (S.symbols[el.dataset.epic].gt?.held ? { dir: 1, size: S.symbols[el.dataset.epic].gt.held } : null);
+      const tp = S.symbols[el.dataset.epic].trend?.pos || (S.symbols[el.dataset.epic].gt?.held ? { dir: 1, size: S.symbols[el.dataset.epic].gt.held } : null);
       if (!confirm(tp ? `Clôturer la position tendance ${MK[el.dataset.epic].name} (${SIDE(tp.dir)} ${tp.size}) ?` : `Clôturer toutes les couches du panier ${MK[el.dataset.epic].name} ?`)) return;
       await api(`/api/bot/${el.dataset.epic}/closeall`, {});
       toast(tp ? 'Position clôturée' : 'Panier clôturé');
@@ -1000,7 +937,6 @@ function drawChart() {
   const b = sym.basket;
   const extra = b.layers.map((l) => l.level);
   if (sym.trend?.pos) extra.push(sym.trend.pos.stop, sym.trend.pos.level);
-  if (sym.ict?.pos) extra.push(sym.ict.pos.stop, ...sym.ict.pos.legs.filter((l) => !l.closed).map((l) => l.tp));
   if (b.pending) extra.push(b.pending.level);
   const span0 = hi - lo || 1;
   for (const v of extra) if (v > lo - span0 * 2 && v < hi + span0 * 2) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
@@ -1089,20 +1025,6 @@ function drawChart() {
     ctx.fillStyle = p.upl >= 0 ? '#2ef2a0' : '#ff4d6d';
     ctx.fillText(txt, pw - ctx.measureText(txt).width - 6, y - 2);
   });
-  const ip = sym.ict?.pos;
-  if (ip) {
-    const lines = [[ip.stop, ip.be ? 'STOP (ENTRÉE)' : 'STOP', 'rgba(255,77,109,.9)', '#ff8da1', '#4a0f1b', '#ffc2cd'], ...ip.legs.filter((l) => !l.closed).map((l) => [l.tp, `TP${l.n}`, 'rgba(46,242,160,.85)', '#7dffc8', '#0b3a28', '#bfffe3'])];
-    for (const [v, label, line, txt, bg, fg] of lines) {
-      const y = Y(v);
-      if (!(y > top && y < h - TB)) continue;
-      hline(y, line, [2, 3]);
-      ctx.font = '600 10px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.textBaseline = 'top';
-      ctx.fillStyle = txt;
-      ctx.fillText(label, 8, y + 3);
-      tag(y, fmtN(v, 2), bg, fg);
-    }
-  }
   const tp = sym.trend?.pos;
   if (tp) {
     const y = Y(tp.stop);

@@ -8,7 +8,6 @@
 
 import { newBasket, step, onFilled, onClosed } from './strategy.js';
 import { newTrend, trendStep } from './turtle.js';
-import { newIct, ictStep } from './ict.js';
 import { newGtrend, gtStep } from './goldtrend.js';
 
 // Marge exigée par Capital.com pour un particulier (UE) : or 1:20, crypto 1:2.
@@ -17,7 +16,7 @@ export const MARGIN_ERR = /marg|fund|insufficient|not.?enough|balance|risk.?chec
 const MAX_PREDS = 300;
 
 export function newShadow(epic) {
-  return { epic, mode: null, basket: newBasket(epic), trend: newTrend(), ict: newIct(), gt: newGtrend(), pos: [], seq: 0, cur: null, used: 0, real: 0 };
+  return { epic, mode: null, basket: newBasket(epic), trend: newTrend(), gt: newGtrend(), pos: [], seq: 0, cur: null, used: 0, real: 0 };
 }
 
 const px = (dir, q, open) => ((dir > 0) === open ? q.ask : q.bid);
@@ -38,7 +37,6 @@ export function shadowStep(sh, s, preds, ctx) {
     Object.assign(sh, newShadow(sh.epic), { mode: cfg.mode, seq: sh.seq });
   }
   if (cfg.mode === 'trend') trendShadow(sh, s, preds, ctx);
-  else if (cfg.mode === 'ict') ictShadow(sh, s, preds, ctx);
   else if (cfg.mode === 'gtrend') gtShadow(sh, s, preds, ctx);
   else basketShadow(sh, s, preds, ctx);
   const cur = preds.find((p) => p.id === sh.cur);
@@ -141,48 +139,6 @@ function trendShadow(sh, s, preds, ctx) {
   }
 }
 
-// ---------- Smart Money (FVG / OTE) ----------
-// Courtier virtuel : chaque morceau se ferme à son TP ou au stop (remonté à l'entrée après TP1).
-function ictShadow(sh, s, preds, ctx) {
-  const q = ctx.quote;
-  const st = sh.ict;
-  const p = st.pos;
-  if (p) {
-    for (const l of sh.pos.slice()) {
-      const x = px(p.dir, q, false);
-      const exit = p.dir * (x - p.stop) <= 0 ? p.stop : p.dir * (x - l.tp) >= 0 ? l.tp : null;
-      if (exit === null) continue;
-      sh.real += p.dir * (exit - p.entry) * l.size;
-      sh.pos = sh.pos.filter((y) => y !== l);
-    }
-  }
-  const res = ictStep(st, s.cfg, {
-    now: ctx.now, m5: s.m5, h1: s.h1, bid: q.bid, ask: q.ask, alive: new Set(sh.pos.map((l) => l.id)), enabled: true,
-    equity: ctx.account?.equity ?? 0, rules: ctx.rules, maxSpread: s.cfg.maxSpread,
-  });
-  if (res.gone) {
-    closeRecord(sh, preds, ctx, sh.real, res.gone.legs.some((l) => l.closed === 'tp') ? res.gone.legs.filter((l) => l.closed === 'tp').pop().tp : res.gone.stop, res.gone.legs.some((l) => l.closed === 'tp') ? 'tp' : 'stop');
-    sh.real = 0;
-  }
-  for (const a of res.actions) {
-    if (a.type === 'open') {
-      const level = px(a.dir, q, true);
-      const legs = a.legs.map((l) => ({ ...l, dealId: `V${++sh.seq}`, closed: null }));
-      st.pos = { strat: a.strat, dir: a.dir, entry: level, stop: a.stop, target: a.target, legs, brokerStop: true, be: false, time: ctx.now };
-      sh.pos = legs.map((l) => ({ id: l.dealId, dir: a.dir, size: l.size, level, tp: l.tp }));
-      sh.real = 0;
-      const r = openRecord(sh, s, preds, ctx, a.dir, legs.reduce((x, l) => x + l.size, 0), level);
-      Object.assign(r, { layers: legs.length, strat: a.strat, stop: a.stop, target: a.target });
-    } else if (a.type === 'close' && st.pos) {
-      const exit = px(st.pos.dir, q, false);
-      for (const l of sh.pos) sh.real += st.pos.dir * (exit - st.pos.entry) * l.size;
-      closeRecord(sh, preds, ctx, sh.real, exit, a.reason);
-      st.pos = null;
-      sh.pos = [];
-      sh.real = 0;
-    }
-  }
-}
 
 // ---------- Tendance lente (or) ----------
 function gtShadow(sh, s, preds, ctx) {

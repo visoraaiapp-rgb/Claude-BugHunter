@@ -199,7 +199,7 @@ stop à 0,25, 0,5 ou 1 × la volatilité horaire ; objectif à 1 ou 2 × le stop
 ## Stratégies « Smart Money » de la vidéo D.A.B Academy (or, 30 décembre)
 
 Source : vidéo TikTok « +666,2 pips en 2 trades sur le GOLD » (2 ventes, 0 stop, TP3 touchés).
-Script : `scripts/ict.py` (bougies 1 min PAXG regroupées en M5 / H1). Moteur du robot : `lib/ict.js`.
+Script : `scripts/ict.py` (bougies 1 min PAXG regroupées en M5 / H1).
 
 **Règles relevées dans la vidéo** (heures de Paris, UTC+1 en hiver)
 - **A · FVG H1 + Asian High liquidé + IFVG M5** (vente 7h35) : un FVG H1 baissier de la veille (16 h)
@@ -229,7 +229,7 @@ Robustesse (toutes négatives ou nulles) : sans TP partiels −0,18 / −0,13 R 
 jambe 2 ou 4 ATR (meilleur cas B : +0,007 R sur 33 trades) ; écart 0,2 à 0,6 $.
 
 **Conclusion** : les 2 trades de la vidéo existent bien, mais ce sont des gagnants choisis ; sur 3 ans, les
-mêmes règles ne gagnent pas. Mode disponible dans le robot de l'or (« Smart Money »), non activé.
+mêmes règles ne gagnent pas. Mode retiré du robot le 01/01/2027 (non rentable) ; le script de backtest reste disponible.
 « Pips » de la vidéo : 1 pip = 0,10 $ (363,9 pips = 36,39 $ par once).
 
 **Session asiatique = session de Tokyo.** La fenêtre utilisée, 00:00-06:00 UTC (01h-07h Paris en hiver),
