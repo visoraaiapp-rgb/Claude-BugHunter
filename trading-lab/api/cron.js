@@ -13,6 +13,29 @@ import {
   checkAuth, loadConfig, parseConfig, runAlerts, runCopy, telegram, describeAction, manualCopy, normalizeCopy,
 } from '../lib/server.js';
 import { hlPassWeight } from '../js/smartmoney.js';
+import { autopilotStep, describeAuto } from '../lib/autopilot.js';
+import { CronJobClient, buildJob } from '../lib/scheduler.js';
+
+/**
+ * Enregistre le nouvel état du pilote dans la tâche cron-job.org (sa configuration est le
+ * corps de la requête) : 2 appels à l'API cron-job.org, seulement quand le trader change.
+ */
+function persister(req, body) {
+  const key = req.headers['x-cronjob-key'] || process.env.CRONJOB_API_KEY;
+  if (!key) return null;
+  return async (auto) => {
+    const cj = new CronJobClient(key);
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    const { job } = await cj.findAll(`https://${host}/api/cron`);
+    if (!job) throw new Error('tâche cron-job.org introuvable');
+    const raw = body.config || {};
+    const leaders = (auto.team || []).map((m) => m.address);
+    const config = { ...raw, copy: { ...(raw.copy || {}), auto, leaders, leader: leaders[0] || '' } };
+    const def = buildJob({ url: job.url, secret: process.env.CRON_SECRET, bypass: req.headers['x-vercel-protection-bypass'] || '', config, key });
+    await cj.upsert({ extendedData: def.extendedData }, job.jobId);
+    return { ok: true, jobId: job.jobId };
+  };
+}
 
 function readBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
@@ -55,6 +78,10 @@ export function summarize(report) {
     stops: count('stops'),
     failed: acts.filter((a) => a.error).slice(0, 4).map((a) => `${a.type} ${a.epic} : ${String(a.error).slice(0, 140)}`),
     skips: Object.values(reasons).sort((a, b) => b.n - a.n).slice(0, 5),
+    auto: report.auto ? {
+      leader: report.auto.leader || '', name: report.auto.name || '', searched: Boolean(report.auto.searched),
+      reason: report.auto.reason || '', changed: Boolean(report.auto.changed), error: report.auto.error || report.auto.saved?.error || null,
+    } : null,
   };
 }
 
@@ -110,6 +137,18 @@ export default async function handler(req, res) {
     const notifyAll = (texts) => (dry || !texts.length ? null
       : Promise.allSettled(texts.map((t) => telegram(t))));
     const pending = [];
+
+    // pilote automatique : meilleur trader du jour (nouvelle journée, perte, inactivité > 2 h)
+    if (scheduled && cfg.copy.enabled && cfg.copy.auto?.enabled) {
+      const persist = persister(req, body);
+      report.auto = await withTimeout(
+        autopilotStep(cfg, { deadline: t0 + 13000, persist, normalize: normalizeCopy }).catch((e) => ({ searched: true, error: e.message })),
+        14000, { searched: true, error: 'recherche trop lente, reprise à la minute suivante' },
+      );
+      if (report.auto?.searched && !persist && report.auto.changed) report.auto.saved = { error: 'clé cron-job.org absente de la tâche : clique sur « Activer le fonctionnement 24h/24 »' };
+      const msg = describeAuto(report.auto);
+      if (msg && !dry) pending.push(Promise.allSettled([telegram(msg)]));
+    }
 
     // alertes en parallèle de la première passe, jamais plus de 12 s
     const alertsP = manual ? Promise.resolve([])

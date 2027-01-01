@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAuth, loadConfig, alertWindow, planCopy, runCopy, runAlerts, DEFAULT_COPY, tradingMode } from '../lib/server.js';
-import { CapitalClient, roundSize } from '../lib/capital.js';
+import { CapitalClient, roundSize, _resetSessions } from '../lib/capital.js';
 
 const SECRET = 'x'.repeat(32);
 const LEADER = '0x' + 'ab'.repeat(20);
@@ -133,6 +133,7 @@ test('runAlerts : seuls les ordres de la minute écoulée et au-dessus du seuil'
 });
 
 test('CapitalClient : session, en-têtes et confirmation d\'ordre', async () => {
+  _resetSessions();
   const calls = [];
   const fake = async (url, init) => {
     calls.push([init.method, url.replace(/^https:\/\/[^/]+/, ''), init.headers]);
@@ -406,4 +407,33 @@ test('Capital.com : journal d\'activité normalisé (ouvertures et clôtures)', 
   assert.deepEqual([o.dir, o.size, o.level, o.stopLevel, o.profitLevel], ['BUY', 0.01, 95000, 93000, 99000]);
   const c = normalizeActivity({ dateUTC: '2026-12-23T11:00:00', epic: 'BTCUSD', details: { actions: [{ actionType: 'POSITION_CLOSED' }] } });
   assert.ok(c.closed && !c.opened);
+});
+
+test('CapitalClient : une seule connexion pour plusieurs passages, pause après un 429', async () => {
+  _resetSessions();
+  let logins = 0;
+  let mode = 'ok';
+  const H = (h) => ({ get: (k) => h[k] ?? null });
+  const fake = async (url, init) => {
+    if (url.endsWith('/session')) {
+      logins++;
+      if (mode === '429') return { ok: false, status: 429, headers: H({}), text: async () => '{"errorCode":"error.too-many.requests"}' };
+      return { ok: true, status: 200, headers: H({ CST: `c${logins}`, 'X-SECURITY-TOKEN': 's' }), text: async () => '{}' };
+    }
+    if (mode === 'expired' && init.headers.CST === 'c1') return { ok: false, status: 401, headers: H({}), text: async () => '{"errorCode":"error.invalid.session.token"}' };
+    return { ok: true, status: 200, headers: H({}), text: async () => '{"positions":[]}' };
+  };
+  // trois passages (trois clients) : une seule connexion
+  for (let i = 0; i < 3; i++) await new CapitalClient(ENV, fake).positions();
+  assert.equal(logins, 1);
+  // session expirée côté Capital.com : reconnexion unique et requête rejouée
+  mode = 'expired';
+  await new CapitalClient(ENV, fake).positions();
+  assert.equal(logins, 2);
+  // refus 429 : pause, aucun nouvel essai pendant la pause
+  _resetSessions();
+  mode = '429';
+  await assert.rejects(new CapitalClient(ENV, fake).positions(), /429.*pause de 1 min/);
+  await assert.rejects(new CapitalClient(ENV, fake).positions(), /pause de sécurité/);
+  assert.equal(logins, 3);
 });

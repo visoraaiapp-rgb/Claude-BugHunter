@@ -7,6 +7,9 @@
       "maxDuration": 60
     },
     "api/scheduler.js": {
+      "maxDuration": 45
+    },
+    "api/hl-leaderboard.js": {
       "maxDuration": 30
     }
   },

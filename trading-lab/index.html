@@ -25,7 +25,7 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<div class="bg" aria-hidden="true"><div class="bg-grid"></div><div class="bg-glow g1"></div><div class="bg-glow g2"></div></div>
+<div class="bg" aria-hidden="true"><div class="bg-aurora"></div><div class="bg-grid"></div><div class="bg-glow g1"></div><div class="bg-glow g2"></div><div class="bg-scan"></div></div>
 <header class="top">
   <div class="brand">
     <img src="icons/icon.svg" alt="" width="30" height="30">
@@ -33,10 +33,12 @@
   </div>
   <nav class="tabs" role="tablist">
     <span class="tab-ink" aria-hidden="true"></span>
-    <button role="tab" data-tab="backtest" aria-selected="true">Backtest</button>
-    <button role="tab" data-tab="smart" aria-selected="false">Smart money</button>
-    <button role="tab" data-tab="watch" aria-selected="false">Surveillance <span id="watch-badge" class="badge" hidden></span></button>
-    <button role="tab" data-tab="copy" aria-selected="false">Copy-trading</button>
+    <button role="tab" data-tab="home" aria-selected="true"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/></svg><span class="l-full">Accueil</span><span class="l-short">Accueil</span></button>
+    <button role="tab" data-tab="copy" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><span class="l-full">Copy-trading</span><span class="l-short">Copie</span></button>
+    <button role="tab" data-tab="podium" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20V9h6v11"/><path d="M3 20v-6h6"/><path d="M15 20v-8h6v8"/><path d="M2 20h20"/></svg><span class="l-full">Podium</span><span class="l-short">Podium</span></button>
+    <button role="tab" data-tab="smart" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6.4-6.4"/></svg><span class="l-full">Smart money</span><span class="l-short">Smart</span></button>
+    <button role="tab" data-tab="watch" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="l-full">Surveillance</span><span class="l-short">Alertes</span><span id="watch-badge" class="badge" hidden></span></button>
+    <button role="tab" data-tab="backtest" aria-selected="false"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l3.5-4 3 2.5L19 7"/></svg><span class="l-full">Backtest</span><span class="l-short">Backtest</span></button>
   </nav>
   <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Changer de thème" title="Thème">
     <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
@@ -46,8 +48,79 @@
 </header>
 
 <main>
+<!-- ================================================================ ACCUEIL -->
+<section id="tab-home" class="tab" role="tabpanel">
+  <div class="card hero neon">
+    <div class="hero-text">
+      <span class="eyebrow"><span class="live-dot" aria-hidden="true"></span>Centre de contrôle</span>
+      <h1 class="hero-title">Copy-trading <span class="grad">automatique</span></h1>
+      <p id="home-sub" class="hero-sub"></p>
+      <div class="actions hero-actions">
+        <button class="primary" data-go="auto-card">Piloter le copy-trading</button>
+        <button class="secondary" data-go="podium">Voir le podium</button>
+      </div>
+    </div>
+    <div class="hero-orb" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+  </div>
+
+  <div class="home-kpis" id="home-kpis"></div>
+
+  <div class="home-grid">
+    <div class="card">
+      <div class="card-head"><h2>Traders copiés</h2><button class="mini" data-go="podium">Podium →</button></div>
+      <div id="home-team"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Mise en route</h2><span id="home-progress" class="muted"></span></div>
+      <ol class="checksteps" id="home-steps"></ol>
+    </div>
+  </div>
+
+  <h3 class="section-title">Accès rapide</h3>
+  <div class="quick">
+    <button class="qa" data-go="auto-search"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6.4-6.4"/></svg></span><b>Rechercher un trader</b><span>Nouvelle sélection immédiate</span></button>
+    <button class="qa" data-go="cp-activate"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span><b>Lancer la copie</b><span>Compte Capital.com</span></button>
+    <button class="qa" data-go="cp-follow"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l3.5-4 3 2.5L19 7"/></svg></span><b>Journal</b><span>Gains et pertes réels</span></button>
+    <button class="qa" data-go="watch"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></span><b>Alertes</b><span>Telegram et portefeuilles</span></button>
+    <button class="qa" data-go="smart"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20V9h6v11"/><path d="M3 20v-6h6"/><path d="M15 20v-8h6v8"/><path d="M2 20h20"/></svg></span><b>Smart money</b><span>Analyser un portefeuille</span></button>
+    <button class="qa" data-go="backtest"><span class="qa-ico"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l3.5-4 3 2.5L19 7"/></svg></span><b>Backtest</b><span>Tester une stratégie</span></button>
+  </div>
+</section>
+
+<!-- ================================================================ PODIUM -->
+<section id="tab-podium" class="tab" role="tabpanel" hidden>
+  <div class="card podium-card">
+    <div class="card-head">
+      <h2>Podium des meilleurs traders</h2>
+      <span id="pd-meta" class="muted"></span>
+    </div>
+    <p class="hint">Classement officiel Hyperliquid. Score : <b>gain moyen par jour</b> sur la durée choisie
+      (« Moyenne » : moyenne des gains quotidiens sur le jour, la semaine et le mois, tous positifs).</p>
+    <div class="seg" id="pd-period" role="radiogroup" aria-label="Durée">
+      <button type="button" role="radio" data-p="day">Jour</button>
+      <button type="button" role="radio" data-p="week" aria-checked="true">Semaine</button>
+      <button type="button" role="radio" data-p="month">Mois</button>
+      <button type="button" role="radio" data-p="allTime">Tout</button>
+      <button type="button" role="radio" data-p="avg">Moyenne</button>
+    </div>
+    <div class="pd-tools">
+      <label>Compte minimum
+        <select id="pd-min"><option value="10000">10 k$</option><option value="100000">100 k$</option><option value="1000000">1 M$</option></select>
+      </label>
+      <button id="pd-load" class="secondary">Actualiser</button>
+    </div>
+    <div id="pd-stage" class="podium" aria-live="polite"></div>
+    <div class="table-wrap"><table id="pd-table"></table></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>Traders copiés par le pilote</h2><span id="pd-hist-count" class="muted"></span></div>
+    <div id="pd-history" class="timeline"></div>
+  </div>
+</section>
+
 <!-- ================================================================ BACKTEST -->
-<section id="tab-backtest" class="tab" role="tabpanel">
+<section id="tab-backtest" class="tab" role="tabpanel" hidden>
   <div class="layout">
     <aside class="side">
       <div class="card">
@@ -277,8 +350,53 @@
 </section>
 <!-- ================================================================ COPY-TRADING -->
 <section id="tab-copy" class="tab" role="tabpanel" hidden>
-  <div class="card warn-card">
-    <h2>⚠️ Avant d'activer le copy-trading</h2>
+  <nav class="stepnav" aria-label="Étapes du copy-trading">
+    <button data-go="auto-card"><span>1</span>Traders</button>
+    <button data-go="cp-settings"><span>2</span>Réglages</button>
+    <button data-go="cp-activate"><span>3</span>Activer</button>
+    <button data-go="cp-follow"><span>4</span>Suivi</button>
+  </nav>
+  <div class="card auto-card neon" id="auto-card">
+    <div class="card-head">
+      <h2><span class="step-no">1</span> Pilote automatique · qui copier</h2>
+      <span id="auto-state" class="pill">—</span>
+    </div>
+    <label class="switch-row">
+      <input type="checkbox" id="cp-auto" role="switch" checked>
+      <span class="switch" aria-hidden="true"></span>
+      <span><b>Choisir et copier automatiquement les meilleurs traders</b><br><span class="muted">Sélection d'après le classement officiel Hyperliquid, copie en automatique sur ton compte Capital.com.</span></span>
+    </label>
+    <div id="auto-trader" class="auto-trader"></div>
+    <div class="row2 auto-settings">
+      <label>Stratégie
+        <select id="cp-auto-strat">
+          <option value="pro">Pro · 30 jours (recommandé)</option>
+          <option value="day">Meilleur du jour (risqué)</option>
+        </select>
+      </label>
+      <label>Traders copiés
+        <select id="cp-auto-count">
+          <option value="1">1 trader</option>
+          <option value="3">3 traders · vote 2 sur 3</option>
+        </select>
+      </label>
+      <label>Compte minimum du trader ($)
+        <input id="cp-auto-min" type="number" value="100000" min="0" step="1000" inputmode="numeric">
+      </label>
+      <label>Retiré après (heures sans trade)
+        <input id="cp-auto-idle" type="number" value="24" min="1" max="72" step="1" inputmode="numeric">
+      </label>
+    </div>
+    <ul class="auto-rules" id="auto-rules"></ul>
+    <div class="actions">
+      <button id="auto-search" class="primary">Rechercher le meilleur trader maintenant</button>
+      <button id="auto-podium" class="secondary">Voir le podium</button>
+    </div>
+    <div id="auto-out" class="server-out"></div>
+  </div>
+
+  <details class="card warn-card fold">
+    <summary class="card-head"><h2>⚠️ Avant d'activer le copy-trading</h2><span class="muted">risques et modes</span></summary>
     <p>Le serveur recopie la <b>direction</b> des positions d'un portefeuille Hyperliquid (le « leader ») sur ton compte Capital.com,
       avec un montant fixe par trade. Tu arrives toujours après le leader, à un prix moins bon, et une position copiée peut
       perdre alors que la sienne gagne. Les CFD sont des produits à effet de levier : la majorité des comptes particuliers perdent de l'argent.</p>
@@ -287,14 +405,15 @@
       <li><b>Démo</b> : vrais ordres sur le compte démo Capital.com (argent virtuel).</li>
       <li><b>Réel</b> : uniquement si tu ajoutes <code>CAPITAL_ENV=live</code> sur Vercel <i>et</i> décoches la simulation.</li>
     </ol>
-  </div>
+  </details>
 
   <div class="layout">
     <aside class="side">
-      <div class="card">
-        <h2>Réglages du copy-trading</h2>
+      <div class="card" id="cp-settings">
+        <h2><span class="step-no">2</span> Réglages · comment copier</h2>
         <label class="check"><input type="checkbox" id="cp-enabled"> Activer le copy-trading</label>
         <label class="check"><input type="checkbox" id="cp-dry" checked> Mode simulation (aucun ordre envoyé)</label>
+        <div id="cp-manual-leaders">
         <label>Portefeuilles leaders (Hyperliquid) <span class="muted">— une adresse par ligne, 20 au maximum</span>
           <textarea id="cp-leaders" rows="3" placeholder="0x…" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
         </label>
@@ -316,6 +435,8 @@
           <label>Accord minimum <input id="cp-minagree" type="number" value="1" min="1" max="20"></label>
         </div>
         <p class="hint" id="cp-leaders-hint"></p>
+        </div>
+        <p class="hint auto-only" id="cp-auto-hint">Pilote automatique actif : le portefeuille copié est choisi par le serveur (carte « Pilote automatique »).</p>
         <label>Marchés copiés <span class="muted">— actif Hyperliquid = epic Capital.com, un par ligne</span>
           <textarea id="cp-markets" rows="6" spellcheck="false" autocapitalize="off">BTC=BTCUSD
 ETH=ETHUSD
@@ -336,6 +457,7 @@ SOL=SOLUSD</textarea>
         <div class="row2">
           <label>Taille des positions
             <select id="cp-sizing">
+              <option value="proportional">Proportionnelle au capital</option>
               <option value="fixed">Montant fixe</option>
               <option value="conviction">Selon la conviction du leader</option>
             </select>
@@ -357,6 +479,7 @@ SOL=SOLUSD</textarea>
           </label>
           <label>Stop-loss (%) <input id="cp-sl" type="number" value="0" min="0" max="50" step="0.5"></label>
           <label>Take-profit (%) <input id="cp-tp" type="number" value="0" min="0" max="500" step="0.5"></label>
+          <label>Breakeven à (pips, 0 = non) <input id="cp-be" type="number" value="30" min="0" max="10000" step="1" inputmode="numeric"></label>
         </div>
         <label class="check"><input type="checkbox" id="cp-trailing"> Stop suiveur (le stop suit le prix quand il évolue en ta faveur)</label>
         <p class="hint" id="cp-sizing-hint"></p>
@@ -366,8 +489,8 @@ SOL=SOLUSD</textarea>
     </aside>
 
     <div class="main-col">
-      <div class="card launch-card">
-        <div class="card-head"><h2>Lancer le copy-trading</h2><span id="cp-mode" class="pill"></span></div>
+      <div class="card launch-card neon" id="cp-activate">
+        <div class="card-head"><h2><span class="step-no">3</span> Lancer le copy-trading</h2><span id="cp-mode" class="pill"></span></div>
         <label>CRON_SECRET (mémorisé dans ce navigateur)
           <input id="cp-secret" type="password" autocomplete="off" placeholder="colle la même clé que sur Vercel">
         </label>
@@ -383,7 +506,7 @@ SOL=SOLUSD</textarea>
       </div>
 
       <div class="card bg-card">
-        <div class="card-head"><h2>Arrière-plan 24h/24</h2><span id="bg-state" class="pill">non vérifié</span></div>
+        <div class="card-head"><h2><span class="step-no">3</span> Fonctionnement 24h/24</h2><span id="bg-state" class="pill">non vérifié</span></div>
         <p class="hint">Une fois activé, le serveur Vercel tourne <b>chaque minute</b> : il envoie les alertes de surveillance sur Telegram
           et copie les trades du leader sur Capital.com, même navigateur fermé et téléphone éteint.
           Le déclenchement est confié à <b>cron-job.org</b> (gratuit), piloté d'ici.</p>
@@ -425,8 +548,8 @@ SOL=SOLUSD</textarea>
         </details>
       </div>
 
-      <div class="card">
-        <div class="card-head"><h2>Journal de performance</h2><span id="jr-env" class="muted"></span></div>
+      <div class="card" id="cp-follow">
+        <div class="card-head"><h2><span class="step-no">4</span> Journal de performance</h2><span id="jr-env" class="muted"></span></div>
         <p class="hint">Résultats réels de ton compte Capital.com (gains et pertes réalisés, frais de nuit), comparés à ce qu'aurait
           donné la copie théorique du leader sur la même période.</p>
         <div class="actions">
@@ -456,8 +579,8 @@ SOL=SOLUSD</textarea>
         <div id="cp-search-out" class="mk-list"></div>
       </div>
 
-      <div class="card">
-        <div class="card-head"><h2>Variables Vercel</h2></div>
+      <details class="card fold">
+        <summary class="card-head"><h2>Variables Vercel</h2><span class="muted">réglages serveur</span></summary>
         <p class="hint">Dans Vercel : projet <b>trading-lab</b> → <b>Settings → Environment Variables</b>, puis <b>Redeploy</b>.
           Les identifiants restent sur le serveur Vercel : ils ne passent jamais par ce navigateur.</p>
         <div class="table-wrap"><table class="env-table"><thead><tr><th>Variable</th><th>Valeur</th></tr></thead><tbody>
@@ -475,7 +598,7 @@ SOL=SOLUSD</textarea>
         <textarea id="cp-config" rows="7" readonly spellcheck="false" class="code"></textarea>
         <div class="actions"><button id="cp-copy" class="secondary">Copier TL_CONFIG</button>
           <span class="hint">Inclut les portefeuilles de l'onglet Surveillance et le seuil d'alerte.</span></div>
-      </div>
+      </details>
 
     </div>
   </div>
