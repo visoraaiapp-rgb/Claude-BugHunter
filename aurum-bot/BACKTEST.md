@@ -251,3 +251,28 @@ les Réglages. Avec ces horaires, setup A : 46 trades, +0,11 R/trade, +4,5 % sur
 Fragile : sans les 2 meilleurs trades (dont celui de la vidéo) −0,07 R/trade ; 31 % de probabilité que l'avantage réel
 soit nul ou négatif (bootstrap) ; 2024-06/2025 −0,49 R/trade, 07/2025-2026 +0,27 R/trade ; sans TP partiels −0,03 R.
 Le moteur JS retrouve les 46 signaux du backtest Python.
+
+## Recherche : stratégie intraday sur l'or, session de Tokyo, 3-4 trades par jour
+
+Script : `scripts/tokyo_intraday.py`. Session de Tokyo 02h-07h Paris (01-06 UTC), bougies M5, entrée à l'ouverture
+de la minute suivant le signal, sortie minute par minute (stop prioritaire), écart 0,5 $ par trade, une position à la
+fois, 5 trades/jour max. Réglages choisis sur 01/2024-06/2025 avec 2 à 5 trades/jour, verdict sur 07/2025-12/2026.
+
+| Famille | Réglages | Positifs en test | Choisi (entraînement) | Test : trades/jour · réussite · R/trade · compte à 0,5 %/trade |
+|---|---|---|---|---|
+| Bollinger M5, retour à la moyenne | 32 | 0 | +0,03 R | 2,7 · 48 % · −0,13 R · −50 % |
+| RSI(2) M5 extrême, contre-tendance | 54 | 0 | −0,02 R | 4,1 · 54 % · −0,12 R · −63 % |
+| Écart au VWAP de session → retour | 16 | 0 | +0,02 R | 3,6 · 56 % · −0,11 R · −56 % |
+| Fausse cassure du range de la 1re heure | 12 | 0 | −0,04 R | 2,4 · 50 % · −0,18 R · −51 % |
+| Cassure du range de la 1re heure (suivi) | 9 | 2 | −0,16 R | 4,0 · 66 % · −0,08 R · −42 % |
+| Grande bougie M5 (momentum) | 24 | 2 | −0,21 R | 4,9 · 62 % · −0,08 R · −54 % |
+| Achat 02h → vente 07h (référence) | 1 | 0 | ≈ 0 | 1,0 · 47 % · −1,9 $/trade |
+
+148 réglages : 4 seulement positifs en test (+0,00 à +0,02 R), tous perdants en entraînement → hasard.
+Même sans aucun frais (écart 0), le retour à la moyenne qui gagnait en 2024-mi 2025 (+0,13 à +0,21 R, t ≈ 4,7) ne
+tient plus ensuite (VWAP +0,06 R, t 1,3 ; Bollinger −0,01 R ; RSI −0,06 R) : l'or a changé de régime (forte tendance
+et volatilité 2025-2026). Avec 3-4 trades dans une fenêtre de 5 h, l'écart payé représente 10 à 20 % du risque de
+chaque trade, ce qui rend ces petits avantages impossibles à exploiter.
+
+**Conclusion : aucune stratégie rentable trouvée pour l'or dans la session de Tokyo avec 3-4 trades par jour.**
+Cohérent avec les tests précédents (ouverture de Tokyo à contre-tendance, session de 3 h, scalping de volatilité).
