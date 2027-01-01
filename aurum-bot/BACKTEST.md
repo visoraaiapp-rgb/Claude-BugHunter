@@ -330,3 +330,21 @@ rachat le lendemain si la tendance EMA 50/200 est toujours haussière (comportem
 Le robot contrôle toutes les 5 s ; le test utilise les plus hauts / plus bas de chaque minute (approximation).
 
 Réglage retenu (01/01/2027) : 1 pip = 1 $ sur l'or comme sur le bitcoin, donc stop suiveur dès 60 $ de gain.
+
+## Stop suiveur sur gain (Tendance, bitcoin)
+
+Script : `scripts/trail_btc.py`. Robot Turtle 20/10 (stop 2 ATR, risque 1 %, levier max 2×), chemin en bougies
+1 min BTCUSDT 01/2024-12/2026, écart 30 $ par aller-retour, 10 000 $ au départ. Stop suiveur : 50 % du gain max.
+
+| | Rendement 3 ans | Baisse max. | Trades | Réussite | Gain moyen / perte moyenne |
+|---|---|---|---|---|---|
+| **Sans stop suiveur** | **+15,0 %** | 8,1 % | 35 | 34 % | +301 $ / −92 $ |
+| Dès 60 $ (réglage actuel, 1 pip = 1 $) | +1,3 % | 0,6 % | 119 | 100 % | +1 $ / — |
+| Dès 300 $ | +8,7 % | 5,1 % | 108 | 96 % | +13 $ / −109 $ |
+| Dès 1 000 $ | +13,7 % | 4,6 % | 97 | 88 % | +32 $ / −110 $ |
+| Dès 3 000 $ | +9,6 % | 9,0 % | 53 | 55 % | +115 $ / −99 $ |
+| Dès 6 000 $ | +13,3 % | 9,6 % | 40 | 40 % | +221 $ / −92 $ |
+
+À 60 $ (0,06 % du prix), le stop garde +30 $ : à peine l'écart. Chaque trade gagne ~1 $, les grandes tendances
+qui font le résultat du Turtle sont coupées. Aucune variante ne fait mieux que sans stop suiveur (échantillon
+court : 35 trades). Contrôle réel toutes les 5 s, test à la minute : à 60 $, le réel serait plutôt moins bon.
