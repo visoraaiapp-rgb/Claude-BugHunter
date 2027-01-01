@@ -1,7 +1,7 @@
 // Logique serveur partagée par les fonctions Vercel : authentification,
 // configuration, alertes 24h/24 et copy-trading vers Capital.com.
 
-import { hlState, hlFills, hlTriggerOrders, leaderStops, pmTrades, formatAlert, isAddress } from '../js/smartmoney.js';
+import { hlState, hlFills, hlTriggerOrders, leaderStops, isAddress } from '../js/smartmoney.js';
 import { CapitalClient, capitalEnv, capitalConfigured, roundSize } from './capital.js';
 import { isEpic } from './markets.js';
 import { tradeAmount } from '../js/copysim.js';
@@ -77,22 +77,14 @@ export function loadConfig(env = process.env) {
 }
 
 /**
- * Configuration complète { alerts, copy } à partir d'un objet : TL_CONFIG, ou
+ * Configuration complète { copy, notify } à partir d'un objet : TL_CONFIG, ou
  * le corps envoyé par le planificateur (la configuration est alors stockée
  * dans la tâche cron-job.org, sans variable Vercel à recopier).
  */
 export function parseConfig(raw = {}) {
-  const alerts = raw.alerts || {};
-  const wallets = (Array.isArray(alerts.wallets) ? alerts.wallets : [])
-    .filter((w) => w && isAddress(w.address))
-    .slice(0, 30)
-    .map((w) => ({
-      address: w.address.trim(),
-      platform: w.platform === 'polymarket' ? 'polymarket' : 'hyperliquid',
-      label: String(w.label || '').slice(0, 40),
-    }));
   return {
-    alerts: { minNotional: Math.max(0, +alerts.minNotional || 0), wallets },
+    // surveillance de portefeuilles retirée : une ancienne liste enregistrée dans la tâche est ignorée
+    alerts: { minNotional: 0, wallets: [] },
     copy: normalizeCopy(raw.copy || {}),
     notify: normalizeNotify(raw.notify),
   };
@@ -190,38 +182,6 @@ export async function telegram(text, env = process.env, fetchImpl = globalThis.f
 }
 
 // ------------------------------------------------------------ alertes
-
-/**
- * Sans base de données, on traite la minute précédente complète :
- * [début de la minute - 60 s, début de la minute). Appelé chaque minute,
- * chaque ordre tombe dans exactement une fenêtre.
- */
-export function alertWindow(now, periodMs = 60e3) {
-  const to = Math.floor(now / periodMs) * periodMs;
-  return { from: to - periodMs, to };
-}
-
-export async function runAlerts(cfg, { now = Date.now(), periodMs = 60e3, deps = {}, deadline = 0 } = {}) {
-  const fetchHl = deps.hlFills || hlFills;
-  const fetchPm = deps.pmTrades || pmTrades;
-  const { from, to } = alertWindow(now, periodMs);
-  const out = [];
-  // portefeuilles lus en parallèle (4 à la fois) : lus un par un, une longue liste faisait
-  // dépasser les 30 s de cron-job.org. Ceux qui ne répondent pas à temps sont ignorés.
-  const lim = limiter(4);
-  await Promise.all(cfg.alerts.wallets.map((w) => lim(async () => {
-    if (deadline && Date.now() > deadline) return;
-    try {
-      const events = w.platform === 'polymarket' ? await fetchPm(w.address, 50) : await fetchHl(w.address, from);
-      for (const e of events) {
-        if (e.time >= from && e.time < to && e.notional >= cfg.alerts.minNotional) out.push({ wallet: w, event: e, text: formatAlert(w, e) });
-      }
-    } catch (err) {
-      out.push({ wallet: w, error: err.message, text: `⚠️ ${w.label || w.address} : ${err.message}` });
-    }
-  })));
-  return out.sort((a, b) => (a.event?.time || 0) - (b.event?.time || 0));
-}
 
 // ------------------------------------------------------------ copy-trading
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkAuth, loadConfig, alertWindow, planCopy, runCopy, runAlerts, DEFAULT_COPY, tradingMode } from '../lib/server.js';
+import { checkAuth, loadConfig, planCopy, runCopy, DEFAULT_COPY, tradingMode } from '../lib/server.js';
 import { CapitalClient, roundSize, _resetSessions } from '../lib/capital.js';
 
 const SECRET = 'x'.repeat(32);
@@ -21,10 +21,6 @@ test('config : valeurs sûres par défaut', () => {
   assert.equal(tradingMode({ dryRun: false }, { CAPITAL_ENV: 'live' }), 'réel');
   assert.equal(tradingMode({ dryRun: false }, {}), 'démo');
   assert.equal(tradingMode({ dryRun: false }, { CAPITAL_ENV: 'live' }, true), 'simulation');
-});
-
-test('fenêtre d\'alerte : minute précédente complète', () => {
-  assert.deepEqual(alertWindow(Date.UTC(2026, 0, 1, 12, 1, 7)), { from: Date.UTC(2026, 0, 1, 12, 0), to: Date.UTC(2026, 0, 1, 12, 1) });
 });
 
 const now = Date.UTC(2026, 0, 1, 12, 0);
@@ -123,14 +119,6 @@ test('runCopy : réel impossible sans identifiants', async () => {
   assert.equal(r.status, 'erreur');
 });
 
-test('runAlerts : seuls les ordres de la minute écoulée et au-dessus du seuil', async () => {
-  const cfg = { alerts: { minNotional: 1000, wallets: [{ address: LEADER, platform: 'hyperliquid', label: 'W' }] } };
-  const t = Date.UTC(2026, 0, 1, 12, 1, 5);
-  const ev = (time, notional) => ({ id: String(time), time, notional, coin: 'BTC', dir: 'Open Long', sz: 1, px: 1, closedPnl: 0 });
-  const r = await runAlerts(cfg, { now: t, deps: { hlFills: async () => [ev(Date.UTC(2026, 0, 1, 11, 59, 59), 5e3), ev(Date.UTC(2026, 0, 1, 12, 0, 30), 5e3), ev(Date.UTC(2026, 0, 1, 12, 0, 40), 10), ev(Date.UTC(2026, 0, 1, 12, 1, 1), 5e3)] } });
-  assert.equal(r.length, 1);
-  assert.match(r[0].text, /W — Open Long BTC/);
-});
 
 test('CapitalClient : session, en-têtes et confirmation d\'ordre', async () => {
   _resetSessions();
@@ -315,19 +303,6 @@ test('runCopy : passé l\'échéance, les ouvertures attendent le passage suivan
   assert.ok(r.diag.timing.total >= 0);
 });
 
-test('runAlerts : portefeuilles lus en parallèle, échéance respectée', async () => {
-  const wallets = Array.from({ length: 12 }, (_, i) => ({ address: '0x' + String(i % 10).repeat(40), platform: 'hyperliquid', label: `W${i}` }));
-  let active = 0;
-  let peak = 0;
-  const slow = async () => { active++; peak = Math.max(peak, active); await new Promise((r) => setTimeout(r, 30)); active--; return []; };
-  const t = Date.now();
-  await runAlerts({ alerts: { minNotional: 0, wallets } }, { deps: { hlFills: slow } });
-  assert.equal(peak, 4);
-  assert.ok(Date.now() - t < 12 * 30); // bien plus rapide qu'un par un
-  let calls = 0;
-  await runAlerts({ alerts: { minNotional: 0, wallets } }, { deadline: Date.now() - 1, deps: { hlFills: async () => { calls++; return []; } } });
-  assert.equal(calls, 0);
-});
 
 test('runCopy : un leader trop lent est reporté, les autres sont copiés', async () => {
   const slowLeader = '0x' + 'ee'.repeat(20);
@@ -381,7 +356,7 @@ test('cron : nombre de passages limité par le budget Hyperliquid', async () => 
   const cfg = (n, wallets = 0) => ({ copy: { enabled: true, leaders: leaders(n), markets: { BTC: 'BTCUSD' }, stopsMode: 'leader' }, alerts: { wallets: Array.from({ length: wallets }, () => ({ platform: 'hyperliquid' })) } });
   assert.equal(hlPasses(cfg(2)), 3);
   assert.equal(hlPasses(cfg(14)), 1); // 14 leaders avec TP/SL : un seul passage par minute
-  assert.equal(hlPasses(cfg(30, 40)), 1); // jamais moins d'un passage
+  assert.equal(hlPasses(cfg(30)), 1); // jamais moins d'un passage
 });
 
 test('runCopy : historique d\'un leader en 429 → ses positions restent copiées, aucune clôture', async () => {

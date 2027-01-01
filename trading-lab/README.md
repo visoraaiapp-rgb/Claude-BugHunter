@@ -1,8 +1,8 @@
 # Trading Lab
 
 Application web de **copy-trading automatique** : elle choisit les meilleurs traders du classement officiel
-Hyperliquid et recopie leurs positions sur ton compte **Capital.com**, 24h/24, avec des **alertes Telegram**
-(leaders copiés, chaque signal copié, clôtures et stop suiveur) et une surveillance de portefeuilles.
+Hyperliquid et recopie leurs positions sur ton compte **Capital.com**, 24h/24, avec des **notifications Telegram**
+(leaders copiés, chaque signal copié, clôtures et stop suiveur).
 
 > ⚠️ C'est un outil d'analyse, pas un conseil en investissement. Un trader rentable par le passé ne garantit
 > rien pour la suite. Les CFD sont des produits à effet de levier.
@@ -29,38 +29,24 @@ Il n'y a aucune dépendance à installer.
   traders copiés, étapes de mise en route et accès rapides.
 - **Copy-trading** en 4 étapes guidées (barre d'étapes) : 1. Traders (pilote), 2. Réglages, 3. Activer
   (lancement et serveur 24h/24), 4. Suivi (journal).
-- **Connexions ⚙** (bouton en haut à droite) : CRON_SECRET, clé API cron-job.org, contournement Vercel,
-  bot Telegram et configuration avancée (variables Vercel, TL_CONFIG). Les clés ne s'affichent plus dans les
-  pages : la carte « Lancer le copy-trading » montre seulement une pastille d'état.
+- **Podium** : meilleurs traders Hyperliquid, animé.
+- **Paramètres** (4e onglet) : connexion au serveur (CRON_SECRET, clé API cron-job.org, contournement Vercel),
+  notifications Telegram (préférences, bot, tests) et configuration avancée (variables Vercel, TL_CONFIG).
+  Les autres pages n'affichent qu'une pastille d'état de la connexion.
 - Thème « HOLO » : verre fumé, coins de visée, titres Orbitron, palette cyan / violet / magenta.
 - Sur téléphone, la navigation est une barre d'icônes en bas de l'écran. Les effets lumineux (aurore,
   liserés néon, dégradés animés) restent légers sur mobile et s'arrêtent si « réduire les animations »
   est activé sur l'appareil.
 
-## 1. Surveillance et alertes
+## 1. Notifications Telegram
 
-Ajoute des portefeuilles (adresse dans « Ajouter un portefeuille » ou depuis le Podium), puis démarre la surveillance. Chaque nouvel ordre au-dessus du montant
-minimum s'affiche dans le flux et, selon tes réglages, déclenche une **notification du navigateur** et/ou un **message Telegram**.
-
-Pour Telegram :
 1. crée un bot avec [@BotFather](https://t.me/BotFather) et copie son jeton ;
 2. écris un message à ton bot, puis récupère ton chat ID (par exemple avec [@userinfobot](https://t.me/userinfobot)) ;
-3. colle les deux dans **Connexions ⚙ → Alertes Telegram** et clique sur « Tester depuis ce téléphone » ou « Tester depuis le serveur ».
+3. colle les deux dans **Paramètres → Notifications Telegram** et clique sur « Tester depuis ce téléphone » ou
+   « Tester depuis le serveur ».
 
-### Surveillance 24h/24 avec `watcher.py`
-
-Les alertes de la page s'arrêtent quand l'onglet est fermé. Pour une surveillance permanente sur un serveur ou un Raspberry Pi :
-
-```bash
-# 1. Onglet Surveillance → « Exporter la liste » → watchlist.json
-export TELEGRAM_BOT_TOKEN="123456:ABC..."
-export TELEGRAM_CHAT_ID="123456789"
-python3 watcher.py watchlist.json            # boucle infinie
-python3 watcher.py watchlist.json --once     # une seule passe (pour cron)
-```
-
-Le script n'utilise que la bibliothèque standard de Python 3.9 ou plus. Au premier passage, il mémorise l'historique
-existant sans envoyer d'alerte. Son état est conservé dans `.watcher-state.json`.
+La surveillance de portefeuilles (alertes de mouvements, `watcher.py`) a été retirée : le serveur n'envoie plus que
+les notifications du copy-trading. Une ancienne liste enregistrée dans la tâche cron-job.org est ignorée.
 
 ## 2. Serveur 24h/24 et copy-trading vers Capital.com
 
@@ -71,7 +57,7 @@ Dans l'onglet Copy-trading, carte **Arrière-plan 24h/24** :
 2. colle la clé dans l'application et clique sur **« Activer le fonctionnement 24h/24 »**.
 
 L'application crée (ou met à jour) une tâche cron-job.org qui appelle le serveur **chaque minute**, avec tes réglages
-(portefeuilles surveillés et copy-trading) dans le corps de la requête : rien à recopier dans Vercel.
+(copy-trading et notifications) dans le corps de la requête : rien à recopier dans Vercel.
 « Vérifier les exécutions » affiche les derniers appels. « Mettre en pause » désactive la tâche.
 Après une modification des réglages, clique à nouveau sur « Activer » pour les envoyer.
 
@@ -84,8 +70,7 @@ La fonction `api/cron.js` s'exécute **sans navigateur ouvert**. Elle doit être
 par exemple [cron-job.org](https://cron-job.org) (gratuit), avec l'en-tête `Authorization: Bearer <CRON_SECRET>`.
 À chaque appel, elle :
 
-1. envoie sur Telegram les mouvements de la minute écoulée des portefeuilles suivis ;
-2. aligne tes positions Capital.com sur la **direction** des positions d'un portefeuille Hyperliquid « leader »,
+1. aligne tes positions Capital.com sur la **direction** des positions d'un portefeuille Hyperliquid « leader »,
    avec un montant fixe par trade, sur les marchés que tu associes (par ex. `BTC=BTCUSD`).
 
 L'onglet **Copy-trading** génère la configuration et liste les étapes.
@@ -100,14 +85,14 @@ L'onglet **Copy-trading** génère la configuration et liste les étapes.
 | Variable | Rôle |
 |---|---|
 | `CRON_SECRET` | clé d'accès (16 caractères minimum). Sans elle, toutes les routes serveur refusent. |
-| `TL_CONFIG` | JSON généré par l'application : réglages et portefeuilles suivis |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | alertes |
+| `TL_CONFIG` | JSON généré par l'application : réglages du copy-trading |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | notifications |
 | `CAPITAL_API_KEY`, `CAPITAL_IDENTIFIER`, `CAPITAL_PASSWORD` | accès API Capital.com, stockés uniquement sur Vercel |
 | `CAPITAL_ENV` | `demo` par défaut ; `live` pour le compte réel |
 | `CRONJOB_API_KEY` | facultatif : clé API cron-job.org, si tu préfères ne pas la saisir dans l'application |
 
-**Plusieurs leaders en même temps :** colle jusqu'à 20 adresses Hyperliquid (une par ligne), ou clique sur
-« Ajouter tous les portefeuilles suivis ». Le serveur lit tous les leaders à chaque minute. Ton compte n'ayant qu'une
+**Plusieurs leaders en même temps :** colle jusqu'à 20 adresses Hyperliquid (une par ligne), ou laisse le pilote
+automatique les choisir. Le serveur lit tous les leaders à chaque minute. Ton compte n'ayant qu'une
 position par marché, il suit la **majorité** des leaders positionnés sur ce marché :
 - « Accord minimum » = nombre de leaders qui doivent être dans le même sens pour ouvrir (1 par défaut) ;
 - en cas d'égalité, rien n'est ouvert et une position existante est conservée ;
@@ -148,7 +133,7 @@ automatique (mode, leaders lisibles, positions vues, ordres ouverts ou refusés,
 signale une tâche désactivée par cron-job.org après des échecs.
 
 **Réactivité :** cron-job.org appelle le serveur une fois par minute ; chaque appel fait 1 à 3 vérifications
-(« Vérification » : toutes les 60, 30 ou 20 s), sans jamais dépasser 25 s au total (alertes lues en parallèle, délais sur Hyperliquid, Capital.com et Telegram) pour rester sous les 30 s de cron-job.org ; une erreur passagère est renvoyée en HTTP 200 avec son message pour ne pas faire désactiver la tâche. Hyperliquid limite chaque adresse IP à 1 200 points de requêtes par minute (IP Vercel partagée) : le serveur ne lit que les exécutions de la période utile (≈ 20 points par leader au lieu de 120) et réduit le nombre de passages par minute pour rester sous 800 points avec tous tes leaders et portefeuilles d'alertes. Une copie strictement instantanée n'est pas possible sans serveur
+(« Vérification » : toutes les 60, 30 ou 20 s), sans jamais dépasser 25 s au total (délais sur Hyperliquid, Capital.com et Telegram) pour rester sous les 30 s de cron-job.org ; une erreur passagère est renvoyée en HTTP 200 avec son message pour ne pas faire désactiver la tâche. Hyperliquid limite chaque adresse IP à 1 200 points de requêtes par minute (IP Vercel partagée) : le serveur ne lit que les exécutions de la période utile (≈ 20 points par leader au lieu de 120) et réduit le nombre de passages par minute pour rester sous 800 points avec tous tes leaders. Une copie strictement instantanée n'est pas possible sans serveur
 permanent ; le délai typique est de 10 à 30 s. À l'activation, les autres tâches cron-job.org qui appellent aussi
 `/api/cron` (anciennes tâches, autres réglages) sont mises en pause : elles pouvaient fermer les positions.
 
@@ -164,9 +149,6 @@ ou 90 jours, comparés à la copie théorique du leader sur la même période.
 - Il refuse un ordre dont la taille serait sous le minimum du marché, au lieu de l'augmenter.
 - Chaque ordre est confirmé via `/confirms`.
 - Toutes les positions ouvertes sur un epic associé sont gérées par le copy-trading : **utilise un compte dédié**.
-
-Sans base de données, les alertes portent sur la minute pleine précédente. Une minute sautée par le planificateur
-n'est pas rattrapée.
 
 ### Pilote automatique : choix des traders copiés
 
@@ -189,9 +171,9 @@ ouvertes ; au changement d'équipe, les positions qu'elle n'a pas sont fermées.
 l'historique sont enregistrés dans la tâche cron-job.org : après une mise à jour, clique une fois
 sur « Activer le fonctionnement 24h/24 ». Chaque changement est signalé sur Telegram.
 
-### Alertes Telegram du serveur
+### Notifications Telegram du serveur
 
-Dans **Connexions ⚙ → Alertes Telegram**, trois interrupteurs :
+Dans **Paramètres → Notifications Telegram**, trois interrupteurs :
 
 - **Leaders copiés** : à l'activation du 24h/24 (« ✅ Copy-trading 24h/24 activé — 3 leaders copiés »), puis à chaque
   sélection, changement ou retrait (« 👥 2 leaders copiés (inactivité) … »).
@@ -200,7 +182,7 @@ Dans **Connexions ⚙ → Alertes Telegram**, trois interrupteurs :
 - **Clôtures et stop suiveur** : position clôturée, stop remonté par le stop suiveur.
 
 Les échecs d'ordre sont toujours signalés. Le serveur utilise `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` de Vercel ;
-sinon, le bot renseigné dans Connexions (enregistré dans la tâche cron-job.org). « Tester depuis le serveur »
+sinon, le bot renseigné dans Paramètres (enregistré dans la tâche cron-job.org). « Tester depuis le serveur »
 vérifie l'envoi. Clique ensuite sur « Activer le fonctionnement 24h/24 » pour envoyer les préférences.
 
 ### Taille, TP/SL et stop suiveur
@@ -226,7 +208,7 @@ vérifie l'envoi. Clique ensuite sur « Activer le fonctionnement 24h/24 » pour
   en 20 s au plus (contre 40 s avec trois passages serrés en début de minute). La fonction reste active ~50 s par
   minute : surveille l'onglet Usage de Vercel ; `CRON_SPREAD=0` dans les variables Vercel revient aux passages
   serrés. Une vérification toutes les 5 s dépasserait la limite de débit Hyperliquid (1 200 points par minute). Le serveur ne réduit ce rythme que si la limite
-  de débit Hyperliquid est menacée (beaucoup de portefeuilles surveillés en plus des 3 leaders).
+  de débit Hyperliquid est menacée (beaucoup de leaders copiés).
 
 L'onglet **Podium** (animé : marches qui montent de la 3e à la 1re, médailles qui pivotent, couronne ; toucher une
 marche lance une célébration propre à sa place : confettis dorés pour le 1er, étincelles argent, braises bronze) affiche les 3 meilleurs traders (puis les suivants) par gain moyen par jour, sur le jour,
@@ -252,7 +234,7 @@ npm test     # node --test : données Hyperliquid/Polymarket, pilote, serveur, c
 ## Structure
 
 ```
-index.html            interface (Accueil, Copy-trading, Podium, Surveillance) + panneau Connexions
+index.html            interface (Accueil, Copy-trading, Podium, Paramètres)
 css/style.css         thème HOLO clair/sombre, responsive
 js/data.js            API Hyperliquid : univers des perps, noms exacts des actifs
 js/smartmoney.js      classements, portefeuilles, détection des nouveaux ordres, Telegram
@@ -264,7 +246,6 @@ api/cron.js           fonction Vercel : passe automatique (GET) et lancement man
 api/scheduler.js      fonction Vercel : création et suivi de la tâche cron-job.org (arrière-plan 24h/24)
 api/capital.js        fonction Vercel : état du compte, détection et recherche de marchés Capital.com
 lib/                  code serveur : client Capital.com, copy-trading, correspondance des marchés
-watcher.py            surveillance sans navigateur
 ```
 
 ## Limites à connaître
