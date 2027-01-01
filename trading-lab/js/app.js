@@ -2,7 +2,7 @@ import { hlState, hlFills, isAddress, short, sendTelegram } from './smartmoney.j
 import { simulateCopy, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2027-01-04 · onglet Paramètres, surveillance retirée';
+const APP_VERSION = '2027-01-04b · quota cron-job.org ménagé';
 
 // ================================================================= utilitaires
 
@@ -805,10 +805,12 @@ async function bgCall(action, extra = {}) {
   const r = await fetch('api/scheduler', {
     method: 'POST',
     headers: { Authorization: `Bearer ${secret}`, 'x-cronjob-key': key, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, ...extra }),
+    // identifiant de la tâche mémorisé : une lecture cron-job.org au lieu de la liste (100 appels par jour)
+    body: JSON.stringify({ action, jobId: store.get('bgJobId', 0) || undefined, ...extra }),
   });
   let j;
   try { j = await r.json(); } catch { throw new Error(r.status === 404 ? 'Fonction serveur introuvable : l\'application doit être déployée sur Vercel.' : `Réponse invalide (${r.status}).`); }
+  if (j?.jobId) store.set('bgJobId', j.jobId);
   if (!r.ok) throw new Error(j.error || `Serveur ${r.status}`);
   return j;
 }
@@ -969,7 +971,7 @@ function initBg() {
 async function syncFromServer() {
   if (!$('#cp-secret').value.trim() || !$('#bg-key').value.trim()) return;
   const last = store.get('bgSyncAt', 0);
-  if (Date.now() - last < 10 * 60e3) return; // l'API cron-job.org est limitée en nombre d'appels
+  if (Date.now() - last < 60 * 60e3) return; // l'API cron-job.org est limitée à 100 appels par jour
   store.set('bgSyncAt', Date.now());
   const r = await bgCall('config', { resume: store.get('bgActive', false) });
   if (!r.jobId) {
@@ -1297,11 +1299,26 @@ async function autoSearch() {
   if (!Object.keys(settings.markets).length) throw new Error('Ajoute d\'abord des marchés copiés (carte « Marchés copiables »).');
   let found;
   let saved = false;
+  let note = '';
   if (store.get('bgActive', false) && $('#bg-key').value.trim() && $('#cp-secret').value.trim() && !bg.dirty) {
-    const r = await bgCall('autopilot');
-    found = r.found;
-    if (r.auto) { setAutoState(r.auto); saved = true; }
-  } else {
+    try {
+      const r = await bgCall('autopilot', { config: bgConfig(), bypass: $('#bg-bypass').value.trim() });
+      found = r.found;
+      if (r.auto) {
+        setAutoState(r.auto);
+        saved = r.saved !== false;
+        if (!saved) {
+          markBgDirty();
+          note = `<p>⚠️ Équipe enregistrée dans l'application, mais pas encore dans la tâche 24h/24 : ${esc(r.saveError || 'cron-job.org indisponible')}. Elle sera envoyée avec « Activer le fonctionnement 24h/24 » ; d'ici là, le serveur garde l'équipe précédente.</p>`;
+        }
+      }
+    } catch (e) {
+      // cron-job.org indisponible (quota de 100 appels par jour…) : recherche directe ci-dessous
+      if (!/cron-job\.org/.test(e.message)) throw e;
+      note = `<p>⚠️ ${esc(e.message)}. Recherche faite sans la tâche : l'équipe sera envoyée au serveur avec « Activer le fonctionnement 24h/24 ».</p>`;
+    }
+  }
+  if (!found) {
     const a = settings.auto;
     const r = await fetch('api/hl-leaderboard?mode=best', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1332,14 +1349,14 @@ async function autoSearch() {
   const pro = found.strategy !== 'day';
   const checked = (found.checked || []).map((c) => `<li class="${c.ok ? 'ok' : ''}"><span>${c.ok ? '✓' : '×'}</span>${esc(c.name || short(c.address))} · ${pro ? `ROI 30 j ${pct(c.roiMonth)}` : compact(c.pnlDay)} <em>${esc(c.why)}</em></li>`).join('');
   if (!found.best) {
-    out.innerHTML = outCard('Aucun trader valide', `<p>${found.total || 0} trader(s) passent les filtres du classement officiel, aucun n'est actif et copiable sur tes marchés Capital.com.</p><ul class="checklist">${checked}</ul>`, 'warn');
+    out.innerHTML = outCard('Aucun trader valide', `${note}<p>${found.total || 0} trader(s) passent les filtres du classement officiel, aucun n'est actif et copiable sur tes marchés Capital.com.</p><ul class="checklist">${checked}</ul>`, 'warn');
     return;
   }
   const b = found.best;
   const picks = found.picks?.length ? found.picks : [b];
   out.innerHTML = outCard(picks.length > 1 ? `Équipe retenue : ${picks.map((p) => esc(p.name || short(p.address))).join(', ')}` : `Trader retenu : ${esc(b.name || short(b.address))}`,
     `<p>${picks.map((p) => `Rang ${p.rank} (${pro ? `ROI 30 j ${pct(p.roiMonth)}, 7 j ${pct(p.roiWeek)}` : `gains du jour ${compact(p.pnlDay)}`}) · dernier trade ${ago(p.lastTrade)} · ${p.copiable.length} actif(s) copiable(s) : ${esc(p.copiable.slice(0, 6).join(', '))}`).join('<br>')}.</p>
-     <p>${saved ? '✅ Enregistré dans la tâche 24h/24 : le serveur le copie dès la prochaine minute.' : store.get('bgActive', false) ? '⚠️ Réglages non envoyés : appuie sur « Activer le fonctionnement 24h/24 » pour que le serveur le copie.' : 'Active le fonctionnement 24h/24 pour que le serveur le copie en continu.'}</p>
+     ${note || `<p>${saved ? '✅ Enregistré dans la tâche 24h/24 : le serveur le copie dès la prochaine minute.' : store.get('bgActive', false) ? '⚠️ Réglages non envoyés : appuie sur « Activer le fonctionnement 24h/24 » pour que le serveur le copie.' : 'Active le fonctionnement 24h/24 pour que le serveur le copie en continu.'}</p>`}
      <ul class="checklist">${checked}</ul>`, 'good');
 }
 

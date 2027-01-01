@@ -301,11 +301,11 @@ test('CronJobClient : repère les autres tâches actives qui appellent /api/cron
 test('scheduler : gardien horaire, réactivation et pause des deux tâches', async () => {
   const { default: handler } = await import('../api/scheduler.js');
   const { buildWatchdog, WATCHDOG_TITLE, JOB_TITLE } = await import('../lib/scheduler.js');
-  const w = buildWatchdog({ url: 'https://x.app/api/scheduler', secret: 's', key: 'K', minute: 42 });
+  const w = buildWatchdog({ url: 'https://x.app/api/scheduler', secret: 's', key: 'K', minute: 42, jobId: 1 });
   assert.deepEqual(w.schedule.minutes, [42]);
-  assert.deepEqual(w.schedule.hours, [-1]);
+  assert.deepEqual(w.schedule.hours, [0, 4, 8, 12, 16, 20]); // 6 appels par jour au lieu de 24
   assert.equal(w.extendedData.headers['x-cronjob-key'], 'K');
-  assert.deepEqual(JSON.parse(w.extendedData.body), { action: 'watchdog' });
+  assert.deepEqual(JSON.parse(w.extendedData.body), { action: 'watchdog', jobId: 1 });
 
   const jobs = [
     { jobId: 1, url: 'https://x.app/api/cron', title: JOB_TITLE, enabled: false },
@@ -347,6 +347,15 @@ test('scheduler : gardien horaire, réactivation et pause des deux tâches', asy
     assert.equal(jobs[0].enabled, false);
     assert.equal(jobs[1].enabled, false);
     assert.ok(calls.includes('PATCH /jobs/2'));
+
+    // avec l'identifiant de la tâche : une seule lecture, sans lister toutes les tâches
+    calls.length = 0;
+    r = await call({ action: 'config', jobId: 1 });
+    assert.equal(r.json.config.copy.markets.BTC, 'BTCUSD');
+    assert.deepEqual(calls, ['GET /jobs/1']);
+    calls.length = 0;
+    r = await call({ action: 'watchdog', jobId: 1 });
+    assert.deepEqual(calls, ['GET /jobs/1', 'PATCH /jobs/1']);
   } finally {
     globalThis.fetch = realFetch;
     process.env.CRON_SECRET = env.CRON_SECRET;

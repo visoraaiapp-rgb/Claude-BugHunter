@@ -35,6 +35,13 @@ async function lastRun(cj, jobId) {
   return { history, report };
 }
 
+/** Réglages contenus dans une tâche déjà lue (GET /jobs/:id), sans nouvel appel. */
+function configOf(job) {
+  let config = null;
+  try { config = JSON.parse(job.extendedData?.body || '{}').config || null; } catch { config = null; }
+  return { enabled: job.enabled !== false, config };
+}
+
 export default async function handler(req, res) {
   const auth = checkAuth(req);
   if (!auth.ok) {
@@ -70,7 +77,13 @@ export default async function handler(req, res) {
     }
     const cronKey = req.headers['x-cronjob-key'] || process.env.CRONJOB_API_KEY;
     const cj = new CronJobClient(cronKey);
-    const { job, duplicates, watchdog } = await cj.findAll(url);
+    // l'API cron-job.org est limitée à 100 appels par jour : avec l'identifiant de la tâche
+    // (mémorisé par l'application), une seule lecture au lieu de la liste complète
+    const hint = Number(body.jobId) || 0;
+    const quick = hint && body.action !== 'setup' && body.action !== 'pause';
+    let job = null; let duplicates = []; let watchdog = null;
+    if (quick) job = await cj.get(hint);
+    if (!job) ({ job, duplicates, watchdog } = await cj.findAll(url));
 
     if (body.action === 'watchdog') {
       // appelé chaque heure par le gardien : la tâche principale doit rester active
@@ -97,7 +110,7 @@ export default async function handler(req, res) {
       let guard = false;
       try {
         const minute = (Number(String(r.jobId).slice(-2)) || 7) % 60;
-        await cj.upsert(buildWatchdog({ url: url.replace(/\/api\/cron$/, '/api/scheduler'), secret: process.env.CRON_SECRET, key: cronKey, bypass, minute }), watchdog?.jobId);
+        await cj.upsert(buildWatchdog({ url: url.replace(/\/api\/cron$/, '/api/scheduler'), secret: process.env.CRON_SECRET, key: cronKey, bypass, minute, jobId: r.jobId }), watchdog?.jobId);
         guard = true;
       } catch { guard = false; }
       const paused = [];
@@ -124,7 +137,7 @@ export default async function handler(req, res) {
     // réactivation si cron-job.org l'a désactivée après des échecs (resume: true)
     if (body.action === 'config') {
       if (!job) { res.status(200).json({ ...server, job: null, duplicates: duplicates.map((d) => d.title || d.url) }); return; }
-      const { enabled, config } = await cj.config(job.jobId);
+      const { enabled, config } = quick && job.extendedData ? configOf(job) : await cj.config(job.jobId);
       let resumed = false;
       if (!enabled && body.resume === true) {
         await cj.upsert({ enabled: true }, job.jobId);
@@ -139,20 +152,23 @@ export default async function handler(req, res) {
       return;
     }
     if (body.action === 'autopilot') {
-      // recherche immédiate du meilleur trader du jour, enregistrée dans la tâche
+      // recherche immédiate de l'équipe de traders, puis enregistrement dans la tâche.
+      // La recherche passe d'abord : un refus de cron-job.org (quota) n'empêche plus de la faire.
       if (!job) throw new Error('Active d\'abord le fonctionnement 24h/24.');
-      const { config } = await cj.config(job.jobId);
-      const cfg = parseConfig(config || {});
-      if (!cfg.copy.auto.enabled) throw new Error('Le pilote automatique est désactivé dans la tâche : active-le puis « Activer le fonctionnement 24h/24 ».');
+      const config = body.config?.copy ? body.config : (quick && job.extendedData ? configOf(job) : await cj.config(job.jobId)).config || {};
+      const cfg = parseConfig(config);
+      if (!cfg.copy.auto.enabled) throw new Error('Le pilote automatique est désactivé : active-le puis « Activer le fonctionnement 24h/24 ».');
       const found = await findBestTrader({ markets: cfg.copy.markets, auto: cfg.copy.auto, deadline: Date.now() + 22000 });
-      if (!found.best) { res.status(200).json({ ...server, found, changed: false }); return; }
+      if (!found.best) { res.status(200).json({ ...server, jobId: job.jobId, found, changed: false }); return; }
       const auto = applyPick(cfg.copy.auto, found.picks, { reason: 'recherche manuelle' });
       const leaders = auto.team.map((m) => m.address);
       const next = { ...config, copy: { ...config.copy, auto, leaders, leader: leaders[0] || '' } };
-      const j = await cj.request('GET', `/jobs/${job.jobId}`);
-      const headers = j.jobDetails?.extendedData?.headers || {};
-      await cj.upsert({ extendedData: { headers, body: JSON.stringify({ scheduled: true, config: next }) } }, job.jobId);
-      res.status(200).json({ ...server, found, auto, changed: true });
+      // en-têtes reconstruits ici (secret, contournement, clé) : un seul appel à cron-job.org
+      const bypass = String(body.bypass || process.env.VERCEL_AUTOMATION_BYPASS_SECRET || '').trim();
+      const def = buildJob({ url: job.url || url, secret: process.env.CRON_SECRET, bypass, config: next, key: cronKey });
+      let saved = true; let saveError;
+      try { await cj.upsert({ extendedData: def.extendedData }, job.jobId); } catch (e) { saved = false; saveError = e.message; }
+      res.status(200).json({ ...server, jobId: job.jobId, found, auto, changed: true, saved, saveError });
       return;
     }
     if (body.action === 'pause') {
@@ -172,6 +188,7 @@ export default async function handler(req, res) {
       ...server,
       duplicates: duplicates.map((d) => d.title || d.url),
       job: { jobId: job.jobId, enabled: job.enabled, lastStatus: job.lastStatus, lastExecution: (job.lastExecution || 0) * 1000, nextExecution: (job.nextExecution || 0) * 1000 },
+      jobId: job.jobId,
       ...(await lastRun(cj, job.jobId)),
     });
   } catch (e) {
