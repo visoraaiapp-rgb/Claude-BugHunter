@@ -46,7 +46,8 @@ export const DEFAULT_COPY = {
   minLeaderNotional: 1000,
   capUsd: 100000, // plafond par trade choisi dans l'application
   sizing: 'proportional', // 'proportional' (même part du capital que le leader), 'fixed' ou 'conviction'
-  breakevenPips: 30, // stop déplacé au prix d'entrée dès 30 pips de gain (0 = désactivé)
+  trailStartPips: 60, // stop suiveur sur gain : actif dès 60 pips de gain maximal (0 = désactivé)
+  trailKeepPct: 50, // part du gain maximal atteint que le stop garantit
   maxMult: 3, // conviction : multiplicateur maximal du montant de base
   slPct: 0, // stop-loss en % du prix d'entrée (0 = aucun)
   tpPct: 0, // take-profit en % (0 = aucun)
@@ -123,7 +124,9 @@ export function normalizeCopy(raw = {}) {
   copy.freshMinutes = Math.max(1, +copy.freshMinutes || DEFAULT_COPY.freshMinutes);
   copy.minLeaderNotional = Math.max(0, +copy.minLeaderNotional || 0);
   copy.sizing = ['proportional', 'conviction', 'fixed'].includes(copy.sizing) ? copy.sizing : 'proportional';
-  copy.breakevenPips = Math.min(10000, Math.max(0, Number.isFinite(+copy.breakevenPips) ? +copy.breakevenPips : 30));
+  delete copy.breakevenPips; // remplacé par le stop suiveur sur gain
+  copy.trailStartPips = Math.min(10000, Math.max(0, Number.isFinite(+copy.trailStartPips) ? +copy.trailStartPips : DEFAULT_COPY.trailStartPips));
+  copy.trailKeepPct = Math.min(95, Math.max(5, Number.isFinite(+copy.trailKeepPct) && +copy.trailKeepPct > 0 ? +copy.trailKeepPct : DEFAULT_COPY.trailKeepPct));
   copy.maxMult = Math.min(10, Math.max(1, +copy.maxMult || 3));
   copy.slPct = Math.min(50, Math.max(0, +copy.slPct || 0));
   copy.tpPct = Math.min(500, Math.max(0, +copy.tpPct || 0));
@@ -488,16 +491,16 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
   }
 
   let actions = planCopy({ copy, leaderPositions: state.positions, leaderFills: fills, mine, now });
-  // breakeven : dès N pips de gain, le stop de chaque position copiée passe au prix d'entrée
-  if (copy.breakevenPips > 0) {
+  // stop suiveur sur gain : dès N pips, le stop garantit la moitié du gain maximal atteint
+  if (copy.trailStartPips > 0) {
     const closing = new Set(actions.filter((a) => a.type === 'close').map((a) => a.dealId));
     const coinOf = Object.fromEntries(Object.entries(copy.markets).map(([c, e]) => [e, c]));
     for (const p of mine) {
       if (closing.has(p.dealId)) continue;
-      const be = breakevenLevel(p, copy.breakevenPips);
+      const lvl = trailLevel(p, copy.trailStartPips, copy.trailKeepPct);
       const sync = actions.find((a) => a.type === 'stops' && a.dealId === p.dealId);
-      if (sync) sync.be = be;
-      else if (be) actions.push({ type: 'stops', coin: coinOf[p.epic] || '', epic: p.epic, dealId: p.dealId, dir: p.dir, entry: p.level, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, bid: p.bid, offer: p.offer, be });
+      if (sync) sync.trail = lvl;
+      else if (lvl) actions.push({ type: 'stops', coin: coinOf[p.epic] || '', epic: p.epic, dealId: p.dealId, dir: p.dir, entry: p.level, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, bid: p.bid, offer: p.offer, trail: lvl });
     }
   }
   // taille proportionnelle : ton capital Capital.com (lu une fois, seulement s'il y a une ouverture)
@@ -534,16 +537,18 @@ export async function runCopy(cfg, { env = process.env, now = Date.now(), forceD
         const want = a.slRatio || a.tpRatio ? copyStops(copy, { dir: a.dir, price, slRatio: a.slRatio, tpRatio: a.tpRatio }) : {};
         delete want.trailingStop;
         delete want.stopDistance;
-        if (a.be && (!want.stopLevel || (a.be - want.stopLevel) * a.dir > 0)) { want.stopLevel = a.be; a.breakeven = true; }
+        if (a.trail && (!want.stopLevel || (a.trail - want.stopLevel) * a.dir > 0)) { want.stopLevel = a.trail; a.trailed = true; }
         // stop déjà au prix d'entrée (ou mieux) : il n'est plus jamais relâché
         const cur = a.current.stopLevel;
         if (want.stopLevel && cur && a.entry && (cur - a.entry) * a.dir >= 0 && (want.stopLevel - cur) * a.dir < 0) delete want.stopLevel;
         if (a.trailing) delete want.stopLevel;
-        const differs = (x, y) => Boolean(x) && (!y || Math.abs(x / y - 1) > (a.breakeven ? 1e-9 : 0.003));
+        const differs = (x, y) => Boolean(x) && (!y || Math.abs(x / y - 1) > (a.trailed ? 1e-9 : 0.003));
         const upd = {};
         if (differs(want.stopLevel, a.current.stopLevel)) upd.stopLevel = want.stopLevel;
         if (differs(want.profitLevel, a.current.profitLevel)) upd.profitLevel = want.profitLevel;
         if (!upd.stopLevel && !upd.profitLevel) { a.unchanged = true; continue; }
+        // le take-profit en place (celui du leader) est renvoyé tel quel avec le nouveau stop
+        if (upd.stopLevel && !upd.profitLevel && a.current.profitLevel) upd.profitLevel = a.current.profitLevel;
         a.stops = upd;
         if (mode !== 'simulation') await client.updateStops(a.dealId, upd);
         a.done = true;
@@ -667,17 +672,50 @@ export function pipSize(price) {
 }
 
 /**
- * Breakeven : prix d'entrée si la position gagne au moins `pips` pips et que son stop est
- * encore moins protecteur que l'entrée ; sinon null.
+ * Stop suiveur sur gain. Tant que la position n'a pas gagné `startPips` pips, rien ne change.
+ * Ensuite, le stop garantit `keepPct` % (la moitié par défaut) du gain maximal atteint :
+ * stop = entrée + keepPct % × gain. Le stop ne recule jamais : le stop en place est le souvenir
+ * du meilleur gain déjà vu, et un niveau moins protecteur est ignoré (null).
  */
-export function breakevenLevel(p, pips) {
-  if (!(pips > 0) || p.trailing || !(p.level > 0)) return null;
+export function trailLevel(p, startPips, keepPct = 50) {
+  if (!(startPips > 0) || p.trailing || !(p.level > 0)) return null;
   const price = p.dir > 0 ? p.bid : p.offer; // prix de clôture de la position
   if (!(price > 0)) return null;
   const gain = (price - p.level) * p.dir;
-  if (gain + 1e-9 < pips * pipSize(p.level)) return null;
-  if (p.stopLevel && (p.stopLevel - p.level) * p.dir >= 0) return null; // déjà au prix d'entrée ou mieux
-  return p.level;
+  if (gain + 1e-9 < startPips * pipSize(p.level)) return null;
+  const tick = pipSize(p.level) >= 1 ? 0.01 : pipSize(p.level) / 10;
+  const raw = p.level + p.dir * gain * (keepPct / 100);
+  // arrondi du côté prudent (vers l'entrée) pour ne jamais dépasser la part promise
+  const lvl = +((p.dir > 0 ? Math.floor(raw / tick + 1e-9) : Math.ceil(raw / tick - 1e-9)) * tick).toFixed(6);
+  if (p.stopLevel && (lvl - p.stopLevel) * p.dir <= 1e-9) return null; // jamais en arrière
+  return lvl;
+}
+
+/**
+ * Suivi rapide du stop (toutes les 10 s) : seulement les positions copiées, seulement
+ * Capital.com (aucune lecture Hyperliquid). Renvoie les actions « stops » exécutées.
+ */
+export async function runTrail(cfg, { env = process.env, forceDry = false, deps = {} } = {}) {
+  const copy = normalizeCopy(cfg.copy);
+  if (!copy.enabled || !(copy.trailStartPips > 0) || !capitalConfigured(env)) return { actions: [] };
+  const mode = tradingMode(copy, env, forceDry);
+  const client = deps.capital || new CapitalClient(env);
+  const epics = new Set(Object.values(copy.markets));
+  const mine = (await client.positions()).filter((p) => epics.has(p.epic));
+  const actions = [];
+  for (const p of mine) {
+    const lvl = trailLevel(p, copy.trailStartPips, copy.trailKeepPct);
+    if (!lvl) continue;
+    const upd = { stopLevel: lvl };
+    if (p.profitLevel) upd.profitLevel = p.profitLevel; // TP inchangé
+    const a = { type: 'stops', epic: p.epic, dealId: p.dealId, dir: p.dir, entry: p.level, current: { stopLevel: p.stopLevel, profitLevel: p.profitLevel }, stops: upd, trailed: true, first: !p.stopLevel || (p.stopLevel - p.level) * p.dir < 0 };
+    try {
+      if (mode !== 'simulation') await client.updateStops(p.dealId, upd);
+      a.done = true;
+    } catch (e) { a.error = e.message; }
+    actions.push(a);
+  }
+  return { mode, actions };
 }
 
 export function describeAction(a, mode) {
@@ -691,7 +729,7 @@ export function describeAction(a, mode) {
   }
   if (a.type === 'stops') {
     const parts = [a.stops?.stopLevel && `stop ${a.stops.stopLevel}`, a.stops?.profitLevel && `objectif ${a.stops.profitLevel}`].filter(Boolean).join(', ');
-    const what = a.breakeven ? `breakeven (stop au prix d'entrée ${a.entry})` : 'TP/SL alignés sur le leader';
+    const what = a.trailed ? `stop suiveur (moitié du gain max. garantie, entrée ${a.entry})` : 'TP/SL alignés sur le leader';
     return `${tag} Copy-trading : ${what}, ${a.epic} → ${parts}${a.error ? ` — ÉCHEC : ${a.error}` : ''}`;
   }
   if (a.type === 'close') {

@@ -234,17 +234,19 @@ ouvertes ; au changement d'équipe, les positions qu'elle n'a pas sont fermées.
 l'historique sont enregistrés dans la tâche cron-job.org : après une mise à jour, clique une fois
 sur « Activer le fonctionnement 24h/24 ». Chaque changement est signalé sur Telegram.
 
-### Taille, TP/SL et breakeven
+### Taille, TP/SL et stop suiveur
 
 - **Taille proportionnelle au capital** (par défaut) : même part du capital que le leader. S'il
   engage 6 % de son compte, la position copiée vaut 6 % de ton capital Capital.com (solde + P&L
   du compte préféré), toujours sous le plafond par trade. Le capital est compté tel quel, sans
   conversion EUR/USD.
 - **TP/SL comme le leader** : mêmes distances au prix que ses ordres TP/SL, réalignées s'il les
-  déplace.
-- **Breakeven à 30 pips** (réglable, 0 = désactivé) : dès 30 pips de gain, le stop passe au prix
-  d'entrée et n'est plus jamais relâché, même si le leader élargit le sien. 1 pip = 0,0001 sous 10,
-  0,01 de 10 à 1 000, 1 au-delà (30 pips = 30 $ sur BTC ou l'or, 0,30 $ sur une action à 150 $).
+  déplace. Le take-profit n'est jamais modifié par le stop suiveur.
+- **Stop suiveur sur gain** (remplace le breakeven) : jusqu'à +60 pips, le stop ne bouge pas. À partir
+  de +60 pips, le serveur remonte le stop pour garder la moitié (réglable) du gain maximal atteint :
+  +60 → stop à +30, +100 → stop à +50. Il le vérifie toutes les 10 s (après la réponse à cron-job.org,
+  jusqu'à la fin de la minute) et ne le recule jamais, même si le leader élargit le sien. 1 pip = 0,0001
+  sous 10, 0,01 de 10 à 1 000, 1 au-delà (60 pips = 60 $ sur BTC ou l'or). 0 = désactivé.
 
 L'onglet **Podium** affiche les 3 meilleurs traders (puis les suivants) par gain moyen par jour, sur le jour,
 la semaine, le mois, depuis le début, ou en moyenne des trois, ainsi que l'historique des traders copiés.

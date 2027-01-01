@@ -1042,7 +1042,7 @@ function initTheme() {
 // ================================================================= COPY-TRADING
 
 const CP_FIELDS = ['cp-enabled', 'cp-dry', 'cp-leaders', 'cp-minagree', 'cp-markets', 'cp-amount', 'cp-max', 'cp-fresh', 'cp-minlead', 'cp-join',
-  'cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-stops', 'cp-passes', 'cp-be'];
+  'cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-stops', 'cp-passes', 'cp-be', 'cp-keep'];
 
 function parseMarkets(text) {
   const out = {};
@@ -1095,7 +1095,8 @@ function copySettings() {
     trailing: $('#cp-trailing').checked,
     stopsMode: $('#cp-stops').value,
     passes: Math.min(3, Math.max(1, +$('#cp-passes').value || 2)),
-    breakevenPips: Math.max(0, +$('#cp-be').value || 0),
+    trailStartPips: Math.max(0, +$('#cp-be').value || 0),
+    trailKeepPct: Math.min(95, Math.max(5, +$('#cp-keep').value || 50)),
   };
 }
 
@@ -1121,7 +1122,8 @@ function syncSizingUI() {
     parts.push(sl ? `Stop ${$('#cp-trailing').checked ? 'suiveur ' : ''}à ${sl} % de l'entrée.` : 'Aucun stop-loss : la sortie dépend uniquement du leader.');
     if (tp) parts.push(`Objectif à +${tp} %.`);
   } else parts.push('Aucun TP/SL : la position est fermée quand le leader clôture.');
-  if (be > 0) parts.push(`Breakeven : dès ${be} pips de gain, le stop passe au prix d'entrée et n'est plus jamais relâché (1 pip = 0,0001 sous 10, 0,01 de 10 à 1 000, 1 au-delà : ${be} pips = ${be} $ sur BTC ou l'or, ${(be / 100).toFixed(2)} $ sur une action à 150 $, ${be} pips sur EUR/USD).`);
+  const keep = +$('#cp-keep').value || 50;
+  if (be > 0) parts.push(`Stop suiveur : jusqu'à ${be} pips de gain, le stop ne bouge pas. Dès ${be} pips, le serveur remonte le stop pour garder ${keep} % du gain maximal atteint (à ${be} pips → stop à +${Math.round(be * keep / 100)} pips ; à ${be * 2} pips → +${Math.round(be * 2 * keep / 100)}). Il le vérifie toutes les 10 s et ne le recule jamais ; le take-profit ne change pas (1 pip = 0,0001 sous 10, 0,01 de 10 à 1 000, 1 au-delà : ${be} pips = ${be} $ sur BTC ou l'or).`);
   parts.push('Une position n\'est fermée que si le leader clôture vraiment (ou se retourne), jamais à cause d\'une lecture manquée.');
   $('#cp-sizing-hint').textContent = parts.join(' ');
   $('#cp-trailing').disabled = !sl || mode === 'none';
@@ -2056,7 +2058,8 @@ function applyCopySettings(saved) {
   }
   $('#cp-join').checked = !!saved.joinExisting;
   if (saved.sizing) $('#cp-sizing').value = saved.sizing;
-  if (saved.breakevenPips !== undefined) $('#cp-be').value = saved.breakevenPips;
+  if (saved.trailStartPips !== undefined) $('#cp-be').value = saved.trailStartPips;
+  if (saved.trailKeepPct !== undefined) $('#cp-keep').value = saved.trailKeepPct;
   for (const [id, k] of [['cp-maxmult', 'maxMult'], ['cp-sl', 'slPct'], ['cp-tp', 'tpPct']]) if (saved[k] !== undefined) $(`#${id}`).value = saved[k];
   $('#cp-trailing').checked = !!saved.trailing;
   if (saved.stopsMode) $('#cp-stops').value = saved.stopsMode;
@@ -2075,7 +2078,7 @@ function applyCopySettings(saved) {
     $('#cp-auto-idle').value = 24;
     $('#cp-sizing').value = 'proportional';
     $('#cp-stops').value = 'leader';
-    $('#cp-be').value = 30;
+    $('#cp-be').value = 60;
   }
   if (typeof syncSizingUI === 'function') syncSizingUI();
   if (saved.auto && (saved.auto.leader || saved.auto.history?.length)) store.set('autoState', pickAutoState(saved.auto));
@@ -2107,7 +2110,7 @@ function initCopy() {
     try { await navigator.clipboard.writeText(key); toast('Clé générée et copiée : colle-la dans CRON_SECRET'); } catch { toast('Clé générée dans le champ « Vérifier »'); }
   });
   $('#cp-status').addEventListener('click', (e) => busy(e.target, checkStatus));
-  for (const id of ['cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-amount', 'cp-stops', 'cp-be']) $(`#${id}`).addEventListener('input', syncSizingUI);
+  for (const id of ['cp-sizing', 'cp-maxmult', 'cp-sl', 'cp-tp', 'cp-trailing', 'cp-amount', 'cp-stops', 'cp-be', 'cp-keep']) $(`#${id}`).addEventListener('input', syncSizingUI);
   for (const id of ['cp-stops', 'cp-passes']) $(`#${id}`).addEventListener('change', () => { saveCopy(); syncSizingUI(); });
   $('#cp-sizing').addEventListener('change', () => { syncSizingUI(); saveCopy(); });
   $('#cp-trailing').addEventListener('change', saveCopy);
@@ -2441,7 +2444,7 @@ function renderHome() {
     { k: 'Mode', v: s.dryRun ? 'Simulation' : 'Ordres réels', d: s.dryRun ? 'aucun ordre envoyé' : 'démo ou réel selon CAPITAL_ENV', c: s.dryRun ? 'warn' : 'live' },
     { k: 'Serveur 24h/24', v: bgOn ? 'Actif' : 'Inactif', d: bgOn ? (bg.dirty ? 'réglages à renvoyer' : 'chaque minute, téléphone éteint') : 'à activer (étape 3)', c: bgOn ? (bg.dirty ? 'warn' : 'ok') : 'off' },
     { k: 'Pilote', v: a.enabled ? (pro ? 'Pro · 30 jours' : 'Meilleur du jour') : 'Manuel', d: a.enabled ? `${a.count === 3 ? '3 traders · vote 2 sur 3' : '1 trader'} · retiré après ${a.inactiveH} h sans trade` : `${s.leaders.length} portefeuille(s) suivi(s)`, c: a.enabled ? 'ok' : 'off' },
-    { k: 'Protection', v: SIZING_LABEL[s.sizing] || s.sizing, d: `${STOPS_LABEL[s.stopsMode] || ''}${s.breakevenPips > 0 ? ` · breakeven ${s.breakevenPips} pips` : ''} · max ${Number(s.capUsd).toLocaleString('fr-FR')} $/trade`, c: 'ok' },
+    { k: 'Protection', v: SIZING_LABEL[s.sizing] || s.sizing, d: `${STOPS_LABEL[s.stopsMode] || ''}${s.trailStartPips > 0 ? ` · stop suiveur dès ${s.trailStartPips} pips (${s.trailKeepPct} % du gain max.)` : ''} · max ${Number(s.capUsd).toLocaleString('fr-FR')} $/trade`, c: 'ok' },
   ];
   $('#home-kpis').innerHTML = tiles.map((t) => `<div class="hk ${t.c}"><span class="hk-k">${t.k}</span><b class="hk-v">${esc(t.v)}</b><span class="hk-d">${esc(t.d)}</span></div>`).join('');
   $('#home-sub').textContent = !s.enabled

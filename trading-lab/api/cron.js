@@ -10,7 +10,7 @@
 //   POST { copy, execute: true }   exécution (simulation, démo ou réel selon le mode)
 
 import {
-  checkAuth, loadConfig, parseConfig, runAlerts, runCopy, telegram, describeAction, manualCopy, normalizeCopy,
+  checkAuth, loadConfig, parseConfig, runAlerts, runCopy, runTrail, telegram, describeAction, manualCopy, normalizeCopy,
 } from '../lib/server.js';
 import { hlPassWeight } from '../js/smartmoney.js';
 import { autopilotStep, describeAuto } from '../lib/autopilot.js';
@@ -86,6 +86,36 @@ export function summarize(report) {
 }
 
 const HARD_MS = 25000;
+const TRAIL_EVERY = 10000; // suivi du stop suiveur : toutes les 10 s
+const TRAIL_UNTIL = 57000; // la fonction vit 60 s au plus (vercel.json)
+
+/** Travail poursuivi après la réponse (waitUntil de Vercel), si la plateforme le permet. */
+function waitUntil(promise) {
+  const ctx = globalThis[Symbol.for('@vercel/request-context')]?.get?.();
+  if (typeof ctx?.waitUntil === 'function') { ctx.waitUntil(promise); return true; }
+  return false;
+}
+
+/**
+ * Boucle du stop suiveur : un contrôle toutes les 10 s jusqu'à `until`. Le premier message
+ * Telegram de chaque position (activation) part ; les remontées suivantes restent au rapport.
+ */
+export async function trailLoop(cfg, { t0, until, dry, log = [], deps } = {}) {
+  let next = t0 + TRAIL_EVERY;
+  while (next < Date.now()) next += TRAIL_EVERY; // créneaux déjà passés : on ne rattrape pas
+  while (next < until) {
+    await new Promise((r) => setTimeout(r, Math.max(0, next - Date.now())));
+    next += TRAIL_EVERY;
+    try {
+      const r = await runTrail(cfg, { forceDry: dry, deps });
+      for (const a of r.actions) {
+        log.push(a);
+        if (!dry && (a.first || a.error)) await telegram(describeAction(a, r.mode)).catch(() => false);
+      }
+    } catch (e) { log.push({ type: 'skip', epic: '—', reason: `stop suiveur : ${e.message}` }); }
+  }
+  return log;
+}
 
 /** Résultat de la promesse, ou `fallback` si elle n'a pas abouti à temps. */
 const HL_BUDGET = 800; // points Hyperliquid par minute qu'on s'autorise (sur 1 200)
@@ -193,6 +223,13 @@ export default async function handler(req, res) {
       const n = notifyAll(notify);
       if (n) pending.push(n);
       if (copy.error || copy.status !== 'ok') break;
+    }
+    // stop suiveur : contrôles supplémentaires toutes les 10 s, jusqu'à la fin de la minute
+    // (après la réponse à cron-job.org quand Vercel le permet, sinon dans le temps restant)
+    if (scheduled && cfg.copy?.enabled && normalizeCopy(cfg.copy).trailStartPips > 0) {
+      const bg = waitUntil(trailLoop(cfg, { t0, until: t0 + TRAIL_UNTIL, dry }));
+      if (!bg) report.trail = (await trailLoop(cfg, { t0, until: deadline - 3000, dry })).filter((x) => x.type === 'stops').length;
+      else report.trail = 'en arrière-plan toutes les 10 s';
     }
     report.alerts = (await withTimeout(alertsP, Math.max(0, left() - 2500), [])).map((x) => x.text);
     const na = notifyAll(report.alerts);
