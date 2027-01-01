@@ -79,7 +79,25 @@ export class SimBroker {
       const level = o.dir > 0 ? Math.max(o.level, q.ask) : Math.min(o.level, q.bid);
       this.pos.push({ dealId: String(++this.seq), epic: o.epic, dir: o.dir, size: o.size, level, time: Date.now() });
     }
+    // stops de protection simulés
+    for (const p of [...this.pos]) {
+      const q = out[p.epic];
+      if (!q || !Number.isFinite(p.stop) || !((p.dir > 0 && q.bid <= p.stop) || (p.dir < 0 && q.ask >= p.stop))) continue;
+      this.balance += p.dir * (p.stop - p.level) * p.size;
+      this.pos = this.pos.filter((x) => x !== p);
+    }
     return out;
+  }
+
+  async dailyCandles(epic, max = 80) {
+    try {
+      const k = await this.get(`/api/v3/klines?symbol=${SOURCES[epic]}&interval=1d&limit=${max}`);
+      return k.map((r) => ({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4] }));
+    } catch {
+      const s = randomSeries(SEED[epic], epic === 'GOLD' ? 25 : 1500);
+      const day = Math.floor(Date.now() / 864e5) * 864e5;
+      return s.slice(-max).map((c, i, a) => ({ ...c, t: day - (a.length - 1 - i) * 864e5 }));
+    }
   }
 
   rules() { return { minSize: 0.01, step: 0.01 }; }
@@ -106,9 +124,10 @@ export class SimBroker {
     return { id: 'SIM', name: 'Simulation', currency: 'USD', balance: this.balance, equity, floating, available: equity - margin, margin };
   }
 
-  async open(epic, dir, size) {
+  async open(epic, dir, size, stop) {
     const q = this.last?.[epic] || (await this.quotes([epic]))[epic];
     const p = { dealId: String(++this.seq), epic, dir, size, level: dir > 0 ? q.ask : q.bid, time: Date.now() };
+    if (Number.isFinite(stop)) p.stop = stop;
     this.pos.push(p);
     return { dealId: p.dealId, level: p.level, size, time: p.time };
   }

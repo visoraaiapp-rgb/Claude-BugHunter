@@ -1,5 +1,5 @@
 // Service worker : l'interface s'ouvre hors ligne ; les données (/api) ne sont jamais mises en cache.
-const CACHE = 'aurum-x4-v5';
+const CACHE = 'aurum-x4-v6';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {

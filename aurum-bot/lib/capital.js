@@ -116,8 +116,10 @@ export class CapitalBroker {
     return this.rulesCache[epic] || { minSize: 0.01, step: 0.01 };
   }
 
-  async candles(epic, max = 300) {
-    const j = await this.request('GET', `/prices/${encodeURIComponent(epic)}?resolution=MINUTE&max=${max}`);
+  dailyCandles(epic, max = 80) { return this.candles(epic, max, 'DAY'); }
+
+  async candles(epic, max = 300, resolution = 'MINUTE') {
+    const j = await this.request('GET', `/prices/${encodeURIComponent(epic)}?resolution=${resolution}&max=${max}`);
     const mid = (p) => (p?.bid !== undefined && p?.ask !== undefined ? (+p.bid + +p.ask) / 2 : +(p?.bid ?? p?.ask));
     return (j.prices || []).map((p) => ({
       t: Date.parse(`${(p.snapshotTimeUTC || p.snapshotTime).replace(/Z$/, '')}Z`),
@@ -167,8 +169,10 @@ export class CapitalBroker {
     throw new Error(`Confirmation introuvable pour ${ref}`);
   }
 
-  async open(epic, dir, size) {
-    const j = await this.request('POST', '/positions', { epic, direction: dir > 0 ? 'BUY' : 'SELL', size, guaranteedStop: false });
+  async open(epic, dir, size, stopLevel) {
+    const body = { epic, direction: dir > 0 ? 'BUY' : 'SELL', size, guaranteedStop: false };
+    if (Number.isFinite(stopLevel)) body.stopLevel = stopLevel;
+    const j = await this.request('POST', '/positions', body);
     const c = await this.confirm(j.dealReference);
     if (c.dealStatus !== 'ACCEPTED') throw new Error(`Ordre refusé : ${c.reason || c.dealStatus}`);
     const deal = (c.affectedDeals || []).find((d) => /OPEN/i.test(d.status || '')) || c.affectedDeals?.[0] || {};

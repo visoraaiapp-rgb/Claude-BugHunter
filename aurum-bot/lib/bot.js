@@ -4,11 +4,15 @@
 
 import { snapshot } from './indicators.js';
 import { SYMBOLS, MODES, defaultConfig, newBasket, step, onFilled, onOpenFailed, onClosed, tpTarget } from './strategy.js';
+import { TREND, DAY, newTrend, trendStep } from './turtle.js';
 
 export const EPICS = Object.keys(SYMBOLS);
 const MAGIC = 7773961;
 const MISSING_GRACE_MS = 20e3;
 const D = (dir) => (dir > 0 ? 'ACHAT' : 'VENTE');
+export const MODE_NAMES = { auto: 'Couverture auto', volatile: 'Marché volatil', trend: 'Tendance (Turtle)' };
+// Le mode Tendance n'est proposé que là où il a tenu en backtest (bitcoin, 2018-2026).
+export const TREND_EPICS = ['BTCUSD'];
 
 export class Bot {
   constructor({ broker, calendar }) {
@@ -28,7 +32,7 @@ export class Bot {
     this.global = { liveArmed: false, dailyLossUsd: 300, newsBefore: 15, newsAfter: 15, dayKey: '', dayStart: null, halted: false };
     this.sym = {};
     for (const epic of EPICS) {
-      this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
+      this.sym[epic] = { epic, cfg: defaultConfig(epic), enabled: false, basket: newBasket(epic), trend: newTrend(), days: [], daysAt: 0, quote: null, candles: [], ind: null, barTime: 0, candlesAt: 0 };
     }
   }
 
@@ -47,6 +51,9 @@ export class Bot {
         // un cycle interrompu en pleine ouverture / clôture reprend dans un état stable
         if (['opening', 'closing'].includes(t.basket.phase) && Date.now() - (s.lastTick || 0) > 60e3) t.basket.phase = t.basket.layers.length ? 'active' : 'idle';
       }
+      if (x.trend) t.trend = { ...newTrend(), ...x.trend };
+      t.days = x.days || [];
+      t.daysAt = x.daysAt || 0;
       Object.assign(t, { quote: x.quote || null, candles: x.candles || [], ind: x.ind || null, barTime: x.barTime || 0, candlesAt: x.candlesAt || 0 });
     }
     for (const k of ['feed', 'history', 'positions', 'orders']) if (Array.isArray(s[k])) this[k] = s[k];
@@ -63,7 +70,7 @@ export class Bot {
       global: this.global,
       sym: Object.fromEntries(EPICS.map((e) => {
         const t = this.sym[e];
-        return [e, { cfg: t.cfg, enabled: t.enabled, basket: t.basket, quote: t.quote, candles: t.candles.slice(-240), ind: t.ind, barTime: t.barTime, candlesAt: t.candlesAt }];
+        return [e, { cfg: t.cfg, enabled: t.enabled, basket: t.basket, trend: t.trend, days: t.days.slice(-80), daysAt: t.daysAt, quote: t.quote, candles: t.candles.slice(-240), ind: t.ind, barTime: t.barTime, candlesAt: t.candlesAt }];
       })),
       feed: this.feed.slice(-300),
       history: this.history.slice(-200),
@@ -133,6 +140,9 @@ export class Bot {
       const closed = s.candles.filter((c) => c.t + 60e3 <= now);
       s.ind = snapshot(closed);
       s.barTime = closed.length ? closed[closed.length - 1].t : 0;
+      if (s.cfg.mode === 'trend' && (now - s.daysAt > 15 * 60e3 || Math.floor(now / DAY) !== Math.floor(s.daysAt / DAY))) {
+        try { s.days = await this.broker.dailyCandles(s.epic, 80); s.daysAt = now; } catch (e) { this.log(s.epic, 'error', `Bougies journalières : ${e.message}`); s.daysAt = now - 14 * 60e3; }
+      }
     }
 
     // ordres d'abord, positions ensuite : un STOP déclenché entre les deux appels est vu au cycle suivant
@@ -145,6 +155,7 @@ export class Bot {
 
     for (const s of Object.values(this.sym)) {
       if (!s.quote || !Number.isFinite(s.quote.bid)) continue;
+      if (s.cfg.mode === 'trend') { await this.trendCycle(s, now, alive); continue; }
       const b = s.basket;
       this.detectFill(s);
       const ids = new Set(b.layers.map((l) => l.dealId));
@@ -167,6 +178,68 @@ export class Bot {
       }
       for (const a of res.actions) await this.execute(s, a, floating);
       await this.syncStop(s);
+    }
+  }
+
+  // ---------- mode Tendance ----------
+  async trendCycle(s, now, alive) {
+    const tr = s.trend;
+    const tradeable = !s.quote.status || s.quote.status === 'TRADEABLE';
+    const res = trendStep(tr, s.cfg, {
+      now, days: s.days.filter((d) => d.t + DAY <= now), bid: s.quote.bid, ask: s.quote.ask, alive,
+      enabled: s.enabled && tradeable && !this.global.halted && this.canTrade(),
+      equity: this.account.equity, rules: this.broker.rules(s.epic), maxSpread: s.cfg.maxSpread,
+    });
+    for (const e of res.events) {
+      if (e.kind === 'signal' && !s.enabled && !tr.pos) continue;
+      this.log(s.epic, e.kind, e.text);
+    }
+    if (res.gone) {
+      const g = res.gone;
+      const est = g.dir * ((g.dir > 0 ? s.quote.bid : s.quote.ask) - g.level) * g.size;
+      this.history.push({ t: now, epic: s.epic, layers: 1, reason: 'trend-stop', profit: g.lastUpl ?? est, start: g.time });
+    }
+    if (tr.pos) {
+      const p = this.positions.find((x) => x.dealId === tr.pos.dealId);
+      if (p) tr.pos.lastUpl = p.upl;
+    }
+    for (const a of res.actions) {
+      if (a.type === 'open') await this.trendOpen(s, a);
+      else if (a.type === 'close') await this.trendClose(s, a.reason);
+    }
+  }
+
+  async trendOpen(s, a) {
+    const tr = s.trend;
+    const stop = +a.stop.toFixed(SYMBOLS[s.epic].decimals);
+    let fill;
+    let brokerStop = true;
+    try {
+      fill = await this.broker.open(s.epic, a.dir, a.size, stop);
+    } catch (e) {
+      this.log(s.epic, 'error', `Ouverture avec stop refusée : ${e.message}`);
+      if (e.status && e.status < 500 && /stop/i.test(e.message)) {
+        try { fill = await this.broker.open(s.epic, a.dir, a.size); brokerStop = false; } catch (e2) { this.log(s.epic, 'error', `Ouverture impossible : ${e2.message}`); }
+      }
+    }
+    if (!fill) { tr.failUntil = Date.now() + 5 * 60e3; return; }
+    tr.pos = { dealId: fill.dealId, dir: a.dir, size: fill.size, level: fill.level, stop, brokerStop, time: fill.time };
+    tr.want = null;
+    this.log(s.epic, 'order', `Tendance ${D(a.dir)} ${fill.size} @ ${fill.level.toFixed(2)} · stop ${stop.toFixed(2)}${brokerStop ? ' chez le courtier' : ' (surveillance virtuelle)'} · ticket ${fill.dealId}`);
+  }
+
+  async trendClose(s, reason) {
+    const tr = s.trend;
+    const p = tr.pos;
+    if (!p) return;
+    try {
+      const r = await this.broker.close(p.dealId);
+      const profit = Number.isFinite(r.profit) ? r.profit : (p.lastUpl ?? 0);
+      this.history.push({ t: Date.now(), epic: s.epic, layers: 1, reason: `trend-${reason}`, profit, start: p.time });
+      tr.pos = null;
+      this.log(s.epic, profit >= 0 ? 'tp' : 'stop', `Position tendance clôturée · ${profit >= 0 ? '+' : ''}${profit.toFixed(2)} USD`);
+    } catch (e) {
+      this.log(s.epic, 'error', `Clôture tendance ${p.dealId} : ${e.message}`);
     }
   }
 
@@ -242,7 +315,7 @@ export class Bot {
       this.global.dayStart = null;
       this.global.halted = false;
       this.history = [];
-      for (const s of Object.values(this.sym)) s.basket = newBasket(s.epic);
+      for (const s of Object.values(this.sym)) { s.basket = newBasket(s.epic); s.trend = newTrend(); }
       if (!first || this.broker.name !== 'sim') this.log(null, 'info', `Compte ${this.account.name || this.account.id} (${this.account.currency}) · compteurs remis à zéro`);
     }
     const key = new Date(now).toISOString().slice(0, 10);
@@ -313,20 +386,29 @@ export class Bot {
     if (on && this.broker.env === 'live' && !this.global.liveArmed) throw new Error('Compte RÉEL : arme d\'abord le trading réel dans les Réglages.');
     if (on && this.broker.name === 'capital' && this.hedgingMode === false) throw new Error('Active le mode couverture (hedging) du compte Capital.com dans les Réglages.');
     s.enabled = !!on;
-    this.log(epic, 'info', on ? `Robot démarré · mode ${s.cfg.mode === 'auto' ? 'Couverture auto' : 'Marché volatil'}` : 'Robot arrêté (les positions ouvertes restent gérées)');
+    this.log(epic, 'info', on ? `Robot démarré · mode ${MODE_NAMES[s.cfg.mode] || s.cfg.mode}` : 'Robot arrêté (les positions ouvertes restent gérées)');
   }
 
   setConfig(epic, patch) {
     const s = this.sym[epic];
     if (!s) throw new Error('Symbole inconnu');
     const next = { ...s.cfg };
-    if (patch.mode && MODES[patch.mode] && patch.mode !== s.cfg.mode) Object.assign(next, MODES[patch.mode], { mode: patch.mode });
-    const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600] };
+    if (patch.mode && patch.mode !== s.cfg.mode && (MODES[patch.mode] || patch.mode === 'trend')) {
+      if (patch.mode === 'trend' && !TREND_EPICS.includes(epic)) throw new Error('Mode Tendance réservé au bitcoin : il n\'a pas été rentable sur l\'or en backtest.');
+      if (s.basket.layers.length) throw new Error('Un panier est ouvert : clôture-le avant de changer de mode.');
+      if (s.trend.pos) throw new Error('Une position tendance est ouverte : clôture-la avant de changer de mode.');
+      // une entrée par jour : l'écart compte peu, on tolère un écart plus large qu'en scalping
+      if (patch.mode === 'trend') Object.assign(next, TREND, { mode: 'trend', maxSpread: Math.max(next.maxSpread, 150) });
+      else Object.assign(next, MODES[patch.mode], { mode: patch.mode }, s.cfg.mode === 'trend' ? { maxSpread: SYMBOLS[epic].maxSpread } : {});
+      s.trend = newTrend();
+      s.daysAt = 0;
+    }
+    const nums = { baseLot: [0.01, 100], maxLot: [0.01, 1000], lotMult: [1, 3], maxLayers: [1, 10], tpUsd: [0.1, 100000], adxMin: [5, 60], diGap: [0, 40], zoneAtr: [0.3, 10], minZone: [0.01, 1e6], maxZone: [0.01, 1e6], maxSpread: [0, 1e6], maxBasketLossUsd: [1, 1e7], cooldownSec: [0, 3600], entryDays: [10, 100], exitDays: [5, 60], stopAtr: [0.5, 5], riskPct: [0.1, 3], maxRiskPct: [0.1, 5] };
     for (const [k, [lo, hi]] of Object.entries(nums)) {
       if (patch[k] === undefined || patch[k] === '') continue;
       const v = +String(patch[k]).replace(',', '.');
       if (!Number.isFinite(v)) throw new Error(`Valeur invalide pour ${k}`);
-      next[k] = Math.min(hi, Math.max(lo, k === 'maxLayers' ? Math.round(v) : v));
+      next[k] = Math.min(hi, Math.max(lo, ['maxLayers', 'entryDays', 'exitDays'].includes(k) ? Math.round(v) : v));
     }
     if (patch.tpMode && ['FIXED', 'SCALED'].includes(patch.tpMode)) next.tpMode = patch.tpMode;
     for (const k of ['emaFilter', 'zoneAdaptive', 'newsGuard']) if (typeof patch[k] === 'boolean') next[k] = patch[k];
@@ -349,6 +431,7 @@ export class Bot {
   async closeAll(epic) {
     const s = this.sym[epic];
     if (!s) throw new Error('Symbole inconnu');
+    if (s.trend.pos) return this.trendClose(s, 'manual');
     if (!s.basket.layers.length) return;
     const ids = new Set(s.basket.layers.map((l) => l.dealId));
     const floating = this.positions.filter((p) => ids.has(p.dealId)).reduce((a, p) => a + p.upl, 0);
@@ -394,6 +477,7 @@ export class Bot {
         return [s.epic, {
           epic: s.epic, ...SYMBOLS[s.epic], cfg: s.cfg, enabled: s.enabled, quote: s.quote, ind: s.ind,
           basket: { ...s.basket, floating, target: tpTarget(s.cfg, s.basket.layers.length) },
+          trend: { ...s.trend, floating: s.trend.pos ? (this.positions.find((p) => p.dealId === s.trend.pos.dealId)?.upl ?? 0) : 0 },
         }];
       })),
     };
