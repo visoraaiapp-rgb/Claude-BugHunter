@@ -3,12 +3,11 @@
 
 import { MARKETS, TIMEFRAMES, TF_MS, market, getCandles, fmtPrice } from './data.js';
 import {
-  analyze, computeSeries, scoreAt, multiTimeframe, backtestSignals, ratingLabel, SIGNAL_THRESHOLD,
+  analyze, computeSeries, scoreAt, multiTimeframe, ratingLabel, SIGNAL_THRESHOLD,
 } from './engine.js';
-import { firstTouch, rMultiple } from './outcome.js';
+import { firstTouch } from './outcome.js';
 import { breakout5520, closedDaily, newEvent5520, ENTRY_DAYS, EXIT_DAYS } from './strategy5520.js';
-import { localAnalysis, localChat } from './localAnalyst.js';
-import { robotCandidates, robotPortfolio, robotStats, defaultCostPct } from './robotBacktest.js';
+import { localAnalysis } from './localAnalyst.js';
 
 const $ = (id) => document.getElementById(id);
 const LC = window.LightweightCharts;
@@ -439,10 +438,7 @@ async function callAi(payload) {
   } catch { /* pas de fonction serveur */ }
   if (r?.ok && j) return j;
   if (j?.error && (r.status === 400 || r.status === 401)) throw new Error(j.error);
-  const out = payload.mode === 'analysis'
-    ? { analysis: localAnalysis(payload.context) }
-    : { reply: localChat(payload.context, payload.messages[payload.messages.length - 1].content) };
-  return { provider: 'local', model: 'Analyste local (dans le navigateur)', ...out };
+  return { provider: 'local', model: 'Analyste local (dans le navigateur)', analysis: localAnalysis(payload.context) };
 }
 
 async function askAi() {
@@ -471,52 +467,6 @@ async function askAi() {
   } finally {
     btn.disabled = false;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Scanner
-
-let scanSort = { key: 'confidence', dir: -1 };
-async function runScanner(force = false) {
-  const tf = $('scTf').value;
-  $('scStatus').textContent = 'Scan en cours…';
-  const rows = await scanAll(tf, { force, onProgress: (d, n) => { $('scStatus').textContent = `Scan en cours… ${d}/${n}`; } });
-  $('scStatus').textContent = `${rows.length} marchés · ${tf} · ${new Date().toLocaleTimeString('fr-FR')}`;
-  renderScanner();
-}
-
-function renderScanner() {
-  const tf = $('scTf').value;
-  const rows = state.scan[tf]?.rows || [];
-  const type = $('scType').value;
-  const side = $('scSide').value;
-  const minC = +$('scConf').value || 0;
-  const val = {
-    market: (r) => r.m.label, decision: (r) => r.res.score, score: (r) => r.res.score, confidence: (r) => r.res.confidence,
-    change: (r) => r.change, rsi: (r) => r.res.snapshot.rsi, adx: (r) => r.res.snapshot.adx, regime: (r) => r.res.regime.label,
-    rr: (r) => r.res.plan?.rr2 ?? -1,
-  };
-  const list = rows.filter((r) => r.res && (type === 'all' || r.m.type === type) && (side === 'all' || r.res.decision === side) && r.res.confidence >= minC)
-    .sort((a, b) => {
-      const x = val[scanSort.key](a);
-      const y = val[scanSort.key](b);
-      return (x > y ? 1 : x < y ? -1 : 0) * scanSort.dir;
-    });
-  const th = (k, l, cls = '') => `<th data-k="${k}" class="${cls}">${l}${scanSort.key === k ? (scanSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
-  $('scTable').innerHTML = `<thead><tr>${th('market', 'Marché')}${th('decision', 'Signal')}${th('score', 'Score', 'num')}${th('confidence', 'Confiance', 'num')}
-    <th class="num">Prix</th>${th('change', '24 h', 'num')}${th('rsi', 'RSI', 'num')}${th('adx', 'ADX', 'num')}${th('regime', 'Régime')}${th('rr', 'R:R', 'num')}<th></th></tr></thead>
-    <tbody>${list.map((r) => `<tr>
-      <td><strong>${esc(r.m.label)}</strong>${demoPill(r.data)}</td><td>${pill(r.res.decision, r.res.rating)}</td>
-      <td class="num">${r.res.score > 0 ? '+' : ''}${r.res.score}</td><td class="num">${r.res.confidence} %</td>
-      <td class="num">${fmtPrice(r.res.price, r.m.id)}</td><td class="num ${r.change >= 0 ? 'up' : 'down'}">${pct(r.change, 2)}</td>
-      <td class="num">${num(r.res.snapshot.rsi, 0)}</td><td class="num">${num(r.res.snapshot.adx, 0)}</td><td>${esc(r.res.regime.label)}</td>
-      <td class="num">${r.res.plan ? num(r.res.plan.rr2, 1) : '—'}</td>
-      <td><button class="btn small" data-open="${r.m.id}">Analyser</button></td></tr>`).join('') || '<tr><td colspan="11" class="muted">Aucun marché ne correspond aux filtres.</td></tr>'}</tbody>`;
-  $('scTable').querySelectorAll('th[data-k]').forEach((h) => h.addEventListener('click', () => {
-    scanSort = { key: h.dataset.k, dir: scanSort.key === h.dataset.k ? -scanSort.dir : -1 };
-    renderScanner();
-  }));
-  $('scTable').querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openAnalysis(b.dataset.open, tf)));
 }
 
 // ---------------------------------------------------------------------------
@@ -552,14 +502,10 @@ async function runSignals() {
         <dt>TP2</dt><dd class="up">${fmtPrice(p.tp2, r.m.id)} · ${num(p.rr2, 1)} R</dd>
       </dl>
       <div class="small muted">${r.res.reasons.slice(0, 3).map((x) => esc(x.text)).join(' · ')}</div>
-      <div class="row" style="margin-top:8px"><button class="btn small" data-open="${r.m.id}">Analyser</button><button class="btn small primary" data-paper="${r.m.id}">Paper trade</button></div>
+      <div class="row" style="margin-top:8px"><button class="btn small primary" data-open="${r.m.id}">Analyser</button></div>
     </div>`;
   }).join('') || '<p class="muted">Aucun signal au-dessus du seuil de confiance. Baissez le seuil ou changez d\'unité de temps.</p>';
   $('sgCards').querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => openAnalysis(b.dataset.open, tf)));
-  $('sgCards').querySelectorAll('[data-paper]').forEach((b) => b.addEventListener('click', () => {
-    const r = sigs.find((x) => x.m.id === b.dataset.paper);
-    openPaper(r.m.id, r.res, tf, 'Signal IA');
-  }));
   renderSignalHistory();
 }
 
@@ -592,50 +538,6 @@ function renderSignalHistory() {
       <td class="${h.status === 'stop' ? 'down' : h.status.startsWith('tp') ? 'up' : 'muted'}">${label[h.status]}</td></tr>`).join('')
       || '<tr><td colspan="10" class="muted">Aucun signal enregistré. Générez des signaux ci-dessus.</td></tr>'}</tbody>
     ${done.length ? `<tfoot><tr><td colspan="10" class="muted">${done.length} signaux clôturés · ${Math.round((wins / done.length) * 100)} % ont atteint au moins TP1</td></tr></tfoot>` : ''}`;
-}
-
-// ---------------------------------------------------------------------------
-// Backtest
-
-let btChart;
-let btSeries;
-async function runBacktest() {
-  const id = $('btMarket').value;
-  const tf = $('btTf').value;
-  $('btKpis').innerHTML = '<p class="muted">Calcul…</p>';
-  const data = await getCandles(id, tf);
-  const { trades, stats } = backtestSignals(data.candles, {
-    target: $('btTarget').value, minConfidence: +$('btConf').value || 0, feePct: +$('btFee').value || 0,
-  });
-  const first = data.candles[Math.min(210, data.candles.length - 1)];
-  const lastC = data.candles[data.candles.length - 1];
-  const bh = ((lastC.close - first.close) / first.close) * 100;
-  const totalPct = trades.reduce((t, x) => t + x.pct, 0);
-  $('btKpis').innerHTML = [
-    kpi('Trades', stats.trades),
-    kpi('Taux de réussite', `${Math.round(stats.winRate * 100)} %`),
-    kpi('Résultat total', `${stats.totalR >= 0 ? '+' : ''}${num(stats.totalR, 1)} R`, stats.totalR >= 0 ? 'up' : 'down'),
-    kpi('Espérance / trade', `${num(stats.avgR, 2)} R`, stats.avgR >= 0 ? 'up' : 'down'),
-    kpi('Profit factor', Number.isFinite(stats.profitFactor) ? num(stats.profitFactor, 2) : '∞'),
-    kpi('Drawdown max.', `${num(stats.maxDrawdownR, 1)} R`, 'down'),
-    kpi('Somme des % (1x)', pct(totalPct, 1)),
-    kpi('Achat-conservation', pct(bh, 1)),
-  ].join('') + (data.demo ? '<p style="grid-column:1/-1"><span class="pill demo">Données simulées : la source réelle est injoignable, ce résultat ne veut rien dire.</span></p>' : `<p class="muted small" style="grid-column:1/-1">Période : ${dt(first.time)} → ${dt(lastC.time)} · ${esc(data.source)}</p>`);
-  if (!btChart) {
-    btChart = LC.createChart($('btChart'), { ...chartOpts, autoSize: true });
-    btSeries = btChart.addAreaSeries({ lineColor: '#4f8cff', topColor: 'rgba(79,140,255,.25)', bottomColor: 'rgba(79,140,255,0)', lineWidth: 2, priceFormat: { type: 'price', precision: 1, minMove: 0.1 } });
-    btSeries.createPriceLine({ price: 0, color: '#474747', lineWidth: 1, lineStyle: 0, axisLabelVisible: false });
-  }
-  // une seule valeur par horodatage
-  const pts = new Map();
-  stats.equity.forEach((p) => pts.set(p.time, p.value));
-  btSeries.setData([...pts].map(([time, value]) => ({ time, value })));
-  btChart.timeScale().fitContent();
-  $('btTrades').innerHTML = `<thead><tr><th>Ouverture</th><th>Clôture</th><th>Sens</th><th class="num">Entrée</th><th class="num">Sortie</th><th>Motif</th><th class="num">Résultat (R)</th><th class="num">%</th></tr></thead>
-    <tbody>${[...trades].reverse().map((t) => `<tr><td>${dt(t.openTime)}</td><td>${dt(t.closeTime)}</td><td>${pill(t.side === 'long' ? 'BUY' : 'SELL', t.side === 'long' ? 'Long' : 'Short')}</td>
-      <td class="num">${fmtPrice(t.entry, id)}</td><td class="num">${fmtPrice(t.exit, id)}</td><td>${esc(t.reason)}</td>
-      <td class="num ${t.r >= 0 ? 'up' : 'down'}">${t.r >= 0 ? '+' : ''}${num(t.r, 2)}</td><td class="num">${pct(t.pct, 2)}</td></tr>`).join('')
-      || '<tr><td colspan="8" class="muted">Aucun trade sur la période avec ces réglages.</td></tr>'}</tbody>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -747,18 +649,7 @@ async function checkAlerts() {
 }
 
 // ---------------------------------------------------------------------------
-// Journal / paper trading
-
-function openPaper(id, res, tf, source) {
-  if (!res?.plan) { toast('Pas de plan de trade : le signal est neutre.'); return; }
-  const j = store('journal', []);
-  j.unshift({
-    id: crypto.randomUUID(), market: id, side: res.plan.side, entry: res.plan.entry, stop: res.plan.stop, tp: res.plan.tp2,
-    openedAt: res.time, note: `${source} ${tf} · ${res.rating} · confiance ${res.confidence} %`, tf, status: 'open',
-  });
-  save('journal', j);
-  toast(`Position ${res.plan.side === 'long' ? 'acheteuse' : 'vendeuse'} ouverte sur ${market(id).label} (paper trading)`);
-}
+// Suivre le plan analyste IA
 
 // « Suivre le plan analyste IA » : passe le plan affiché sur le compte Capital.com (après confirmation).
 async function followPlan() {
@@ -788,14 +679,6 @@ async function followPlan() {
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `Erreur ${r.status}`);
-    if (j.statut === 'exécuté' || j.statut?.startsWith('rejeté')) {
-      const jr = store('journal', []);
-      jr.unshift({
-        id: crypto.randomUUID(), market: id, side: p.side, entry: j.confirmations?.find((c) => c.niveau)?.niveau || j.prix, stop: p.stop, tp: p.tp2,
-        openedAt: Date.now() / 1000, note: `Capital.com ${j.mode} · plan analyste IA ${tf} · ${res.rating} · taille ${j.taille}`, tf, status: 'open',
-      });
-      save('journal', jr);
-    }
     const txt = `${j.marche} ${j.sens} — ${j.statut}. Taille ${j.taille}, risque ${num(j.risque_compte)} ${j.devise || ''} (compte ${j.mode}).`;
     toast(txt);
     notify(`Plan analyste IA : ${txt}`);
@@ -806,183 +689,18 @@ async function followPlan() {
   }
 }
 
-async function refreshJournal() {
-  const j = store('journal', []);
-  const open = j.filter((p) => p.status === 'open');
-  const prices = {};
-  await pool([...new Set(open.map((p) => p.market))], 4, async (id) => {
-    try { prices[id] = await getCandles(id, '15m'); } catch { /* ignore */ }
-  });
-  for (const p of open) {
-    const d = prices[p.market];
-    if (!d) continue;
-    const after = d.candles.filter((c) => c.time > p.openedAt);
-    const t = firstTouch({ side: p.side, stop: p.stop, tp: p.tp }, after, ['stop', 'tp']);
-    p.last = d.candles[d.candles.length - 1].close;
-    p.demo = d.demo;
-    if (t.hit && !d.demo) {
-      p.status = 'closed';
-      p.exit = t.price;
-      p.closedAt = t.time;
-      p.reason = t.hit === 'stop' ? 'Stop' : 'Objectif';
-    }
-  }
-  save('journal', j);
-  renderJournal();
-}
-
-function renderJournal() {
-  const j = store('journal', []);
-  const open = j.filter((p) => p.status === 'open');
-  const closed = j.filter((p) => p.status === 'closed');
-  const rs = closed.map((p) => rMultiple(p, p.exit));
-  const wins = rs.filter((r) => r > 0).length;
-  const total = rs.reduce((t, r) => t + r, 0);
-  const openR = open.reduce((t, p) => t + (Number.isFinite(p.last) ? rMultiple(p, p.last) : 0), 0);
-  $('jrKpis').innerHTML = [
-    kpi('Positions ouvertes', open.length),
-    kpi('Latent', `${openR >= 0 ? '+' : ''}${num(openR, 2)} R`, openR >= 0 ? 'up' : 'down'),
-    kpi('Trades clôturés', closed.length),
-    kpi('Taux de réussite', closed.length ? `${Math.round((wins / closed.length) * 100)} %` : '—'),
-    kpi('Résultat réalisé', `${total >= 0 ? '+' : ''}${num(total, 2)} R`, total >= 0 ? 'up' : 'down'),
-  ].join('');
-  const sidePill = (p) => pill(p.side === 'long' ? 'BUY' : 'SELL', p.side === 'long' ? 'Long' : 'Short');
-  $('jrOpen').innerHTML = `<thead><tr><th>Ouverture</th><th>Marché</th><th>Sens</th><th class="num">Entrée</th><th class="num">Stop</th><th class="num">Objectif</th><th class="num">Dernier</th><th class="num">Latent</th><th>Note</th><th></th></tr></thead>
-    <tbody>${open.map((p) => {
-      const r = Number.isFinite(p.last) ? rMultiple(p, p.last) : NaN;
-      return `<tr><td>${dt(p.openedAt)}</td><td>${esc(market(p.market)?.label)}${p.demo ? ' <span class="pill demo">Démo</span>' : ''}</td><td>${sidePill(p)}</td>
-        <td class="num">${fmtPrice(p.entry, p.market)}</td><td class="num">${fmtPrice(p.stop, p.market)}</td><td class="num">${fmtPrice(p.tp, p.market)}</td>
-        <td class="num">${fmtPrice(p.last, p.market)}</td><td class="num ${r >= 0 ? 'up' : 'down'}">${Number.isFinite(r) ? `${r >= 0 ? '+' : ''}${num(r, 2)} R` : '—'}</td>
-        <td class="small">${esc(p.note)}</td><td><button class="btn small" data-close="${p.id}">Clôturer</button> <button class="btn small ghost" data-rm="${p.id}">Suppr.</button></td></tr>`;
-    }).join('') || '<tr><td colspan="10" class="muted">Aucune position ouverte.</td></tr>'}</tbody>`;
-  $('jrClosed').innerHTML = `<thead><tr><th>Clôture</th><th>Marché</th><th>Sens</th><th class="num">Entrée</th><th class="num">Sortie</th><th>Motif</th><th class="num">Résultat</th><th>Note</th></tr></thead>
-    <tbody>${closed.map((p) => {
-      const r = rMultiple(p, p.exit);
-      return `<tr><td>${dt(p.closedAt)}</td><td>${esc(market(p.market)?.label)}</td><td>${sidePill(p)}</td><td class="num">${fmtPrice(p.entry, p.market)}</td>
-        <td class="num">${fmtPrice(p.exit, p.market)}</td><td>${esc(p.reason)}</td><td class="num ${r >= 0 ? 'up' : 'down'}">${r >= 0 ? '+' : ''}${num(r, 2)} R</td><td class="small">${esc(p.note)}</td></tr>`;
-    }).join('') || '<tr><td colspan="8" class="muted">Aucun trade clôturé.</td></tr>'}</tbody>`;
-  $('jrOpen').querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => {
-    const list = store('journal', []);
-    const p = list.find((x) => x.id === b.dataset.close);
-    if (!Number.isFinite(p.last)) { toast('Mettez d\'abord les prix à jour.'); return; }
-    Object.assign(p, { status: 'closed', exit: p.last, closedAt: Math.floor(Date.now() / 1000), reason: 'Manuel' });
-    save('journal', list);
-    renderJournal();
-  }));
-  $('jrOpen').querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
-    save('journal', store('journal', []).filter((x) => x.id !== b.dataset.rm));
-    renderJournal();
-  }));
-}
-
-function exportJournal() {
-  const j = store('journal', []);
-  const head = ['ouverture', 'cloture', 'marche', 'sens', 'entree', 'stop', 'objectif', 'sortie', 'motif', 'resultat_R', 'note'];
-  const rows = j.map((p) => [
-    new Date(p.openedAt * 1000).toISOString(), p.closedAt ? new Date(p.closedAt * 1000).toISOString() : '', p.market, p.side,
-    p.entry, p.stop, p.tp, p.exit ?? '', p.reason ?? '', p.exit != null ? rMultiple(p, p.exit).toFixed(3) : '', `"${String(p.note ?? '').replace(/"/g, '""')}"`,
-  ].join(';'));
-  const blob = new Blob([[head.join(';'), ...rows].join('\n')], { type: 'text/csv' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'journal-trading.csv';
-  a.click();
-}
-
-// ---------------------------------------------------------------------------
-// Calculateur
-
-function renderCalc() {
-  const id = $('tlMarket').value;
-  const m = market(id);
-  const cap = +$('tlCapital').value;
-  const riskPct = +$('tlRisk').value;
-  const entry = +$('tlEntry').value;
-  const stop = +$('tlStop').value;
-  const tp = +$('tlTp').value;
-  const lev = +$('tlLev').value || 1;
-  if (!(cap > 0 && riskPct > 0 && entry > 0 && stop > 0 && entry !== stop)) {
-    $('tlOut').innerHTML = '<p class="muted">Renseignez le capital, le risque, l\'entrée et le stop.</p>';
-    return;
-  }
-  const riskAmt = (cap * riskPct) / 100;
-  const dist = Math.abs(entry - stop);
-  const units = riskAmt / dist; // unités d'actif de base (valeurs exprimées dans la devise de cotation)
-  const notional = units * entry;
-  const margin = notional / lev;
-  const rr = tp > 0 ? Math.abs(tp - entry) / dist : NaN;
-  const pip = id.endsWith('JPY') ? 0.01 : id === 'XAUUSD' ? 0.1 : 0.0001;
-  const quote = m.type === 'forex' ? id.slice(3) : 'USDT';
-  const lines = [
-    ['Montant risqué', `${num(riskAmt, 2)} (devise du compte)`],
-    ['Distance au stop', m.type === 'forex' ? `${num(dist / pip, 1)} pips (${num((dist / entry) * 100, 2)} %)` : `${num((dist / entry) * 100, 2)} %`],
-    ['Taille de position', m.type === 'forex' ? `${num(units / (id === 'XAUUSD' ? 100 : 100000), 2)} lot(s) · ${num(units, 0)} unités` : `${num(units, units < 10 ? 4 : 2)} ${id.replace('USDT', '')}`],
-    ['Valeur notionnelle', `${num(notional, 2)} ${quote}`],
-    [`Marge requise (levier ${lev}x)`, `${num(margin, 2)} ${quote}`],
-    ['Ratio gain / risque', Number.isFinite(rr) ? `${num(rr, 2)} : 1` : '—'],
-    ['Gain potentiel à l\'objectif', Number.isFinite(rr) ? `${num(riskAmt * rr, 2)} (devise du compte)` : '—'],
-    ['Taux de réussite minimal pour être rentable', Number.isFinite(rr) ? `${num(100 / (1 + rr), 1)} %` : '—'],
-  ];
-  const warn = margin > cap ? '<p class="down">La marge requise dépasse le capital : réduisez le risque ou élargissez moins le stop.</p>' : '';
-  const fxNote = m.type === 'forex' && quote !== 'USD' ? `<p class="muted small">Notionnel et marge en ${quote} ; le montant risqué suppose que la devise du compte vaut la devise de cotation, convertissez sinon.</p>` : '';
-  $('tlOut').innerHTML = `<h2>Résultat</h2><dl class="kv">${lines.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>${warn}${fxNote}`;
-}
-
-// ---------------------------------------------------------------------------
-// Assistant
-
-function renderChat() {
-  $('asLog').innerHTML = state.chat.map((m) => `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('')
-    || '<p class="muted">Posez une question sur le marché sélectionné.</p>';
-  $('asLog').scrollTop = $('asLog').scrollHeight;
-}
-
-async function sendChat(text) {
-  const id = $('asMarket').value;
-  state.chat.push({ role: 'user', content: text });
-  renderChat();
-  const pending = document.createElement('div');
-  pending.className = 'msg assistant muted';
-  pending.textContent = 'Réflexion…';
-  $('asLog').appendChild(pending);
-  try {
-    // contexte : analyse du marché choisi sur toutes les unités de temps
-    const mtf = {};
-    await Promise.all(TIMEFRAMES.map(async (t) => { try { mtf[t] = await analyzeMarket(id, t); } catch { mtf[t] = null; } }));
-    const main = mtf[$('asTf').value] || mtf['1h'] || Object.values(mtf).find(Boolean);
-    const ctx = aiContext({ id, tf: main.tf, data: main.data, res: main.res, mtf });
-    const { reply, warning } = await callAi({ mode: 'chat', context: ctx, messages: state.chat.slice(-20) });
-    state.chat.push({ role: 'assistant', content: warning ? `${reply}\n\n(${warning})` : reply });
-  } catch (e) {
-    state.chat.pop();
-    renderChat();
-    const err = document.createElement('div');
-    err.className = 'msg error';
-    err.textContent = e.message;
-    $('asLog').appendChild(err);
-    return;
-  }
-  renderChat();
-}
-
 // ---------------------------------------------------------------------------
 // Initialisation
 
 function init() {
   fillSelect($('dashTf'), tfOptions, '1h');
-  for (const el of ['anMarket', 'btMarket', 'alMarket', 'jrMarket', 'tlMarket', 'asMarket']) fillSelect($(el), marketOptions, 'BTCUSDT');
-  for (const el of ['anTf', 'scTf', 'sgTf', 'btTf', 'alTf']) fillSelect($(el), tfOptions, '1h');
-  $('btTf').value = '4h';
+  for (const el of ['anMarket', 'alMarket']) fillSelect($(el), marketOptions, 'BTCUSDT');
+  for (const el of ['anTf', 'sgTf', 'alTf']) fillSelect($(el), tfOptions, '1h');
 
   views.dashboard = () => { renderDashboard(); loadDashRobot(); };
   views.analysis = () => loadAnalysis();
-  views.scanner = () => runScanner();
   views.signals = () => { renderSignalHistory(); runSignals(); };
-  views.backtest = () => runBacktest();
   views.alerts = () => { save('alertUnread', 0); renderAlerts(); };
-  views.journal = () => { renderJournal(); refreshJournal(); };
-  views.tools = () => renderCalc();
-  views.assistant = () => renderChat();
   views.robot = () => loadRobot();
 
   $('dashTf').addEventListener('change', () => renderDashboard());
@@ -1001,15 +719,9 @@ function init() {
     toast(`Alerte « nouveau signal » créée sur ${market(state.current.id).label} ${state.current.tf}`);
   });
 
-  $('scRun').addEventListener('click', () => runScanner(true));
-  ['scType', 'scSide', 'scConf'].forEach((k) => $(k).addEventListener('input', renderScanner));
-  $('scTf').addEventListener('change', () => runScanner());
-
   $('sgRun').addEventListener('click', runSignals);
   $('sgCheck').addEventListener('click', checkSignalOutcomes);
   $('sgClear').addEventListener('click', () => { save('signals', []); renderSignalHistory(); });
-
-  $('btRun').addEventListener('click', runBacktest);
 
   $('alAdd').addEventListener('click', () => {
     const type = $('alType').value;
@@ -1031,52 +743,6 @@ function init() {
     toast(p === 'granted' ? 'Notifications activées' : 'Notifications refusées');
   });
 
-  $('jrRefresh').addEventListener('click', refreshJournal);
-  $('jrExport').addEventListener('click', exportJournal);
-  $('jrAdd').addEventListener('click', async () => {
-    const id = $('jrMarket').value;
-    let entry = +$('jrEntry').value;
-    const stop = +$('jrStop').value;
-    const tp = +$('jrTp').value;
-    const side = $('jrSide').value;
-    if (!entry) {
-      const d = await getCandles(id, '15m');
-      entry = d.candles[d.candles.length - 1].close;
-    }
-    const okSide = side === 'long' ? stop < entry && tp > entry : stop > entry && tp < entry;
-    if (!(stop > 0 && tp > 0) || !okSide) { toast('Stop et objectif incohérents avec le sens de la position.'); return; }
-    const j = store('journal', []);
-    j.unshift({ id: crypto.randomUUID(), market: id, side, entry, stop, tp, openedAt: Math.floor(Date.now() / 1000), note: $('jrNote').value, status: 'open' });
-    save('journal', j);
-    renderJournal();
-    toast('Position ouverte (paper trading)');
-  });
-
-  ['tlMarket', 'tlCapital', 'tlRisk', 'tlEntry', 'tlStop', 'tlTp', 'tlLev'].forEach((k) => $(k).addEventListener('input', renderCalc));
-  $('tlFill').addEventListener('click', async () => {
-    const id = $('tlMarket').value;
-    const { res } = await analyzeMarket(id, '1h');
-    if (!res.plan) { toast('Pas de signal actif en 1h sur ce marché.'); return; }
-    $('tlEntry').value = +res.plan.entry.toPrecision(6);
-    $('tlStop').value = +res.plan.stop.toPrecision(6);
-    $('tlTp').value = +res.plan.tp2.toPrecision(6);
-    renderCalc();
-  });
-
-  $('asForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const t = $('asInput').value.trim();
-    if (!t) return;
-    $('asInput').value = '';
-    sendChat(t);
-  });
-  $('asInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('asForm').requestSubmit(); }
-  });
-  $('asReset').addEventListener('click', () => { state.chat = []; renderChat(); });
-  $('asMarket').addEventListener('change', () => { state.chat = []; renderChat(); });
-  fillSelect($('asTf'), tfOptions, store('asTf', '1h'));
-  $('asTf').addEventListener('change', () => save('asTf', $('asTf').value));
   $('rbKey').value = store('robotKey', '');
   $('rbKeySave').addEventListener('click', () => { save('robotKey', $('rbKey').value.trim()); loadRobot(); });
   $('rbToggle').addEventListener('click', toggleRobot);
@@ -1095,9 +761,6 @@ function init() {
     finally { $('rbTg').disabled = false; }
   });
   $('rbRefresh').addEventListener('click', loadRobot);
-  $('rbtRun').addEventListener('click', () => runRobotBacktest().catch((e) => { $('rbtStatus').textContent = `Erreur : ${e.message}`; $('rbtRun').disabled = false; }));
-  $('asToken').value = store('token', '');
-  $('asToken').addEventListener('change', () => save('token', $('asToken').value));
 
   renderAlerts();
   setInterval(checkAlerts, 60e3);
@@ -1259,82 +922,6 @@ async function toggle5520() {
     $('rbS5520State').className = 'robot-state error';
     $('rbS5520State').textContent = `⚠ ${e.message}`;
   }
-}
-
-// --- Backtest du robot (règles exactes, 21 marchés, 1h) ---
-async function historyFor(m, days) {
-  try {
-    const r = await fetch(`/api/history?symbol=${m.id}&days=${days}`);
-    const j = await r.json();
-    if (r.ok && j.candles?.length > 300) return { candles: j.candles, source: j.source };
-    throw new Error(j.error || `HTTP ${r.status}`);
-  } catch (e) {
-    if (m.type !== 'crypto') throw e;
-    // secours : Binance directement depuis le navigateur
-    const out = []; let end = Date.now();
-    while (out.length < days * 24) {
-      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${m.id}&interval=1h&limit=1000&endTime=${end}`);
-      if (!r.ok) throw new Error(`Binance ${r.status}`);
-      const rows = await r.json(); if (!rows.length) break;
-      out.unshift(...rows.map((k) => ({ time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] })));
-      end = rows[0][0] - 1; if (rows.length < 1000) break;
-    }
-    return { candles: out.filter((c) => c.time * 1000 + 3600e3 <= Date.now()), source: 'Binance (navigateur)' };
-  }
-}
-
-let rbtChart = null; let rbtSeries = null;
-async function runRobotBacktest() {
-  const days = +$('rbtDays').value; const riskPct = +$('rbtRisk').value || 0.5; const maxOpen = Math.max(1, +$('rbtMax').value || 3);
-  const btn = $('rbtRun'); btn.disabled = true;
-  const from = Math.floor(Date.now() / 1000) - days * 86400;
-  const loadDays = Math.min(days + 30, 729); // 30 jours de plus pour amorcer les indicateurs
-  let all = []; const missing = []; let done = 0; let firstTime = Infinity;
-  const queue = [...MARKETS];
-  const worker = async () => {
-    while (queue.length) {
-      const m = queue.shift();
-      try {
-        const { candles } = await historyFor(m, loadDays);
-        firstTime = Math.min(firstTime, Math.max(from, candles[210]?.time ?? from));
-        await new Promise((r) => setTimeout(r, 0));
-        all = all.concat(robotCandidates(candles, { market: m.label, costPct: defaultCostPct(m), from }));
-      } catch (e) { missing.push(`${m.label} (${e.message})`); }
-      $('rbtStatus').textContent = `Analyse… ${++done} / ${MARKETS.length} marchés`;
-    }
-  };
-  await Promise.all([worker(), worker(), worker()]);
-  const pf = robotPortfolio(all, { riskPct, maxOpen });
-  const st = robotStats(pf, { from: Number.isFinite(firstTime) ? firstTime : from, to: Date.now() / 1000 });
-  btn.disabled = false;
-  $('rbtStatus').innerHTML = `${MARKETS.length - missing.length} marchés analysés sur ${days} jours · risque ${num(riskPct, 1)} % · ${maxOpen} marchés max`
-    + (missing.length ? `<br><span class="down">Sans données : ${esc(missing.join(', '))}</span>` : '');
-  const sign = (v, d = 1, u = '') => `${v >= 0 ? '+' : ''}${num(v, d)}${u}`;
-  $('rbtKpis').innerHTML = [
-    kpi('Trades', st.trades),
-    kpi('Taux de réussite', `${num(st.winRate, 0)} %`),
-    kpi('Rendement', sign(st.returnPct, 1, ' %'), st.returnPct >= 0 ? 'up' : 'down'),
-    kpi('Drawdown max.', `−${num(st.maxDD, 1)} %`, 'down'),
-    kpi('Espérance / trade', sign(st.avgR, 2, ' R'), st.avgR >= 0 ? 'up' : 'down'),
-    kpi('Profit factor', Number.isFinite(st.profitFactor) ? num(st.profitFactor, 2) : '∞'),
-    kpi('TP1 / TP2 atteints', `${num(st.tp1Rate, 0)} % / ${num(st.tp2Rate, 0)} %`),
-    kpi('Pertes d\'affilée max.', st.maxLossStreak),
-    kpi('Trades / mois', st.perMonth ? num(st.perMonth, 1) : '—'),
-    kpi('Signaux ignorés', `${st.skippedBusy + st.skippedFull}`),
-  ].join('');
-  $('rbtChartCard').hidden = !pf.curve.length;
-  if (pf.curve.length) {
-    if (!rbtChart) {
-      rbtChart = LC.createChart($('rbtChart'), { ...chartOpts, autoSize: true });
-      rbtSeries = rbtChart.addAreaSeries({ lineColor: '#4f8cff', topColor: 'rgba(79,140,255,.25)', bottomColor: 'rgba(79,140,255,0)', lineWidth: 2, priceFormat: { type: 'price', precision: 1, minMove: 0.1 } });
-      rbtSeries.createPriceLine({ price: 100, color: '#474747', lineWidth: 1, lineStyle: 0, axisLabelVisible: false });
-    }
-    const pts = new Map(); pf.curve.forEach((p) => pts.set(p.time, p.value));
-    rbtSeries.setData([...pts].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value })));
-    rbtChart.timeScale().fitContent();
-  }
-  $('rbtMarkets').innerHTML = st.byMarket.length ? `<thead><tr><th>Marché</th><th class="num">Trades</th><th class="num">Réussite</th><th class="num">Résultat (R)</th></tr></thead><tbody>${st.byMarket.map((m) => `<tr><td>${esc(m.market)}</td><td class="num">${m.n}</td><td class="num">${num((m.wins / m.n) * 100, 0)} %</td><td class="num ${m.R >= 0 ? 'up' : 'down'}">${sign(m.R, 1)}</td></tr>`).join('')}</tbody>` : '';
-  $('rbtTrades').innerHTML = pf.trades.length ? `<thead><tr><th>Entrée</th><th>Marché</th><th>Signal</th><th>TP1</th><th>TP2</th><th class="num">Résultat (R)</th><th class="num">Capital</th></tr></thead><tbody>${[...pf.trades].reverse().slice(0, 200).map((t) => `<tr><td>${dt(t.entryTime)}</td><td>${esc(t.market)}</td><td>${pill(t.side === 'Achat fort' ? 'BUY' : 'SELL', t.side)}</td><td>${t.tp1Hit ? '✓' : '—'}</td><td>${t.tp2Hit ? '✓' : '—'}</td><td class="num ${t.R >= 0 ? 'up' : 'down'}">${sign(t.R, 2)}</td><td class="num">${num(t.equityAfter, 1)}</td></tr>`).join('')}</tbody>` : '';
 }
 
 // Textes d'attente (« Chargement… », « Analyse… ») : reflet animé tant qu'ils se terminent par « … ».

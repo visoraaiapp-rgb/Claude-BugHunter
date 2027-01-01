@@ -12,9 +12,6 @@
     "api/robot.js": {
       "maxDuration": 30
     },
-    "api/history.js": {
-      "maxDuration": 30
-    },
     "api/trade.js": {
       "maxDuration": 30
     }

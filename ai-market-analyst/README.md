@@ -15,13 +15,8 @@ pour 21 marchés, et un **analyste IA** relit cette analyse pour rendre un verdi
 | **Tableau de bord** | Carte de chaleur du sentiment (score de −100 à +100) des 10 cryptos et 11 paires forex/or, nombre de signaux d'achat/vente, sentiment moyen crypto et forex, meilleures opportunités, plus fortes variations sur 24 h. |
 | **Analyse** | Graphique en chandeliers (EMA 20/50/200, Bollinger, RSI, supports/résistances, stop et objectifs tracés, flèches des signaux passés), verdict et jauge, confiance, régime de marché, plan de trade, synthèse multi-unités de temps (1m, 15m, 1h, 4h, 1d), raisons du signal, résumé technique par famille d'indicateurs, niveaux clés, figures de chandeliers. |
 | **Avis de l'IA** | L'IA reçoit l'analyse de toutes les unités de temps et rend un verdict structuré : ACHAT / VENTE / ATTENDRE, conviction, scénarios haussier et baissier, plan, niveaux clés, conditions d'invalidation, risques. |
-| **Scanner** | Tous les marchés sur une unité de temps, triables et filtrables (type, sens, confiance minimale). |
 | **Signaux** | Cartes de signaux prêts à l'emploi (entrée, stop, TP1, TP2, R:R) et **historique** des signaux avec leur issue réelle (TP1/TP2 atteint, stop touché, expiré). |
-| **Backtest** | Rejoue exactement les signaux que l'application aurait affichés à chaque bougie, sans regard vers le futur : taux de réussite, résultat en R, espérance, profit factor, drawdown, comparaison à l'achat-conservation, courbe et liste des trades. |
 | **Alertes** | Prix au-dessus / en dessous, RSI, nouveau signal IA, ou **stratégie 55/20 journalière** (or, achat uniquement : entrée sur clôture au-dessus du plus haut 55 jours, sortie sur clôture sous le plus bas 20 jours, état « investi / hors marché » affiché) ; vérifiées chaque minute, notification du navigateur. |
-| **Journal** | Paper trading en un clic depuis un signal, ou position manuelle ; suivi du latent, clôture automatique au stop ou à l'objectif, statistiques, export CSV. |
-| **Calculateur** | Taille de position selon le capital et le risque (unités, lots forex, pips), notionnel, marge selon le levier, R:R, taux de réussite minimal. |
-| **Assistant IA** | Conversation avec l'IA sur le marché choisi, avec l'analyse technique en contexte. |
 
 ## Comment le moteur décide
 
@@ -54,7 +49,7 @@ le backtest mesure donc exactement ce que l'application aurait affiché.
 - Si aucune source ne répond, une **série simulée** est utilisée. Elle est toujours signalée par une pastille « Démo »,
   et elle n'est jamais archivée dans l'historique des signaux ni utilisée pour déclencher une alerte.
 
-Aucune clé n'est nécessaire pour les données. Alertes, journal et historique restent dans le `localStorage` du navigateur.
+Aucune clé n'est nécessaire pour les données. Alertes et historique des signaux restent dans le `localStorage` du navigateur.
 
 ## Choisir l'IA (gratuite par défaut)
 
@@ -93,8 +88,6 @@ La fonction `api/ai.js` choisit le fournisseur selon les variables d'environneme
 1. Importer le dépôt dans Vercel avec `ai-market-analyst` comme dossier racine du projet.
 2. Facultatif : ajouter une clé d'IA gratuite (`GROQ_API_KEY` ou `GEMINI_API_KEY`, voir ci-dessus). Sans clé,
    l'analyste local fonctionne déjà.
-3. Facultatif : `APP_TOKEN` pour exiger un jeton d'accès (à saisir dans Assistant IA › Réglages), afin que des
-   inconnus n'épuisent pas votre quota d'API.
 
 ### En local
 
@@ -182,14 +175,6 @@ et avis de l'IA s'il a été demandé), `api/trade.js` passe le plan affiché su
 deux positions de demi-taille, stop et objectifs aux niveaux du plan, taille pour risquer `RISK_PERCENT` % du solde.
 Même clé que l'onglet Robot (`CRON_SECRET`). Refus si `AUTOTRADE_ENABLED` n'est pas `true` (simulation), si une
 position est déjà ouverte sur ce marché, si le marché est fermé ou si le prix a déjà dépassé le stop ou l'objectif 1.
-La position est aussi notée dans le Journal.
-
-### Backtest du robot
-
-Onglet **Robot > Backtest du robot** : rejoue exactement les règles du robot sur 1 an à 2 ans d'historique 1h
-des 21 marchés (`api/history.js` : Binance pour la crypto, Yahoo Finance pour le forex et l'or). Taux de réussite,
-rendement, drawdown, profit factor, TP1 / TP2 atteints, résultat par marché, courbe du capital. Spread déduit ;
-frais overnight et glissement non simulés. Un résultat passé ne garantit rien.
 
 Ordre conseillé : démo en simulation, démo avec `AUTOTRADE_ENABLED=true` pendant quelques jours, puis
 `CAPITAL_ENV=live`.
@@ -197,7 +182,7 @@ Ordre conseillé : démo en simulation, démo avec `AUTOTRADE_ENABLED=true` pend
 ## Structure
 
 ```
-index.html            interface (9 onglets)
+index.html            interface (5 onglets)
 css/style.css         thème sombre
 js/data.js            marchés, sources de données, série de démonstration
 js/indicators.js      SMA, EMA, RSI, MACD, Bollinger, ATR, stochastique, ADX, CCI, Williams %R, ROC
@@ -206,12 +191,10 @@ js/outcome.js         issue d'un signal ou d'une position (stop / objectifs)
 js/localAnalyst.js    analyste local gratuit (avis et réponses sans IA générative)
 js/strategy5520.js    stratégie de cassure 55/20 journalière (achat seul) pour l'alerte
 api/trade.js          ordre manuel « Suivre le plan analyste IA » sur Capital.com
-js/app.js             interface : tableau de bord, analyse, scanner, signaux, backtest, alertes, journal, calculateur, assistant
+js/app.js             interface : tableau de bord, analyse, signaux, alertes, robot
 api/forex.js          relais forex (Yahoo Finance ; or en temps réel via Capital.com)
 api/ai.js             analyste IA : Groq, Gemini, OpenRouter, compatible OpenAI, Claude, ou local
 api/autotrade.js      trading automatique Capital.com (signaux forts uniquement)
-api/history.js        historique 1h long (1 à 2 ans) pour le backtest du robot
-js/robotBacktest.js   backtest aux règles exactes du robot (signaux forts, TP1 / TP2, portefeuille)
 api/robot.js          bouton marche / arrêt du robot, état du compte et positions
 js/autotrade.js       logique du robot : signal neuf, taille selon le risque, ordres TP1 / TP2
 icons/, manifest.webmanifest  logo, icônes et installation sur l'écran d'accueil
