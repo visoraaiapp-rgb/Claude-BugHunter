@@ -188,10 +188,10 @@ async function renderDashboard(force = false) {
 // Analyse détaillée + graphique
 
 const chartOpts = {
-  layout: { background: { color: '#191919' }, textColor: '#9c9c9c' },
-  grid: { vertLines: { color: '#262626' }, horzLines: { color: '#262626' } },
-  rightPriceScale: { borderColor: '#474747' },
-  timeScale: { borderColor: '#474747', timeVisible: true },
+  layout: { background: { color: 'rgba(0,0,0,0)' }, textColor: '#8a9bc2' },
+  grid: { vertLines: { color: 'rgba(120,150,220,0.08)' }, horzLines: { color: 'rgba(120,150,220,0.08)' } },
+  rightPriceScale: { borderColor: '#34405e' },
+  timeScale: { borderColor: '#34405e', timeVisible: true },
   crosshair: { mode: 0 },
 };
 let chart;
@@ -213,7 +213,7 @@ function ensureCharts() {
   ser.bbU = bbLine();
   ser.bbL = bbLine();
   rsiChart = LC.createChart($('chartRsi'), { ...chartOpts, autoSize: true, timeScale: { ...chartOpts.timeScale, visible: false } });
-  ser.rsi = rsiChart.addLineSeries({ color: '#4f8cff', lineWidth: 2, priceLineVisible: false, title: 'RSI 14' });
+  ser.rsi = rsiChart.addLineSeries({ color: '#22d3ee', lineWidth: 2, priceLineVisible: false, title: 'RSI 14' });
   ser.rsi.createPriceLine({ price: 70, color: '#474747', lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
   ser.rsi.createPriceLine({ price: 30, color: '#474747', lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
   chart.timeScale().subscribeVisibleLogicalRangeChange((r) => r && rsiChart.timeScale().setVisibleLogicalRange(r));
@@ -1337,7 +1337,16 @@ async function runRobotBacktest() {
   $('rbtTrades').innerHTML = pf.trades.length ? `<thead><tr><th>Entrée</th><th>Marché</th><th>Signal</th><th>TP1</th><th>TP2</th><th class="num">Résultat (R)</th><th class="num">Capital</th></tr></thead><tbody>${[...pf.trades].reverse().slice(0, 200).map((t) => `<tr><td>${dt(t.entryTime)}</td><td>${esc(t.market)}</td><td>${pill(t.side === 'Achat fort' ? 'BUY' : 'SELL', t.side)}</td><td>${t.tp1Hit ? '✓' : '—'}</td><td>${t.tp2Hit ? '✓' : '—'}</td><td class="num ${t.R >= 0 ? 'up' : 'down'}">${sign(t.R, 2)}</td><td class="num">${num(t.equityAfter, 1)}</td></tr>`).join('')}</tbody>` : '';
 }
 
+// Textes d'attente (« Chargement… », « Analyse… ») : reflet animé tant qu'ils se terminent par « … ».
+function watchLoading() {
+  const mark = (el) => el.classList.toggle('loading', /…\s*$/.test(el.textContent.trim()) && el.textContent.trim().length < 80);
+  const els = document.querySelectorAll('[id$="Status"], #rbCheckOut, #rbTgOut');
+  const mo = new MutationObserver((muts) => muts.forEach((m) => mark(m.target.nodeType === 1 ? m.target : m.target.parentElement)));
+  els.forEach((el) => { mark(el); mo.observe(el, { childList: true, characterData: true, subtree: true }); });
+}
+
 init();
+watchLoading();
 
 // exposé pour le débogage dans la console
 window.ama = { state, computeSeries };
