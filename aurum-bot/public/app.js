@@ -750,16 +750,53 @@ function renderSettings() {
     <div class="note">Les gains passés ou montrés dans des vidéos ne garantissent rien. Ce robot peut perdre de l'argent : teste d'abord en démo, avec de petits lots.</div>`;
 }
 
+// ---------------- animations ----------------
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let cascadeTimer;
+function animateView(el, dir = 'from-r') {
+  if (!el || calm.matches) return;
+  el.classList.toggle('from-r', false);
+  el.classList.toggle('from-l', false);
+  el.classList.toggle('cascade', false);
+  void el.offsetWidth; // relance l'animation
+  el.classList.add(dir, 'cascade');
+  clearTimeout(cascadeTimer);
+  // les cartes ne rejouent pas leur entrée à chaque rafraîchissement des données
+  cascadeTimer = setTimeout(() => { el.classList.toggle('cascade', false); el.classList.toggle(dir, false); }, 900);
+}
+document.addEventListener('pointerdown', (e) => {
+  if (calm.matches) return;
+  const b = e.target.closest('.btn, .seg button, .more, .go, .login button');
+  if (!b) return;
+  const r = b.getBoundingClientRect();
+  const d = Math.max(r.width, r.height) * 2;
+  const w = document.createElement('span');
+  w.className = 'ripple';
+  w.style.cssText = `width:${d}px;height:${d}px;left:${e.clientX - r.left - d / 2}px;top:${e.clientY - r.top - d / 2}px`;
+  if (getComputedStyle(b).position === 'static') b.style.position = 'relative';
+  b.style.overflow = 'hidden';
+  b.appendChild(w);
+  setTimeout(() => w.parentNode && w.parentNode.removeChild(w), 650);
+}, { passive: true });
+
 // ---------------- navigation ----------------
 const scrollPos = {};
 function go(v) {
   if (v === view) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   scrollPos[view] = window.scrollY;
+  const tabs = $$('#tabs button').map((b) => b.dataset.view);
+  const dir = tabs.indexOf(v) >= tabs.indexOf(view) ? 'from-r' : 'from-l';
   view = v;
-  $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  $$('#tabs button').forEach((b) => {
+    const on = b.dataset.view === v;
+    b.classList.toggle('on', on);
+    b.classList.toggle('pop', false);
+    if (on) { void b.offsetWidth; b.classList.add('pop'); }
+  });
   $$('.view').forEach((el) => { el.hidden = el.id !== `v-${v}`; });
   forceSettings = true;
   render();
+  animateView($(`#v-${v}`), dir);
   if (v === 'home') { chart.resize(); loadCandles(); }
   window.scrollTo(0, scrollPos[v] || 0);
 }
