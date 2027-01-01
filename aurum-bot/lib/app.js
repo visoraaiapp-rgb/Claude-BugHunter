@@ -29,6 +29,7 @@ export function createApp({ env = process.env, store }) {
   const attempts = new Map();
 
   const makeBot = (state) => new Bot({
+    env,
     broker: useCapital ? new CapitalBroker(env) : new SimBroker({ startBalance: +env.SIM_BALANCE || 10000 }),
     calendar: new Calendar(),
   }).importState(state);
@@ -172,9 +173,15 @@ export function createApp({ env = process.env, store }) {
   }
 
   /** Attend l'heure officielle d'une annonce puis envoie l'alerte (un cycle normal la rattrape sinon). */
-  async function newsAt(time) {
-    await sleep(Math.max(0, time - Date.now() + 500));
-    return locked((bot) => bot.newsAlerts(Date.now()), { wait: 4000 }).catch(() => ({}));
+  async function newsAt(time, until = Date.now() + TRAIL_UNTIL) {
+    // lectures à +1 s, +5 s, +10 s… jusqu'à ce que l'alerte parte (avec le chiffre réel si possible)
+    for (const d of [1000, 5000, 10000, 16000, 24000, 34000, 46000]) {
+      const at = time + d;
+      if (at > until) break;
+      await sleep(Math.max(0, at - Date.now()));
+      const r = await locked((bot) => bot.newsAlerts(Date.now()), { wait: 3000 }).catch(() => ({}));
+      if (r.out) break;
+    }
   }
 
   /** Stop suiveur toutes les 5 s jusqu'à `until`, sous verrou (un cycle normal passe toujours en premier). */

@@ -694,6 +694,7 @@ function renderCalendar() {
     <div class="card set">
       <div class="it"><label>Alertes instantanées<small>Notification à la minute officielle de publication de chaque annonce USD à FORT impact</small></label><label class="sw"><input type="checkbox" data-news="1" ${g.newsAlerts ? 'checked' : ''}><span></span></label></div>
       <div class="it"><label>Cet appareil<small>${devHint} ${c.devices ? `· ${c.devices} appareil(s) abonné(s)` : ''}</small></label></div>
+      <div class="it"><label>Chiffre réel dans l'alerte<small>Lu à la source officielle dès la publication : inflation CPI, PPI, emplois NFP, chômage, salaires, JOLTS (BLS) et taux de la Fed. ${c.src ? `Sources : BLS ${c.src.bls === 'ok' ? '✓' : '✗'}${c.src.key ? ' (clé)' : ''} · FRED ${c.src.fred === 'ok' ? '✓' : '✗'} · Fed ${c.src.fed === 'ok' ? '✓' : '✗'}` : 'Vérification des sources au prochain cycle.'}</small></label></div>
       ${canPush ? `<div class="pushbar">
         <button class="btn ${pushHere ? '' : 'glow'}" data-act="push-on">${pushHere ? 'Réactiver sur cet appareil' : 'Activer les notifications'}</button>
         <button class="btn" data-act="push-test" ${c.devices ? '' : 'disabled'}>Envoyer un test</button>

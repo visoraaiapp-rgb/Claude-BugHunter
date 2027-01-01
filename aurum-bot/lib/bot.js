@@ -9,6 +9,7 @@ import { GTREND, newGtrend, gtStep, held } from './goldtrend.js';
 import { newShadow, shadowStep } from './shadow.js';
 import { TRAIL, PIP, trailLevel } from './trail.js';
 import { vapidKeys, sendPush, cleanSub } from './push.js';
+import { fetchActual, specFor, versus, checkSources } from './actuals.js';
 // Garde-fous des signaux automatiques (modes Tendance et Tendance lente) :
 //  noSignalClose : aucun signal ne clôture un trade en cours (seuls les stops et le bouton Clôturer le font) ;
 //  sameDirOnly : une entrée est bloquée si au moins un trade du même marché est ouvert dans le sens inverse
@@ -29,7 +30,8 @@ export const TREND_EPICS = ['BTCUSD'];
 export const GT_EPICS = ['GOLD'];
 
 export class Bot {
-  constructor({ broker, calendar }) {
+  constructor({ broker, calendar, env = {} }) {
+    this.env = env;
     this.broker = broker;
     this.calendar = calendar;
     this.feed = [];
@@ -86,7 +88,7 @@ export class Bot {
     for (const k of ['account', 'hedgingMode', 'hedgingAt', 'status', 'lastError', 'lastTick', 'lastCron']) if (s[k] !== undefined) this[k] = s[k];
     this.broker.restore?.(s.broker);
     this.calendar.restore?.(s.calendar);
-    if (s.push) this.push = { keys: s.push.keys || null, subs: s.push.subs || [], sent: s.push.sent || [] };
+    if (s.push) this.push = { keys: s.push.keys || null, subs: s.push.subs || [], sent: s.push.sent || [], src: s.push.src || null, srcAt: s.push.srcAt || 0 };
     for (const t of Object.values(this.sym)) if (t.migrated) { delete t.migrated; this.log(t.epic, 'warn', 'Mode Smart Money supprimé : robot passé en Tendance lente et arrêté'); }
     if (this.broker.env === 'live' && !this.global.liveArmed) for (const t of Object.values(this.sym)) t.enabled = false;
     return this;
@@ -144,6 +146,11 @@ export class Bot {
     const now = Date.now();
     await this.calendar.refresh().catch(() => {});
     await this.newsAlerts(now).catch(() => {});
+    // sources des chiffres réels vérifiées toutes les 6 h quand les alertes sont actives
+    if (this.global.newsAlerts && !(now - (this.push.srcAt || 0) < 6 * 3600e3)) {
+      this.push.srcAt = now;
+      this.push.src = { ...(await checkSources({ env: this.env, fetchImpl: this.fetchImpl }).catch((e) => ({ error: e.message }))), at: now };
+    }
     if (now - this.hedgingAt > 10 * 60e3) {
       const before = this.hedgingMode;
       this.hedgingMode = await this.broker.hedging().catch(() => this.hedgingMode);
@@ -617,7 +624,7 @@ export class Bot {
     if (patch.newsAlerts !== undefined) {
       this.global.newsAlerts = patch.newsAlerts === true;
       // les annonces déjà publiées ne sont pas signalées d'un coup à l'activation
-      if (this.global.newsAlerts) for (const e of this.calendar.justReleased?.(Date.now()) || []) this.markSent(e);
+      if (this.global.newsAlerts) for (const e of this.calendar.justReleased?.(Date.now(), 30 * 60e3) || []) { this.markSent(e); this.markSent(e, '|act'); }
       this.log(null, 'info', this.global.newsAlerts ? 'Alertes des annonces majeures activées' : 'Alertes des annonces majeures désactivées');
     }
   }
@@ -639,8 +646,8 @@ export class Bot {
     this.push.subs = this.push.subs.filter((x) => x.endpoint !== endpoint);
   }
 
-  markSent(e) {
-    const k = `${e.time}|${e.title}`;
+  markSent(e, suffix = '') {
+    const k = `${e.time}|${e.title}${suffix}`;
     if (!this.push.sent.includes(k)) this.push.sent.push(k);
     this.push.sent = this.push.sent.filter((x) => +x.split('|')[0] > Date.now() - 48 * 3600e3).slice(-200);
   }
@@ -653,19 +660,50 @@ export class Bot {
     return r;
   }
 
-  /** Alerte pour chaque annonce à fort impact qui vient d'être publiée (une seule fois par annonce). */
+  /** Chiffre réel lu à la source officielle (BLS, Fed) dans les 30 min qui suivent la publication. */
+  async fillActual(e, now = Date.now()) {
+    if (e.act || !specFor(e.title) || now < e.time || now - e.time > 30 * 60e3) return;
+    if (e.actTry && now - e.actTry < 4000) return; // au plus une lecture toutes les 4 s
+    e.actTry = now;
+    try {
+      const a = await fetchActual(e, { env: this.env, fetchImpl: this.fetchImpl });
+      if (a) { e.act = a; delete e.actErr; }
+    } catch (err) {
+      e.actErr = err.message;
+    }
+  }
+
+  /**
+   * Alerte pour chaque annonce à fort impact publiée (une seule fois par annonce). Si la source officielle
+   * donne le chiffre, l'alerte l'attend jusqu'à 2 min ; sinon elle part sans, et le chiffre suit dans une
+   * seconde alerte dès qu'il est lu (jusqu'à 30 min après).
+   */
   async newsAlerts(now = Date.now()) {
     if (!this.global.newsAlerts) return 0;
     let n = 0;
-    for (const e of this.calendar.justReleased?.(now) || []) {
+    for (const e of this.calendar.justReleased?.(now, 30 * 60e3) || []) {
       const k = `${e.time}|${e.title}`;
-      if (this.push.sent.includes(k)) continue;
-      this.markSent(e);
-      const title = `📢 ${evName(e.title)} · publié`;
-      const body = [`Annonce USD à FORT impact publiée à ${hm(e.time)}`, e.act ? `réel ${e.act}` : '', e.fcst ? `prévu ${e.fcst}` : '', e.prev ? `précédent ${e.prev}` : ''].filter(Boolean).join(' · ');
-      this.log(null, 'news', `${title} — ${body}`);
-      await this.notify({ title, body: `${body}. Forte volatilité possible sur l'or et le bitcoin.`, tag: k, url: './#calendar' });
-      n++;
+      const mapped = !!specFor(e.title);
+      await this.fillActual(e, now);
+      const sent = this.push.sent.includes(k);
+      if (!sent) {
+        if (now - e.time > 10 * 60e3) continue;
+        if (mapped && !e.act && now - e.time < 120e3) continue; // le chiffre arrive en général en quelques secondes
+        this.markSent(e);
+        if (e.act) this.markSent(e, '|act');
+        const title = `📢 ${evName(e.title)} : ${e.act || 'publié'}`;
+        const body = [e.act ? versus(e.act, e.fcst) : (mapped ? 'chiffre pas encore lu à la source officielle' : ''), e.fcst ? `prévu ${e.fcst}` : '', e.prev ? `précédent ${e.prev}` : '', `publié à ${hm(e.time)}`].filter(Boolean).join(' · ');
+        this.log(null, 'news', `${title} — ${body}`);
+        await this.notify({ title, body: `${body}. Forte volatilité possible sur l'or et le bitcoin.`, tag: k, url: './#calendar' });
+        n++;
+      } else if (mapped && e.act && !this.push.sent.includes(`${k}|act`)) {
+        this.markSent(e, '|act');
+        const title = `📊 ${evName(e.title)} : ${e.act}`;
+        const body = [versus(e.act, e.fcst), e.fcst ? `prévu ${e.fcst}` : '', e.prev ? `précédent ${e.prev}` : ''].filter(Boolean).join(' · ');
+        this.log(null, 'news', `${title} — ${body}`);
+        await this.notify({ title, body, tag: k, url: './#calendar' });
+        n++;
+      }
     }
     return n;
   }
@@ -753,7 +791,7 @@ export class Bot {
       orders: this.orders,
       history: this.history.slice(-50).reverse(),
       preds: this.preds.slice(-300),
-      calendar: { events: this.calendar.upcoming(now), all: this.calendar.recent?.(now) || [], next: this.calendar.nextHigh(now), block, error: this.calendar.error, devices: this.push.subs.length },
+      calendar: { events: this.calendar.upcoming(now), all: this.calendar.recent?.(now) || [], next: this.calendar.nextHigh(now), block, error: this.calendar.error, devices: this.push.subs.length, src: this.push.src || null },
       symbols: Object.fromEntries(Object.values(this.sym).map((s) => {
         const ids = new Set(s.basket.layers.map((l) => l.dealId));
         const floating = this.positions.filter((p) => ids.has(p.dealId)).reduce((x, p) => x + p.upl, 0);

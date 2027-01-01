@@ -26,7 +26,11 @@ export class Calendar {
   /** Fusionne une nouvelle liste : les annonces connues sont mises à jour, l'archive des 48 h est gardée. */
   merge(list, now = Date.now()) {
     const m = new Map(this.events.map((e) => [key(e), e]));
-    for (const e of list) m.set(key(e), { ...m.get(key(e)), ...e });
+    for (const e of list) {
+      const old = m.get(key(e));
+      // la source n'a pas le chiffre réel : celui lu à la source officielle est gardé
+      m.set(key(e), { ...old, ...e, act: e.act || old?.act || '' });
+    }
     this.events = [...m.values()].sort((a, b) => a.time - b.time);
     this.prune(now);
   }

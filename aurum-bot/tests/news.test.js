@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { vapidKeys, vapidAuth, encrypt, sendPush, cleanSub } from '../lib/push.js';
 import { Calendar, KEEP_MS } from '../lib/calendar.js';
 import { Bot } from '../lib/bot.js';
+import { fetchActual, expectedPeriod, versus } from '../lib/actuals.js';
 import { SimBroker } from '../lib/sim.js';
 
 const hmac = (k, d) => crypto.createHmac('sha256', k).update(d).digest();
@@ -80,31 +81,88 @@ function bot() {
   return b;
 }
 
-test('alerte : une seule notification par annonce à fort impact, à sa publication, si activée', async () => {
+/** Réponse BLS simulée : séries mensuelles, la plus récente = `last` (AAAA-MM). */
+function blsFake(values, last) {
+  return async (url, o) => {
+    assert.match(url, /api\.bls\.gov\/publicAPI\/v1/);
+    const ids = JSON.parse(o.body).seriesid;
+    const [y, m] = last.split('-').map(Number);
+    const series = ids.map((id) => ({ seriesID: id, data: values[id].map((v, i) => { const d = new Date(Date.UTC(y, m - 1 - i, 1)); return { year: String(d.getUTCFullYear()), period: `M${String(d.getUTCMonth() + 1).padStart(2, '0')}`, value: String(v) }; }) }));
+    return { ok: true, json: async () => ({ status: 'REQUEST_SUCCEEDED', Results: { series } }) };
+  };
+}
+
+test('chiffre réel : calculé depuis les séries officielles BLS, seulement une fois publié', async () => {
+  const t = Date.UTC(2027, 0, 8, 13, 30); // NFP de décembre, publié en janvier
+  const nfp = { title: 'Non-Farm Employment Change', time: t };
+  const vals = { CES0000000001: [159950, 159775, 159700] };
+  assert.equal(await fetchActual(nfp, { fetchImpl: blsFake(vals, '2026-11') }), null, 'novembre encore en tête : pas publié');
+  assert.equal(await fetchActual(nfp, { fetchImpl: blsFake(vals, '2026-12') }), '175K');
+  const cpi = { title: 'CPI m/m', time: Date.UTC(2027, 0, 13, 13, 30) };
+  assert.equal(await fetchActual(cpi, { fetchImpl: blsFake({ CUSR0000SA0: [325.1, 324.0] }, '2026-12') }), '0.3%');
+  const yy = Array.from({ length: 13 }, (_, i) => (i === 0 ? 103 : i === 12 ? 100 : 101));
+  assert.equal(await fetchActual({ title: 'CPI y/y', time: cpi.time }, { fetchImpl: blsFake({ CUUR0000SA0: yy }, '2026-12') }), '3.0%');
+  assert.equal(await fetchActual({ title: 'Unemployment Rate', time: t }, { fetchImpl: blsFake({ LNS14000000: [4.3, 4.2] }, '2026-12') }), '4.3%');
+  assert.equal(await fetchActual({ title: 'JOLTS Job Openings', time: Date.UTC(2027, 1, 3, 15) }, { fetchImpl: blsFake({ JTS000000000000000JOL: [7441, 7300] }, '2026-12') }), '7.44M');
+  assert.equal(await fetchActual({ title: 'ISM Services PMI', time: t }), null, 'pas de source officielle gratuite');
+  assert.equal(expectedPeriod(Date.UTC(2027, 0, 8), 1), '2026M12');
+  // Fed : borne haute de la fourchette du communiqué
+  const fed = async (url) => (url.endsWith('.xml')
+    ? { ok: true, text: async () => `<rss><item><title>Federal Reserve issues FOMC statement</title><link>https://www.federalreserve.gov/newsevents/pressreleases/monetary20270127a.htm</link><pubDate>Wed, 27 Jan 2027 19:00:00 GMT</pubDate></item></rss>` }
+    : { ok: true, text: async () => '<p>the Committee decided to lower the target range for the federal funds rate to 3-1/4 to 3-1/2 percent.</p>' });
+  assert.equal(await fetchActual({ title: 'Federal Funds Rate', time: Date.UTC(2027, 0, 27, 19) }, { fetchImpl: fed }), '3.50%');
+  assert.equal(versus('175K', '150K'), 'plus haut que prévu');
+  assert.equal(versus('0.2%', '0.3%'), 'plus bas que prévu');
+  assert.equal(versus('4.3%', '4.3%'), 'conforme aux prévisions');
+});
+
+test('alerte : chiffre réel attendu jusqu\'à 2 min, une seule alerte, puis relance si le chiffre arrive après', async () => {
   const b = bot();
-  const t = Date.now() - 20e3;
+  const now = Date.UTC(2027, 0, 8, 13, 30, 20);
+  const t = Date.UTC(2027, 0, 8, 13, 30);
+  let published = false;
+  b.fetchImpl = async (url, o) => blsFake({ CES0000000001: [159950, 159775] }, published ? '2026-12' : '2026-11')(url, o);
   b.calendar.events = [
-    { title: 'Non-Farm Employment Change', time: t, impact: 'high', prev: '150K', fcst: '180K', act: '' },
+    { title: 'Non-Farm Employment Change', time: t, impact: 'high', prev: '150K', fcst: '160K', act: '' },
+    { title: 'FOMC Meeting Minutes', time: t, impact: 'high', prev: '', fcst: '', act: '' },
     { title: 'Medium thing', time: t, impact: 'medium', prev: '', fcst: '', act: '' },
-    { title: 'CPI m/m', time: Date.now() + 30e3, impact: 'high', prev: '', fcst: '', act: '' },
   ];
-  assert.equal(await b.newsAlerts(), 0, 'désactivées par défaut');
+  assert.equal(await b.newsAlerts(now), 0, 'désactivées par défaut');
   b.global.newsAlerts = true;
-  assert.equal(await b.newsAlerts(), 1);
-  assert.equal(await b.newsAlerts(), 0, 'pas deux fois');
-  assert.match(b.sent[0].title, /Emplois non agricoles \(NFP\) · publié/);
-  assert.match(b.sent[0].body, /prévu 180K · précédent 150K/);
-  assert.ok(b.feed.some((e) => e.kind === 'news'));
-  assert.equal(b.calendar.dueWithin(Date.now(), 55e3).title, 'CPI m/m');
-  // activation : les annonces déjà publiées ne sont pas envoyées d'un coup
+  assert.equal(await b.newsAlerts(now), 1, 'compte rendu (sans chiffre) envoyé, NFP attend son chiffre');
+  assert.match(b.sent[0].title, /Compte rendu de la Fed \(FOMC\) : publié/);
+  published = true;
+  assert.equal(await b.newsAlerts(now + 5000), 1);
+  assert.equal(b.sent[1].title, '📢 Emplois non agricoles (NFP) : 175K');
+  assert.match(b.sent[1].body, /^plus haut que prévu · prévu 160K · précédent 150K · publié à/);
+  assert.equal(b.calendar.events[0].act, '175K');
+  assert.equal(await b.newsAlerts(now + 9000), 0, 'pas deux fois');
+  // chiffre introuvable pendant 2 min : alerte sans chiffre, puis relance avec le chiffre
   const c = bot();
-  c.calendar.events = [{ title: 'FOMC Statement', time: Date.now() - 60e3, impact: 'high' }];
-  c.setGlobal({ newsAlerts: true });
-  assert.equal(await c.newsAlerts(), 0);
+  c.global.newsAlerts = true;
+  c.fetchImpl = async (url, o) => blsFake({ LNS14000000: [4.4, 4.3] }, published ? '2026-12' : '2026-11')(url, o);
+  published = false;
+  c.calendar.events = [{ title: 'Unemployment Rate', time: t, impact: 'high', prev: '4.3%', fcst: '4.3%', act: '' }];
+  assert.equal(await c.newsAlerts(t + 60e3), 0);
+  assert.equal(await c.newsAlerts(t + 125e3), 1);
+  assert.match(c.sent[0].title, /Taux de chômage : publié/);
+  published = true;
+  assert.equal(await c.newsAlerts(t + 200e3), 1);
+  assert.equal(c.sent[1].title, '📊 Taux de chômage : 4.4%');
+  assert.match(c.sent[1].body, /plus haut que prévu/);
+  // calendrier : le chiffre lu est gardé quand la source (sans chiffre) est relue
+  c.calendar.merge([{ title: 'Unemployment Rate', time: t, impact: 'high', prev: '4.3%', fcst: '4.3%', act: '' }], t + 300e3);
+  assert.equal(c.calendar.events[0].act, '4.4%');
+  assert.equal(c.calendar.dueWithin(t - 30e3, 55e3).title, 'Unemployment Rate');
+  // activation : les annonces déjà publiées ne sont pas envoyées d'un coup
+  const d = bot();
+  d.calendar.events = [{ title: 'FOMC Statement', time: Date.now() - 60e3, impact: 'high' }];
+  d.setGlobal({ newsAlerts: true });
+  assert.equal(await d.newsAlerts(), 0);
   // les clés VAPID restent dans l'état, jamais dans l'instantané de l'interface
-  c.pushKeys();
-  assert.ok(c.exportState().push.keys.privateKey);
-  assert.ok(!JSON.stringify(c.snapshot()).includes(c.push.keys.privateKey));
+  d.pushKeys();
+  assert.ok(d.exportState().push.keys.privateKey);
+  assert.ok(!JSON.stringify(d.snapshot()).includes(d.push.keys.privateKey));
 });
 
 test('clôture groupée : gains seulement ou tout, filtre robot / externes', async () => {
