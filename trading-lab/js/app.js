@@ -2,7 +2,7 @@ import { hlState, hlFills, isAddress, short, sendTelegram } from './smartmoney.j
 import { simulateCopy, DEFAULT_COSTS } from './copysim.js';
 
 /** Affichée en bas de page : permet de vérifier que la dernière version est chargée. */
-const APP_VERSION = '2027-01-04c · seules les positions du pilote sont gérées';
+const APP_VERSION = '2027-01-05 · nouveau logo TRADING LAB';
 
 // ================================================================= utilitaires
 
