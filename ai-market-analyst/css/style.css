@@ -34,7 +34,7 @@ h3 { font-size: 13px; margin: 16px 0 6px; color: var(--ink-2); text-transform: u
 
 .topbar { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: rgba(5, 7, 15, .78); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10; flex-wrap: wrap; }
 .brand { font-family: "Orbitron", "Inter", sans-serif; letter-spacing: .06em; font-weight: 800; font-size: 15px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
-.logo { width: 26px; height: 26px; display: block; flex: none; }
+.logo { width: 30px; height: 30px; display: block; flex: none; }
 .tabs { display: flex; gap: 2px; overflow-x: auto; }
 .tabs button { background: none; border: 1px solid transparent; color: var(--ink-2); padding: 8px 12px; border-radius: 999px; cursor: pointer; font: inherit; white-space: nowrap; }
 .tabs button:hover { background: var(--surface-2); color: var(--ink); }
@@ -279,3 +279,7 @@ footer { background: rgba(5, 7, 15, .6); backdrop-filter: blur(10px); -webkit-ba
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Logo MARKET ANALYST IA */
+.brand .ia { background: linear-gradient(90deg, #22d3ee, #a855f7); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 6px rgba(168, 85, 247, .45)); }
+.logo { border-radius: 8px; }
