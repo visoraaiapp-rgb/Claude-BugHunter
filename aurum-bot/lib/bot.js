@@ -739,29 +739,37 @@ export class Bot {
    * Lit d'abord les positions à jour chez le courtier (gain réel du moment), puis clôture une par une
    * dans la limite de `budgetMs` ; `left` indique ce qu'il reste à clôturer (l'app relance).
    */
-  async closeBulk({ which = 'win', scope = 'all', budgetMs = 20000 } = {}) {
+  async closeBulk({ which = 'win', scope = 'all' } = {}) {
     if (!['win', 'all'].includes(which)) throw new Error('Choix de clôture inconnu');
     if (!['all', 'bot', 'ext'].includes(scope)) throw new Error('Filtre inconnu');
     const t0 = Date.now();
     this.positions = await this.broker.positions();
     const mine = this.robotIds();
     const pick = this.positions.filter((p) => (scope === 'all' || (scope === 'bot') === mine.has(p.dealId)) && (which === 'all' || p.upl > 0));
-    let closed = 0; let pnl = 0; const errors = [];
-    for (const p of pick) {
-      if (Date.now() - t0 > budgetMs) break;
-      try {
-        await this.broker.close(p.dealId);
-        this.positions = this.positions.filter((x) => x.dealId !== p.dealId);
-        closed++; pnl += p.upl;
-      } catch (e) {
-        errors.push(`${p.dealId} : ${e.message}`);
-      }
+    const fire = async (ps) => (this.broker.closeMany
+      ? this.broker.closeMany(ps.map((p) => p.dealId))
+      : Promise.all(ps.map((p) => this.broker.close(p.dealId).then(() => ({ id: p.dealId, ok: true }), (e) => ({ id: p.dealId, ok: false, error: e.message })))));
+    let res = await fire(pick);
+    // relecture : une position encore ouverte (refus, limite de débit) est relancée une fois
+    let still = new Set((await this.broker.positions().catch(() => this.positions)).map((p) => p.dealId));
+    const again = pick.filter((p) => still.has(p.dealId));
+    if (again.length) {
+      res = res.filter((r) => !again.some((p) => p.dealId === r.id)).concat(await fire(again));
+      this.positions = await this.broker.positions().catch(() => this.positions);
+      still = new Set(this.positions.map((p) => p.dealId));
+    } else {
+      this.positions = this.positions.filter((p) => still.has(p.dealId));
     }
-    const left = pick.length - closed - errors.length;
+    const done = pick.filter((p) => !still.has(p.dealId));
+    const closed = done.length;
+    const pnl = done.reduce((a, p) => a + p.upl, 0);
+    const errors = pick.filter((p) => still.has(p.dealId)).map((p) => `${p.dealId} : ${res.find((r) => r.id === p.dealId)?.error || 'toujours ouverte'}`);
+    const left = 0;
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
     const what = which === 'win' ? 'en gain' : 'gains et pertes';
-    if (closed) this.log(null, 'order', `Clôture manuelle groupée (${what}) : ${closed} position(s), résultat ≈ ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} ${this.account?.currency || ''}`.trim());
+    if (closed) this.log(null, 'order', `Clôture manuelle groupée (${what}) : ${closed} position(s) en ${secs} s, résultat ≈ ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} ${this.account?.currency || ''}`.trim());
     if (errors.length) this.log(null, 'error', `Clôture groupée : ${errors.length} refus (${errors[0]})`);
-    return { found: pick.length, closed, pnl: +pnl.toFixed(2), left, errors: errors.length };
+    return { found: pick.length, closed, pnl: +pnl.toFixed(2), left, errors: errors.length, secs: +secs };
   }
 
   async enableHedging() {

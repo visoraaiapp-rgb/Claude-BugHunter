@@ -957,17 +957,10 @@ async function closeBulk(which) {
     ? `Clôturer les ${pick.length} position(s)${lab} en GAIN sur ton compte réel ?\n\nGain flottant actuel ≈ ${smoney(sum)}.\nLe gain exact est recalculé au moment de la clôture.`
     : `Clôturer TOUTES les ${pick.length} position(s)${lab}, en gain ET en perte, sur ton compte réel ?\n\nRésultat flottant actuel ≈ ${smoney(sum)}.\nCette action est irréversible.`;
   if (!pick.length || !confirm(msg)) return;
-  if (which === 'all' && pick.length >= 5 && prompt('Pour confirmer, écris TOUT') !== 'TOUT') return toast('Clôture annulée');
-  let closed = 0; let pnl = 0; let errors = 0;
-  toast('Clôture en cours…');
+  toast(`Clôture de ${pick.length} position(s)…`);
   try {
-    for (let i = 0; i < 10; i++) {
-      const r = (await api('/api/positions/close-bulk', { which, scope })).bulk;
-      closed += r.closed; pnl += r.pnl; errors += r.errors;
-      if (!r.left || !r.closed) break;
-      toast(`Clôture en cours… ${closed} fermée(s)`);
-    }
-    toast(errors ? `${closed} position(s) clôturée(s), ${errors} refus (voir Journal)` : `${closed} position(s) clôturée(s) · ≈ ${smoney(pnl)}`, errors > 0);
+    const r = (await api('/api/positions/close-bulk', { which, scope })).bulk;
+    toast(r.errors ? `${r.closed} position(s) clôturée(s) en ${r.secs} s, ${r.errors} refus (voir Journal)` : `${r.closed} position(s) clôturée(s) en ${r.secs} s · ≈ ${smoney(r.pnl)}`, r.errors > 0);
   } catch (err) { toast(err.message, true); }
   refresh();
 }

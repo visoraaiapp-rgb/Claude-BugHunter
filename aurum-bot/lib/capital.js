@@ -194,6 +194,19 @@ export class CapitalBroker {
     }
   }
 
+  /**
+   * Clôture groupée la plus rapide possible : toutes les demandes partent en parallèle, espacées de
+   * 105 ms (limite Capital.com : 10 ordres par seconde), sans attendre la confirmation de chacune.
+   * L'appelant relit ensuite les positions pour savoir lesquelles sont vraiment fermées.
+   */
+  async closeMany(ids, gap = 105) {
+    if (!this.tokens || Date.now() - this.loginAt > 8 * 60e3) await this.login();
+    return Promise.all(ids.map(async (id, i) => {
+      await sleep(i * gap);
+      try { await this.raw('DELETE', `/positions/${encodeURIComponent(id)}`); return { id, ok: true }; } catch (e) { return { id, ok: false, error: e.message }; }
+    }));
+  }
+
   async close(dealId) {
     const j = await this.request('DELETE', `/positions/${encodeURIComponent(dealId)}`);
     if (j.dealReference) {

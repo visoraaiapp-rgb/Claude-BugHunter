@@ -6,6 +6,7 @@ import { Calendar, KEEP_MS } from '../lib/calendar.js';
 import { Bot } from '../lib/bot.js';
 import { fetchActual, expectedPeriod, versus } from '../lib/actuals.js';
 import { SimBroker } from '../lib/sim.js';
+import { CapitalBroker } from '../lib/capital.js';
 
 const hmac = (k, d) => crypto.createHmac('sha256', k).update(d).digest();
 
@@ -165,7 +166,7 @@ test('alerte : chiffre réel attendu jusqu\'à 2 min, une seule alerte, puis rel
   assert.ok(!JSON.stringify(d.snapshot()).includes(d.push.keys.privateKey));
 });
 
-test('clôture groupée : gains seulement ou tout, filtre robot / externes', async () => {
+test('clôture groupée : gains seulement ou tout, filtre robot / externes, relance des refus', async () => {
   const b = bot();
   const pos = [
     { dealId: 'A', epic: 'GOLD', dir: 1, size: 1, level: 1, upl: 12 },
@@ -173,13 +174,39 @@ test('clôture groupée : gains seulement ou tout, filtre robot / externes', asy
     { dealId: 'C', epic: 'BTCUSD', dir: -1, size: 1, level: 1, upl: 3 },
   ];
   const closed = [];
+  let refuseB = 1;
   b.broker.positions = async () => pos.filter((p) => !closed.includes(p.dealId));
-  b.broker.close = async (id) => { closed.push(id); return {}; };
+  b.broker.closeMany = async (ids) => ids.map((id) => {
+    if (id === 'B' && refuseB-- > 0) return { id, ok: false, error: '429' };
+    closed.push(id); return { id, ok: true };
+  });
   b.sym.GOLD.gt.legs = [{ dealId: 'A', size: 1 }];
-  assert.deepEqual(await b.closeBulk({ which: 'win', scope: 'ext' }), { found: 1, closed: 1, pnl: 3, left: 0, errors: 0 });
+  const r1 = await b.closeBulk({ which: 'win', scope: 'ext' });
+  assert.deepEqual({ ...r1, secs: 0 }, { found: 1, closed: 1, pnl: 3, left: 0, errors: 0, secs: 0 });
   assert.deepEqual(closed, ['C']);
   const r = await b.closeBulk({ which: 'all', scope: 'all' });
-  assert.equal(r.closed, 2);
-  assert.deepEqual(closed, ['C', 'A', 'B']);
+  assert.equal(r.closed, 2, 'B refusé une fois puis relancé');
+  assert.equal(r.errors, 0);
+  assert.deepEqual(closed.sort(), ['A', 'B', 'C']);
+  assert.ok(b.feed.some((e) => /Clôture manuelle groupée \(gains et pertes\) : 2 position\(s\) en/.test(e.text)));
   await assert.rejects(b.closeBulk({ which: 'x' }), /inconnu/);
+});
+
+test('Capital.com : clôtures lancées en parallèle, 10 par seconde, sans attendre chaque confirmation', async () => {
+  const starts = [];
+  const cap = new CapitalBroker({ CAPITAL_API_KEY: 'k', CAPITAL_IDENTIFIER: 'i', CAPITAL_PASSWORD: 'p' }, async (url, o) => {
+    starts.push([o.method, url.split('/api/v1')[1], Date.now()]);
+    await new Promise((r) => setTimeout(r, 300)); // latence du courtier
+    return { ok: true, status: 200, text: async () => '{"dealReference":"x"}', json: async () => ({}), headers: { get: () => null } };
+  });
+  cap.tokens = { CST: 'a', 'X-SECURITY-TOKEN': 'b' };
+  cap.loginAt = Date.now();
+  const t0 = Date.now();
+  const res = await cap.closeMany(['1', '2', '3', '4', '5']);
+  const took = Date.now() - t0;
+  assert.ok(res.every((x) => x.ok));
+  assert.deepEqual(starts.map((x) => x[0] + x[1]), ['DELETE/positions/1', 'DELETE/positions/2', 'DELETE/positions/3', 'DELETE/positions/4', 'DELETE/positions/5'], 'aucune requête de confirmation');
+  const gaps = starts.slice(1).map((x, i) => x[2] - starts[i][2]);
+  assert.ok(gaps.every((g) => g >= 95 && g < 200), `écarts ${gaps}`);
+  assert.ok(took < 5 * 300, `parallèle : ${took} ms pour 5 clôtures (en série : ≥ 1500 ms)`);
 });
