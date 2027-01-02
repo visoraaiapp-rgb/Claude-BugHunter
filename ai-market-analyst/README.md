@@ -1,4 +1,6 @@
-# AI Market Analyst
+# Market Analyst IA
+
+<p align="center"><img src="icons/logo-wordmark.svg" alt="MARKET ANALYST IA" width="520"></p>
 
 Application web d'**analyse du forex et de la crypto** qui aide à prendre des décisions :
 un moteur de signaux calcule un score, un plan de trade (entrée, stop, objectifs) et un niveau de confiance

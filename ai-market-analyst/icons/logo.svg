@@ -1,26 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="AI Market Analyst">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Market Analyst IA">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1d2433"/>
-      <stop offset="1" stop-color="#0b0d12"/>
+    <radialGradient id="bg" cx="50%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#16204a"/>
+      <stop offset=".55" stop-color="#0a0f24"/>
+      <stop offset="1" stop-color="#04060d"/>
+    </radialGradient>
+    <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset=".55" stop-color="#6d8bff"/>
+      <stop offset="1" stop-color="#a855f7"/>
     </linearGradient>
-    <linearGradient id="ln" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0" stop-color="#4f8cff"/>
-      <stop offset="1" stop-color="#8fb4ff"/>
+    <linearGradient id="neonH" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#a855f7"/>
     </linearGradient>
+    <linearGradient id="txt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#b9c8ee"/>
+    </linearGradient>
+    <linearGradient id="up" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5eead4"/>
+      <stop offset="1" stop-color="#0891b2"/>
+    </linearGradient>
+    <linearGradient id="dn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e879f9"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity=".28"/>
+      <stop offset=".6" stop-color="#a855f7" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#7a96dc" stroke-opacity=".09" stroke-width="1.5"/>
+    </pattern>
+    <radialGradient id="gridFade" cx="50%" cy="40%" r="60%">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset="1" stop-color="#000"/>
+    </radialGradient>
+    <mask id="gm"><rect width="512" height="512" fill="url(#gridFade)"/></mask>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <!-- bougies -->
-  <g stroke-linecap="round">
-    <line x1="150" y1="236" x2="150" y2="392" stroke="#0aac23" stroke-width="12"/>
-    <rect x="122" y="268" width="56" height="96" rx="10" fill="#0aac23"/>
-    <line x1="256" y1="196" x2="256" y2="344" stroke="#dc3c3d" stroke-width="12"/>
-    <rect x="228" y="222" width="56" height="88" rx="10" fill="#dc3c3d"/>
-    <line x1="362" y1="132" x2="362" y2="300" stroke="#0aac23" stroke-width="12"/>
-    <rect x="334" y="160" width="56" height="112" rx="10" fill="#0aac23"/>
-  </g>
-  <!-- tendance analysée par l'IA -->
-  <polyline points="92,330 200,250 300,282 420,140" fill="none" stroke="url(#ln)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="420" cy="140" r="30" fill="#0b0d12" stroke="#8fb4ff" stroke-width="16"/>
-  <circle cx="420" cy="140" r="9" fill="#ffffff"/>
+  <rect width="512" height="512" rx="112" fill="url(#grid)" mask="url(#gm)"/>
+  <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="url(#neon)" stroke-opacity=".55" stroke-width="3"/>
+  <circle cx="256" cy="262" r="212.5" fill="url(#halo)"/>
+  <polygon points="256.0,92.0 403.2,177.0 403.2,347.0 256.0,432.0 108.8,347.0 108.8,177.0" fill="#0b1230" fill-opacity=".85" stroke="url(#neon)" stroke-width="12.5" stroke-linejoin="round" filter="url(#glow)"/>
+  <polygon points="256.0,115.8 382.6,188.9 382.6,335.1 256.0,408.2 129.4,335.1 129.4,188.9" fill="none" stroke="#7a96dc" stroke-opacity=".22" stroke-width="2.3" stroke-dasharray="6.8 10.2"/>
+  <circle cx="256.0" cy="92.0" r="7.4" fill="#e6fbff" filter="url(#soft)"/>
+  <circle cx="403.2" cy="177.0" r="7.4" fill="#e6fbff" filter="url(#soft)"/>
+  <circle cx="403.2" cy="347.0" r="7.4" fill="#e6fbff" filter="url(#soft)"/>
+  <circle cx="256.0" cy="432.0" r="7.4" fill="#e6fbff" filter="url(#soft)"/>
+  <circle cx="108.8" cy="347.0" r="7.4" fill="#e6fbff" filter="url(#soft)"/>
+  <circle cx="108.8" cy="177.0" r="7.4" fill="#e6fbff" filter="url(#soft)"/>
+  <line x1="192.5" y1="264.3" x2="192.5" y2="366.3" stroke="url(#up)" stroke-width="5.7" stroke-linecap="round"/><rect x="173.3" y="286.9" width="38.5" height="61.2" rx="6.8" fill="url(#up)"/>
+  <line x1="256.0" y1="237.1" x2="256.0" y2="332.3" stroke="url(#dn)" stroke-width="5.7" stroke-linecap="round"/><rect x="236.7" y="257.5" width="38.5" height="49.9" rx="6.8" fill="url(#dn)"/>
+  <line x1="319.5" y1="178.1" x2="319.5" y2="307.3" stroke="url(#up)" stroke-width="5.7" stroke-linecap="round"/><rect x="300.2" y="200.8" width="38.5" height="81.6" rx="6.8" fill="url(#up)"/>
+  <polyline points="142.7,330.0 201.6,271.1 260.5,291.5 351.2,196.3" fill="none" stroke="#ffffff" stroke-width="12.5" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
+  <polygon points="357.5,189.7 321.2,200.6 348.3,226.4" fill="#ffffff" stroke="#ffffff" stroke-width="4.5" stroke-linejoin="round" filter="url(#soft)"/>
 </svg>
